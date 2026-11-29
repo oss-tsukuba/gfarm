@@ -3137,9 +3137,11 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 	if (dfc != NULL)
 		dead_file_copy_mark_held(dfc);
 	gflog_warning(GFARM_MSG_UNFIXED,
-	    "%s: inode %lld:%lld: the replica on %s may be modified, "
-	    "abandoned and will be moved at the restart of the gfsd to "
-	    "/lost+found/%016llX%016llX-%s", diag,
+	    "%s: inode %lld:%lld: the replica on %s may be modified and is "
+	    "abandoned: the file keeps the content of the other replicas, "
+	    "the replica is kept on the host until the gfsd is restarted, "
+	    "and then moved to /lost+found/%016llX%016llX-%s "
+	    "(or removed, if the spool check is disabled)", diag,
 	    (long long)inode->i_number, (long long)inode->i_gen,
 	    host_name(spool_host),
 	    (unsigned long long)inode->i_number,
