@@ -3136,16 +3136,6 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 	}
 	if (dfc != NULL)
 		dead_file_copy_mark_held(dfc);
-	gflog_warning(GFARM_MSG_UNFIXED,
-	    "%s: inode %lld:%lld: the replica on %s may be modified and is "
-	    "abandoned: the file keeps the content of the other replicas, "
-	    "the replica is kept on the host until the gfsd is restarted, "
-	    "and then moved to /lost+found/%016llX%016llX-%s "
-	    "(or removed, if the spool check is disabled)", diag,
-	    (long long)inode->i_number, (long long)inode->i_gen,
-	    host_name(spool_host),
-	    (unsigned long long)inode->i_number,
-	    (unsigned long long)inode->i_gen, host_name(spool_host));
 
 	/* the number of the replicas decreased */
 	replica_check_enqueue(inode, tdirset,
@@ -3155,45 +3145,56 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 }
 
 /*
+ * returns the replica on `spool_host' which was abandoned by
+ * inode_replica_abandon_modified() and can be valid again,
+ * i.e. the file is not changed since then.  otherwise NULL.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: dfc_allq.mutex, dfc->mutex
+ * SLEEPS: no
+ */
+static struct file_copy *
+inode_replica_abandoned_modified(struct inode *inode, struct host *spool_host)
+{
+	struct file_copy *copy;
+
+	if (gfarm_read_only_mode())
+		return (NULL);
+	/* not the case of inode_generation_update_revert() */
+	if (!dead_file_copy_is_held(inode->i_number, inode->i_gen,
+	    spool_host) ||
+	    dead_file_copy_existing(inode->i_number, inode->i_gen + 1,
+	    spool_host))
+		return (NULL);
+	for (copy = inode->u.c.s.f.copies; copy != NULL;
+	    copy = copy->host_next) {
+		if (copy->host == spool_host)
+			return (FILE_COPY_IS_BEING_REMOVED(copy) ?
+			    copy : NULL);
+	}
+	return (NULL);
+}
+
+/*
  * The gfsd which lost the connection is closing the file, i.e.
  * the replica which was abandoned by inode_replica_abandon_modified()
- * is what the gfsd wrote completely.  make it valid again,
- * if the file is not changed since then.
- *
- * returns TRUE, if the replica becomes valid.
+ * is what the gfsd wrote completely.  make it valid again.
  *
  * PREREQUISITE: giant_lock
  * LOCKS: the locks of inode_replica_revalidate() and
  *	dead_file_copy_release_held()
  * SLEEPS: yes (dbq.mutex)
  */
-static int
+static void
 inode_replica_unabandon_modified(struct inode *inode, struct host *spool_host,
 	const char *diag)
 {
-	struct file_copy *copy, *host_copy = NULL;
+	struct file_copy *copy =
+	    inode_replica_abandoned_modified(inode, spool_host);
 
-	if (gfarm_read_only_mode())
-		return (0);
-	/* not the case of inode_generation_update_revert() */
-	if (!dead_file_copy_is_held(inode->i_number, inode->i_gen,
-	    spool_host) ||
-	    dead_file_copy_existing(inode->i_number, inode->i_gen + 1,
-	    spool_host))
-		return (0);
-	for (copy = inode->u.c.s.f.copies; copy != NULL;
-	    copy = copy->host_next) {
-		if (copy->host == spool_host) {
-			if (!FILE_COPY_IS_BEING_REMOVED(copy))
-				return (0);
-			host_copy = copy;
-		}
-	}
-	if (host_copy == NULL)
-		return (0);
-
-	inode_replica_revalidate(inode, host_copy, inode_get_tdirset(inode),
-	    diag);
+	if (copy == NULL)
+		return;
+	inode_replica_revalidate(inode, copy, inode_get_tdirset(inode), diag);
 	dead_file_copy_release_held(inode->i_number, inode->i_gen,
 	    spool_host, 1);
 	gflog_notice(GFARM_MSG_UNFIXED,
@@ -3201,7 +3202,6 @@ inode_replica_unabandon_modified(struct inode *inode, struct host *spool_host,
 	    "the replica which was abandoned is valid again", diag,
 	    (long long)inode->i_number, (long long)inode->i_gen,
 	    host_name(spool_host));
-	return (1);
 }
 
 /*
@@ -6124,7 +6124,7 @@ inode_file_handle_update(struct inode *inode, enum inode_close_mode close_mode,
 	struct host *writing_spool_host;
 
 	if (!inode_has_replica(inode, spool_host) &&
-	    !inode_replica_unabandon_modified(inode, spool_host, diag)) {
+	    inode_replica_abandoned_modified(inode, spool_host) == NULL) {
 		/* this replica became obsolete during gfmd failover */
 		gflog_error(GFARM_MSG_1004023,
 		    "inode_file_handle_update: "
@@ -6147,6 +6147,10 @@ inode_file_handle_update(struct inode *inode, enum inode_close_mode close_mode,
 		    host_name(writing_spool_host));
 		return (GFARM_ERR_STALE_FILE_HANDLE);
 	}
+
+	/* after the checks above, not to make the replica valid in vain */
+	if (!inode_has_replica(inode, spool_host))
+		inode_replica_unabandon_modified(inode, spool_host, diag);
 
 	inode_cksum_invalidate_all(inode);
 	inode_cksum_remove(inode);

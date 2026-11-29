@@ -1108,34 +1108,60 @@ process_close_or_abort_file(struct process *process, struct peer *peer, int fd,
 
 		/* i.e. REOPENed file, and I am a gfsd. */
 		if ((accmode_to_op(fo->flag) & GFS_W_OK) != 0) {
-			if (aborted) {
-				gflog_warning(GFARM_MSG_1004354,
-				    "gfsd on %s@%s exited"
-				    " without closing write-opened file"
-				    " (pid:%lld fd:%d). inode %llu:%llu"
-				    " might be modified, run gfspooldigest",
-				    peer_get_username(peer),
-				    peer_get_hostname(peer),
-				    (long long)process->pid, (int)fd,
-				    (long long)inode_get_number(fo->inode),
-				    (long long)inode_get_gen(fo->inode));
-			}
 			if (peer_get_pending_new_generation_by_fd(peer)
 			    == fd) {
+				/* this logs what happens to the inode */
 				peer_unset_pending_new_generation_by_fd(peer,
 				    GFARM_ERR_NO_SUCH_PROCESS);
-			} else {
+			} else if (!aborted) {
 				inode_del_ref_spool_writers(fo->inode);
-				/*
-				 * do not replicate the replica which may be
-				 * modified, if it is abandoned
-				 */
-				if (!aborted ||
-				    !inode_replica_abandon_modified(fo->inode,
+				inode_check_pending_replication(fo);
+			} else {
+				gfarm_ino_t inum = inode_get_number(fo->inode);
+				gfarm_uint64_t igen = inode_get_gen(fo->inode);
+
+				inode_del_ref_spool_writers(fo->inode);
+				if (inode_replica_abandon_modified(fo->inode,
 				    fo->u.f.spool_host,
 				    fo->u.f.replica_spec.desired_number,
-				    fo->u.f.replica_spec.repattr, diag))
+				    fo->u.f.replica_spec.repattr, diag)) {
+					/*
+					 * do not replicate the replica which
+					 * may be modified
+					 */
+					gflog_warning(GFARM_MSG_UNFIXED,
+					    "gfsd on %s@%s exited"
+					    " without closing write-opened file"
+					    " (pid:%lld fd:%d). inode %llu:%llu"
+					    ": the replica on the host may be "
+					    "modified and is abandoned, "
+					    "the file keeps the content of "
+					    "the other replicas. the replica "
+					    "is kept on the host until the "
+					    "gfsd is restarted, and then moved"
+					    " to /lost+found/%016llX%016llX-%s"
+					    " (or removed, if the spool check "
+					    "is disabled)",
+					    peer_get_username(peer),
+					    peer_get_hostname(peer),
+					    (long long)process->pid, (int)fd,
+					    (long long)inum, (long long)igen,
+					    (unsigned long long)inum,
+					    (unsigned long long)igen,
+					    peer_get_hostname(peer));
+				} else {
+					gflog_warning(GFARM_MSG_1004354,
+					    "gfsd on %s@%s exited"
+					    " without closing write-opened file"
+					    " (pid:%lld fd:%d). inode %llu:%llu"
+					    " might be modified, "
+					    "run gfspooldigest",
+					    peer_get_username(peer),
+					    peer_get_hostname(peer),
+					    (long long)process->pid, (int)fd,
+					    (long long)inum, (long long)igen);
 					inode_check_pending_replication(fo);
+				}
 			}
 		}
 		if (fo->opener != NULL) {
