@@ -166,7 +166,7 @@ struct inode_activity {
 			} event_type;
 			struct event_waiter *event_waiters;
 			struct peer *event_source;
-			/* only valid if EVENT_GEN_UPDATED */
+			/* only valid during a generation update */
 			enum inode_close_mode event_close_mode;
 
 			/*
@@ -2855,7 +2855,8 @@ inode_new_generation_by_fd_start(struct inode *inode, struct peer *peer,
 
 gfarm_error_t
 inode_new_generation_by_cookie_start(struct inode *inode,
-	struct peer *peer, gfarm_uint64_t cookie)
+	struct peer *peer, gfarm_uint64_t cookie,
+	enum inode_close_mode close_mode)
 {
 	/*
 	 * EVENT_GEN_UPDATED_BY_COOKIE is one of special cases:
@@ -2871,6 +2872,7 @@ inode_new_generation_by_cookie_start(struct inode *inode,
 	}
 	ia->u.f.event_type = EVENT_GEN_UPDATED_BY_COOKIE;
 	ia->u.f.event_source = peer;
+	ia->u.f.event_close_mode = close_mode;
 	return (GFARM_ERR_NO_ERROR);
 }
 
@@ -3029,11 +3031,18 @@ inode_generation_update_revert(struct inode *inode, struct host *spool_host,
 	 * if only the gfsd process for the client died, the replica of
 	 * the failed generation may be complete.  ask the gfsd about that
 	 * after the client closes the file, see inode_close_read().
+	 * no client may have the file opened, if the file is being closed
+	 * by GFM_PROTO_FHCLOSE_WRITE.  ask the gfsd at once in that case.
 	 */
 	if (hold && dfc_failed != NULL && host_is_up(spool_host) &&
 	    host_supports_async_protocols(spool_host)) {
-		ia->u.f.redo_host = spool_host;
-		ia->u.f.redo_gen = failed_gen;
+		if (ia->u.f.writers > 0) {
+			ia->u.f.redo_host = spool_host;
+			ia->u.f.redo_gen = failed_gen;
+		} else {
+			async_back_channel_fhstat_request(spool_host,
+			    inode->i_number, failed_gen);
+		}
 	}
 
 	/* the number of the replicas decreased */
@@ -3426,6 +3435,7 @@ inode_new_generation_by_cookie_finish(struct inode *inode,
 	struct inode_activity *ia;
 	struct dirset *tdirset;
 	gfarm_ino_t inum;
+	int reverted;
 	static const char diag[] = "inode_new_generation_by_cookie_finish";
 
 	if ((e = inode_new_generation_finish_precondition(inode, diag)) !=
@@ -3456,7 +3466,17 @@ inode_new_generation_by_cookie_finish(struct inode *inode,
 		dirset_add_ref(tdirset);
 	inum = inode_get_number(inode);
 
-	if (close_mode == INODE_CLOSE_V2_4) {
+	/* see the same code in inode_new_generation_by_fd_finish() */
+	reverted = result != GFARM_ERR_NO_ERROR &&
+	    result != GFARM_ERR_CONFLICT_DETECTED &&
+	    inode_generation_update_revert(inode, peer_get_host(peer), result,
+	    close_mode != INODE_CLOSE_V2_8, /* gfsd is disconnected */
+	    /* desired_file_number is unknown */ 1,
+	    /* repattr is unknown */ NULL, diag);
+
+	if (reverted) {
+		/* the metadata of the previous generation is kept */
+	} else if (close_mode == INODE_CLOSE_V2_4) {
 		if (size != inode_get_size(inode)) {
 			if (gfarm_read_only_mode()) {
 				gflog_warning(GFARM_MSG_1005165,
@@ -3494,8 +3514,11 @@ inode_new_generation_by_cookie_finish(struct inode *inode,
 	 * XXX
 	 * if result != GFARM_ERR_NO_ERROR,
 	 * maybe it's better to keep old replica in update_replicas()?
+	 * that is done by inode_generation_update_revert() if possible.
 	 */
-	if (gfarm_read_only_mode()) {
+	if (reverted) {
+		/* the replicas of the previous generation are kept */
+	} else if (gfarm_read_only_mode()) {
 		gflog_error(GFARM_MSG_1005473,
 		    "inode %llu:%llu host %s user %s: "
 		    "gfmd became read_only during generation update, "

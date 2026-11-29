@@ -3348,6 +3348,12 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 			e = e2;
 		if (gen_update_result == GFARM_ERR_CONFLICT_DETECTED)
 			copy_to_lost_found(fe);
+		else if (gen_update_result != GFARM_ERR_NO_ERROR) {
+			/* see the same code in close_fd() */
+			abandoned_to_lost_found(fe);
+			if (e == GFARM_ERR_NO_ERROR)
+				e = gen_update_result;
+		}
 	}
 
 	return (e);
@@ -3448,8 +3454,12 @@ close_fd_somehow(struct gfp_xdr *client,
 	e2 = file_table_close(fd);
 	if (e2 == GFARM_ERR_NO_ERROR)
 		e2 = e3;
-	e = failedover ? GFARM_ERR_GFMD_FAILED_OVER :
-	    (e == GFARM_ERR_NO_ERROR ? e2 : e);
+	/*
+	 * do not hide a failure of the close by GFARM_ERR_GFMD_FAILED_OVER,
+	 * because a client ignores that at a close
+	 */
+	if (e == GFARM_ERR_NO_ERROR)
+		e = failedover ? GFARM_ERR_GFMD_FAILED_OVER : e2;
 
 	return (e);
 }

@@ -1651,20 +1651,18 @@ peer_unset_pending_new_generation_by_cookie(
 {
 	struct pending_new_generation_by_cookie *cookie;
 	struct inode *inode;
+	gfarm_ino_t inum;
+	gfarm_uint64_t igen;
+	gfarm_off_t isz;
 
 	while (!GFARM_HCIRCLEQ_EMPTY(peer->pending_new_generation_cookies,
 	    cookie_link)) {
 		cookie = GFARM_HCIRCLEQ_FIRST(
 		    peer->pending_new_generation_cookies, cookie_link);
 		inode = cookie->inode;
-		gflog_error(GFARM_MSG_1004010,
-		    "gfsd connection is lost during GFM_PROTO_FHCLOSE_WRITE: "
-		    "inode %lld:%lld may be lost. "
-		    "(new size:%lld, old size:%lld)",
-		    (long long)inode_get_number(inode),
-		    (long long)inode_get_gen(inode),
-		    (long long)inode_get_size(inode),
-		    (long long)cookie->old_size);
+		inum = inode_get_number(inode);
+		igen = inode_get_gen(inode);
+		isz = inode_get_size(inode);
 		/*
 		 * We don't know actual size in this case,
 		 * but assume new size here, just because the generation
@@ -1675,6 +1673,18 @@ peer_unset_pending_new_generation_by_cookie(
 		    inode, peer, cookie->id, INODE_CLOSE_V2_4, reason,
 		    inode_get_size(inode), NULL, NULL,
 		    user_tenant_name(peer_get_user(peer)));
+		/*
+		 * the inode is not lost, if the generation was reverted.
+		 * inode_generation_update_revert() reports that.
+		 */
+		if (inode_get_gen(inode) + 1 != igen)
+			gflog_error(GFARM_MSG_1004010,
+			    "gfsd connection is lost during "
+			    "GFM_PROTO_FHCLOSE_WRITE: "
+			    "inode %lld:%lld may be lost. "
+			    "(new size:%lld, old size:%lld)",
+			    (long long)inum, (long long)igen,
+			    (long long)isz, (long long)cookie->old_size);
 		GFARM_HCIRCLEQ_REMOVE(cookie, cookie_link);
 		free(cookie);
 	}

@@ -3717,7 +3717,7 @@ fhclose_write(struct peer *peer, struct host *spool_host,
 		    != GFARM_ERR_NO_ERROR) {
 			;
 		} else if ((e = inode_new_generation_by_cookie_start(
-		    inode, peer, cookie)) != GFARM_ERR_NO_ERROR) {
+		    inode, peer, cookie, close_mode)) != GFARM_ERR_NO_ERROR) {
 			peer_remove_pending_new_generation_by_cookie(
 			    peer, cookie, NULL, NULL);
 		}
