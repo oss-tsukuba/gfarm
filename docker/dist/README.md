@@ -221,6 +221,8 @@ Passphrase: (paste the passphrase displayed)
 % cd ..
 ```
 
+After updating `minica/`, rebuild and reinitialize the `c*` containers as well (see [Explore on virtual clusters](#explore-on-virtual-clusters)) so that all containers trust the updated CA certificate.
+
 ## For HPCI Storage
 
     execute all.sh or all-rpm.sh
