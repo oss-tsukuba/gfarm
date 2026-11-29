@@ -3010,14 +3010,15 @@ inode_generation_update_revert(struct inode *inode, struct host *spool_host,
 	}
 	gflog_warning(GFARM_MSG_UNFIXED,
 	    "%s: inode %lld: generation update to %lld on %s failed (%s), "
-	    "reverted to %lld, what was written is not reflected and %s "
-	    "/lost+found/%016llX*-%s",
+	    "reverted to %lld: the file keeps the previous content, "
+	    "what was written %s /lost+found/%016llX*-%s%s",
 	    diag, (long long)inode->i_number, (long long)failed_gen,
 	    host_name(spool_host), gfarm_error_string(reason),
 	    (long long)inode->i_gen,
-	    hold ? "will be moved at the restart of the gfsd to" :
-	    "is moved by the gfsd to",
-	    (unsigned long long)inode->i_number, host_name(spool_host));
+	    hold ? "is kept on the host until the gfsd is restarted, "
+	    "and then moved to" : "is moved by the gfsd to",
+	    (unsigned long long)inode->i_number, host_name(spool_host),
+	    hold ? " (or removed, if the spool check is disabled)" : "");
 	if (e != GFARM_ERR_NO_ERROR)
 		gflog_warning(GFARM_MSG_UNFIXED,
 		    "%s: inode %lld:%lld: removing the replica on %s: %s",
@@ -3144,9 +3145,10 @@ inode_generation_update_redo(gfarm_ino_t inum, gfarm_int64_t gen,
 				dead_file_copy_mark_held(dfc);
 			gflog_notice(GFARM_MSG_UNFIXED,
 			    "%s: inode %lld:%lld: the replica of the previous "
-			    "generation on %s is kept until the host is "
-			    "connected again, the spool check of the gfsd "
-			    "will move it to /lost+found/%016llX%016llX-%s",
+			    "generation is kept on %s until the gfsd is "
+			    "restarted, and then moved to "
+			    "/lost+found/%016llX%016llX-%s "
+			    "(or removed, if the spool check is disabled)",
 			    diag, (long long)inum, (long long)(gen - 1),
 			    host_name(copy->host),
 			    (unsigned long long)inum,
@@ -3163,11 +3165,12 @@ inode_generation_update_redo(gfarm_ino_t inum, gfarm_int64_t gen,
 
 	inode_metadata_update(inode, size, atime, mtime);
 
-	gflog_warning(GFARM_MSG_UNFIXED,
-	    "%s: inode %lld: the replica of generation %lld exists on %s, "
-	    "the generation update is redone (size:%lld), "
+	gflog_notice(GFARM_MSG_UNFIXED,
+	    "%s: inode %lld: the gfsd on %s reported that the replica of "
+	    "generation %lld exists, the generation update is redone: "
+	    "the file has what was written (size:%lld), "
 	    "%d replica(s) of the previous generation are kept", diag,
-	    (long long)inum, (long long)gen, host_name(host),
+	    (long long)inum, host_name(host), (long long)gen,
 	    (long long)size, nleft);
 
 	/* the number of the replicas decreased */

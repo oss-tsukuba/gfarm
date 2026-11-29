@@ -5479,8 +5479,8 @@ gfm_server_replica_add(struct peer *peer, int from_client, int skip)
 		 * inode_generation_update_redo()
 		 */
 		gflog_notice(GFARM_MSG_UNFIXED,
-		    "%lld:%lld on %s: abandoned at a failure of "
-		    "a generation update, to be moved to /lost+found",
+		    "%lld:%lld on %s: abandoned replica, "
+		    "let the gfsd move it to /lost+found",
 		    (long long)inum, (long long)gen, host_name(spool_host));
 		e = GFARM_ERR_NO_SUCH_OBJECT; /* invalid file */
 	} else if ((inode = inode_lookup(inum)) == NULL) {
