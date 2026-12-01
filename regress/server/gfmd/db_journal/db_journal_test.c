@@ -32,6 +32,7 @@
 struct thread_pool *sync_protocol_get_thrpool(void) { return NULL; }
 void resuming_enqueue(void *entry) {}
 void gfmd_terminate(void) {}
+int gfmd_is_terminating(void) { return 0; }
 int gfmd_port;
 
 static char *program_name = "db_journal_test";
