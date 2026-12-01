@@ -3119,6 +3119,12 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 
 	if (spool_host == NULL || gfarm_read_only_mode())
 		return (0);
+	/*
+	 * the gfsd did not exit, and closes the file by
+	 * GFM_PROTO_FHCLOSE_WRITE after it reconnects to gfmd
+	 */
+	if (gfmd_is_terminating())
+		return (0);
 	/* another process is writing the replica, and will close it */
 	if (ia != NULL && ia->u.f.spool_writers > 0)
 		return (0);
