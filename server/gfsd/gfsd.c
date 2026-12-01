@@ -2726,19 +2726,85 @@ fhclose_request(struct file_entry *fe)
 	}
 }
 
+/*
+ * the replica of `old_gen', which gfmd told, does not exist.
+ * this happens, if another gfsd process which was writing this replica
+ * died after gfmd incremented the generation at its close and before
+ * it renamed the replica: the replica has the name of an older generation.
+ * look for the replica which this process is opening, and rename it to
+ * `new_gen'.  `*newp' is replaced, since the spool directory may differ.
+ *
+ * returns 0 if the replica is renamed, otherwise -1 with errno.
+ */
+#define GENERATION_SEARCH_MAX	100
+
+static int
+rename_opened_replica(struct file_entry *fe, gfarm_int64_t old_gen,
+	gfarm_int64_t new_gen, char **newp)
+{
+	static const char diag[] = "rename_opened_replica";
+	struct stat fd_st, st;
+	gfarm_int64_t gen;
+	char *path, *new;
+	int n, rv, save_errno;
+
+	if (fstat(fe->local_fd, &fd_st) == -1) {
+		errno = ENOENT;
+		return (-1);
+	}
+	for (gen = old_gen - 1, n = 0;
+	    gen >= (gfarm_int64_t)fe->gen && n < GENERATION_SEARCH_MAX;
+	    --gen, ++n) {
+		gfsd_local_path2(fe->ino, gen, diag, &path,
+		    fe->ino, new_gen, diag, &new);
+		if (stat(path, &st) == -1 ||
+		    st.st_dev != fd_st.st_dev || st.st_ino != fd_st.st_ino) {
+			free(path);
+			free(new);
+			continue;
+		}
+		rv = rename(path, new);
+		save_errno = errno;
+		if (rv == 0)
+			gflog_notice(GFARM_MSG_UNFIXED,
+			    "inode %llu:%llu: new generation %llu -> %llu: "
+			    "the replica was not renamed to generation %llu, "
+			    "renamed from generation %llu",
+			    (unsigned long long)fe->ino,
+			    (unsigned long long)fe->gen,
+			    (unsigned long long)old_gen,
+			    (unsigned long long)new_gen,
+			    (unsigned long long)old_gen,
+			    (unsigned long long)gen);
+		free(path);
+		if (rv == 0) {
+			free(*newp);
+			*newp = new;
+		} else
+			free(new);
+		errno = save_errno;
+		return (rv);
+	}
+	errno = ENOENT;
+	return (-1);
+}
+
 gfarm_error_t
 update_local_file_generation(struct file_entry *fe, gfarm_int64_t old_gen,
     gfarm_int64_t new_gen, const char *conflict_message)
 {
 	gfarm_error_t e = GFARM_ERR_INTERNAL_ERROR;
-	int save_errno;
+	int save_errno, rv;
 	char *old, *new;
 	struct stat old_st, new_st, *st;
 	int old_avail = 0, new_avail = 0;
 
 	gfsd_local_path2(fe->ino, old_gen, "close_write: old", &old,
 	    fe->ino, new_gen, "close_write: new", &new);
-	if (rename(old, new) == -1) {
+	rv = rename(old, new);
+	if (rv == -1 && errno == ENOENT)
+		rv = rename_opened_replica(fe, old_gen, new_gen, &new);
+	if (rv == -1) {
 		save_errno = errno;
 		gflog_error(GFARM_MSG_1004130,
 		    "inode %llu:%llu: new generation %llu -> %llu: %s",
