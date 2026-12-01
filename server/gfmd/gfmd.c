@@ -1671,12 +1671,28 @@ sigs_handler(void *p)
 	return (0); /* to shut up warning */
 }
 
+static int gfmd_terminating = 0;
+
+/*
+ * TRUE while the peers are being shut down by gfmd_terminate().
+ * a gfsd is disconnected by that, but it is still alive, and will
+ * continue what it was doing after it reconnects to gfmd.
+ *
+ * PREREQUISITE: giant_lock
+ */
+int
+gfmd_is_terminating(void)
+{
+	return (gfmd_terminating);
+}
+
 void
 gfmd_terminate(const char *diag)
 {
 	/* we never release the giant lock until exit */
 	/* so, it's safe to modify the state of all peers */
 	giant_lock();
+	gfmd_terminating = 1;
 
 	gflog_info(GFARM_MSG_1000201, "shutting down peers");
 	/*
