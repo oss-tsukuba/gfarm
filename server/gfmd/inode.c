@@ -2962,6 +2962,12 @@ inode_generation_update_revert(struct inode *inode, struct host *spool_host,
 
 	if (spool_host == NULL || gfarm_read_only_mode())
 		return (0);
+	/*
+	 * the gfsd is alive, and closes the file by GFM_PROTO_FHCLOSE_WRITE
+	 * after it reconnects to gfmd
+	 */
+	if (gfmd_is_terminating())
+		return (0);
 	if (ia->u.f.event_close_mode != INODE_CLOSE_V2_8 ||
 	    ia->u.f.spool_writers > 1)
 		return (0);
@@ -3121,6 +3127,12 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 	int spool_host_is_valid = 0, other_is_valid = 0;
 
 	if (spool_host == NULL || gfarm_read_only_mode())
+		return (0);
+	/*
+	 * the gfsd did not exit, and closes the file by
+	 * GFM_PROTO_FHCLOSE_WRITE after it reconnects to gfmd
+	 */
+	if (gfmd_is_terminating())
 		return (0);
 	/* another process is writing the replica, and will close it */
 	if (ia != NULL && ia->u.f.spool_writers > 0)
