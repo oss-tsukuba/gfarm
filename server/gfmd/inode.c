@@ -2960,6 +2960,12 @@ inode_generation_update_revert(struct inode *inode, struct host *spool_host,
 
 	if (spool_host == NULL || gfarm_read_only_mode())
 		return (0);
+	/*
+	 * the gfsd is alive, and closes the file by GFM_PROTO_FHCLOSE_WRITE
+	 * after it reconnects to gfmd
+	 */
+	if (gfmd_is_terminating())
+		return (0);
 	if (ia->u.f.event_close_mode != INODE_CLOSE_V2_8 ||
 	    ia->u.f.spool_writers > 1)
 		return (0);
