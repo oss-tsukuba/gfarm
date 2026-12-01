@@ -3144,6 +3144,11 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 	}
 	if (dfc != NULL)
 		dead_file_copy_mark_held(dfc);
+	/*
+	 * a client which accessed the replica directly must not set
+	 * the checksum of what it wrote at the close.
+	 */
+	inode_cksum_invalidate_all(inode);
 
 	/* the number of the replicas decreased */
 	replica_check_enqueue(inode, tdirset,
