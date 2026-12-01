@@ -2987,6 +2987,14 @@ inode_generation_update_revert(struct inode *inode, struct host *spool_host,
 		    "%s: db_inode_gen_modify(%lld, %lld): %s", diag,
 		    (long long)inode->i_number, (long long)inode->i_gen,
 		    gfarm_error_string(e));
+	/*
+	 * the checksum of what was written must not be set: the replicas
+	 * of the previous content would be treated as corrupted with it.
+	 * gfsd sets it before it reports the result of the rename, and
+	 * a client which accessed the replica directly sets it at the close.
+	 */
+	inode_cksum_invalidate_all(inode);
+	inode_cksum_remove(inode);
 	e = inode_remove_replica_internal(inode, spool_host, inode->i_gen,
 	    NULL, tdirset, 0, 0, 0, &dfc);
 	/* the replica may have been renamed to the new generation */
@@ -3145,6 +3153,11 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 	}
 	if (dfc != NULL)
 		dead_file_copy_mark_held(dfc);
+	/*
+	 * a client which accessed the replica directly must not set
+	 * the checksum of what it wrote at the close.
+	 */
+	inode_cksum_invalidate_all(inode);
 
 	/* the number of the replicas decreased */
 	replica_check_enqueue(inode, tdirset,
