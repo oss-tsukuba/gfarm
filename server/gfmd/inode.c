@@ -3192,10 +3192,14 @@ inode_replica_revalidate(struct inode *inode, struct file_copy *copy,
  * the file by GFM_PROTO_FHCLOSE_WRITE later, and
  * inode_replica_unabandon_modified() makes the replica valid again.
  *
+ * The results of the replications of the file in flight are discarded,
+ * since they may have read the replica.  This is not done, if there is
+ * a replication which cannot be discarded.
+ *
  * returns TRUE, if the replica is abandoned.
  *
  * PREREQUISITE: giant_lock
- * LOCKS: the locks of inode_remove_replica_internal(),
+ * LOCKS: the locks of inode_replica_abandon(),
  *	dead_file_copy_mark_held(), rep_prioq.mutex, replica_check_mutex
  * SLEEPS: yes (dbq.mutex)
  */
@@ -3208,7 +3212,7 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 	struct dirset *tdirset;
 	struct file_copy *copy;
 	struct dead_file_copy *dfc = NULL;
-	int spool_host_is_valid = 0, other_is_valid = 0;
+	int spool_host_is_valid = 0, other_is_valid = 0, replicating = 0;
 
 	if (spool_host == NULL || gfarm_read_only_mode())
 		return (0);
@@ -3230,23 +3234,27 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 		} else if (FILE_COPY_IS_VALID(copy)) {
 			other_is_valid = 1;
 		} else if (!FILE_COPY_IS_BEING_REMOVED(copy)) {
-			return (0); /* being replicated */
+			++replicating;
 		}
 	}
 	if (!spool_host_is_valid || !other_is_valid)
 		return (0);
+	/*
+	 * the replications in flight may have read what was written
+	 * from the replica on `spool_host', and their results would be
+	 * accepted, since the generation is not changed.  discard them.
+	 */
+	if (!inode_replicating_invalidate_all(inode, replicating))
+		return (0);
 
 	tdirset = inode_get_tdirset(inode);
-	e = inode_remove_replica_internal(inode, spool_host, inode->i_gen,
-	    NULL, tdirset, 0, 0, 0, &dfc);
-	if (e != GFARM_ERR_NO_ERROR) {
+	e = inode_replica_abandon(inode, spool_host, tdirset, &dfc);
+	if (e != GFARM_ERR_NO_ERROR)
 		gflog_warning(GFARM_MSG_UNFIXED,
 		    "%s: inode %lld:%lld: removing the replica on %s which "
 		    "may be modified: %s", diag,
 		    (long long)inode->i_number, (long long)inode->i_gen,
 		    host_name(spool_host), gfarm_error_string(e));
-		return (0);
-	}
 	if (dfc != NULL)
 		dead_file_copy_mark_held(dfc);
 	/*
