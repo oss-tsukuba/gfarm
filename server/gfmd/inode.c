@@ -2915,6 +2915,93 @@ static gfarm_error_t inode_remove_replica_internal(struct inode *,
 	int, int, int, struct dead_file_copy **);
 
 /*
+ * discard the results of the replications of the file in flight,
+ * because they may have read a replica which is abandoned.
+ * both the replications initiated by gfmd (file_replicating) and
+ * those initiated by a client (file_opening of the destination gfsd)
+ * are discarded.
+ * `replicating' is the number of the replicas being created.
+ *
+ * returns FALSE without discarding anything, if there is a replication
+ * which cannot be discarded.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+static int
+inode_replicating_invalidate_all(struct inode *inode, int replicating)
+{
+	struct inode_activity *ia = inode->u.c.activity;
+	struct inode_replicating_state *irs;
+	struct file_replicating *fr;
+	struct file_opening *fo;
+
+	if (replicating <= 0)
+		return (1);
+	if (ia == NULL)
+		return (0);
+	irs = ia->u.f.rstate;
+	if (irs != NULL) {
+		for (fr = irs->replicating_hosts.next_host;
+		    fr != &irs->replicating_hosts; fr = fr->next_host)
+			--replicating;
+	}
+	for (fo = ia->openings.opening_next; fo != &ia->openings;
+	    fo = fo->opening_next) {
+		if (file_opening_is_replicating(fo))
+			--replicating;
+	}
+	if (replicating > 0)
+		return (0);
+	if (irs != NULL) {
+		for (fr = irs->replicating_hosts.next_host;
+		    fr != &irs->replicating_hosts; fr = fr->next_host)
+			fr->invalidated = 1;
+	}
+	for (fo = ia->openings.opening_next; fo != &ia->openings;
+	    fo = fo->opening_next)
+		file_opening_replication_invalidate(fo);
+	return (1);
+}
+
+/*
+ * remove the valid replica of the current generation on `spool_host'.
+ * this does the same as inode_remove_replica_internal(), which cannot be
+ * used to abandon a replica, since it refuses to remove a replica which
+ * may be the source of a replication.  the replications in flight have
+ * to be invalidated by inode_replicating_invalidate_all() before this.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of remove_replica_entity()
+ * SLEEPS: yes (dbq.mutex)
+ */
+static gfarm_error_t
+inode_replica_abandon(struct inode *inode, struct host *spool_host,
+	struct dirset *tdirset, struct dead_file_copy **dfcp)
+{
+	gfarm_error_t e;
+	struct file_copy *copy, **copyp;
+
+	for (copyp = &inode->u.c.s.f.copies; (copy = *copyp) != NULL;
+	    copyp = &copy->host_next) {
+		if (copy->host == spool_host)
+			break;
+	}
+	assert(copy != NULL);
+	e = remove_replica_entity(inode, inode->i_gen, spool_host, 1,
+	    tdirset, dfcp);
+	if (e == GFARM_ERR_NO_ERROR) {
+		copy->flags &= ~FILE_COPY_VALID;
+		copy->flags |= FILE_COPY_BEING_REMOVED;
+	} else {
+		*copyp = copy->host_next;
+		free(copy);
+	}
+	return (e);
+}
+
+/*
  * The generation update of the replica on `spool_host' failed, and
  * the status of the replica is unknown, e.g. gfsd died after it was told
  * the new generation, either before or after renaming the replica.
@@ -2936,8 +3023,7 @@ static gfarm_error_t inode_remove_replica_internal(struct inode *,
  *
  * This is not done, if the metadata was already updated at the close
  * (i.e. before GFM_PROTO_CLOSE_WRITE_V2_8), another process is writing
- * the replica, there is no other valid replica, a replica is being
- * created, or gfmd is read-only.
+ * the replica, there is no other valid replica, or gfmd is read-only.
  *
  * returns TRUE, if the generation is reverted.
  *
@@ -2955,7 +3041,7 @@ inode_generation_update_revert(struct inode *inode, struct host *spool_host,
 	gfarm_error_t e;
 	struct inode_activity *ia = inode->u.c.activity;
 	struct dirset *tdirset = inode_get_tdirset(inode);
-	struct file_copy *copy, **copyp;
+	struct file_copy *copy;
 	struct dead_file_copy *dfc = NULL, *dfc_failed = NULL;
 	int spool_host_is_valid = 0, other_is_valid = 0, replicating = 0;
 	gfarm_int64_t failed_gen = inode->i_gen;
@@ -2990,24 +3076,9 @@ inode_generation_update_revert(struct inode *inode, struct host *spool_host,
 	 * the replications in flight started with the generation to which
 	 * the file is reverted, but they may have read what was written
 	 * from the replica on `spool_host'.  discard their results.
-	 * give up, if there is a replication which cannot be discarded,
-	 * i.e. a replication initiated by a client of an old protocol.
 	 */
-	if (replicating > 0) {
-		struct inode_replicating_state *irs = ia->u.f.rstate;
-		struct file_replicating *fr;
-
-		if (irs != NULL) {
-			for (fr = irs->replicating_hosts.next_host;
-			    fr != &irs->replicating_hosts; fr = fr->next_host)
-				--replicating;
-		}
-		if (replicating > 0)
-			return (0);
-		for (fr = irs->replicating_hosts.next_host;
-		    fr != &irs->replicating_hosts; fr = fr->next_host)
-			fr->invalidated = 1;
-	}
+	if (!inode_replicating_invalidate_all(inode, replicating))
+		return (0);
 
 	--inode->i_gen;
 	e = db_inode_gen_modify(inode->i_number, inode->i_gen);
@@ -3024,27 +3095,7 @@ inode_generation_update_revert(struct inode *inode, struct host *spool_host,
 	 */
 	inode_cksum_invalidate_all(inode);
 	inode_cksum_remove(inode);
-	/*
-	 * do the same as inode_remove_replica_internal(), which cannot be
-	 * used here, since it refuses to remove a replica which may be
-	 * the source of a replication.  the replications in flight are
-	 * invalidated above.
-	 */
-	for (copyp = &inode->u.c.s.f.copies; (copy = *copyp) != NULL;
-	    copyp = &copy->host_next) {
-		if (copy->host == spool_host)
-			break;
-	}
-	assert(copy != NULL);
-	e = remove_replica_entity(inode, inode->i_gen, spool_host, 1,
-	    tdirset, &dfc);
-	if (e == GFARM_ERR_NO_ERROR) {
-		copy->flags &= ~FILE_COPY_VALID;
-		copy->flags |= FILE_COPY_BEING_REMOVED;
-	} else {
-		*copyp = copy->host_next;
-		free(copy);
-	}
+	e = inode_replica_abandon(inode, spool_host, tdirset, &dfc);
 	/* the replica may have been renamed to the new generation */
 	(void)remove_replica_entity(inode, failed_gen, spool_host, 0,
 	    tdirset, &dfc_failed);
@@ -3150,10 +3201,14 @@ inode_replica_revalidate(struct inode *inode, struct file_copy *copy,
  * the file by GFM_PROTO_FHCLOSE_WRITE later, and
  * inode_replica_unabandon_modified() makes the replica valid again.
  *
+ * The results of the replications of the file in flight are discarded,
+ * since they may have read the replica.  This is not done, if there is
+ * a replication which cannot be discarded.
+ *
  * returns TRUE, if the replica is abandoned.
  *
  * PREREQUISITE: giant_lock
- * LOCKS: the locks of inode_remove_replica_internal(),
+ * LOCKS: the locks of inode_replica_abandon(),
  *	dead_file_copy_mark_held(), rep_prioq.mutex, replica_check_mutex
  * SLEEPS: yes (dbq.mutex)
  */
@@ -3166,7 +3221,7 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 	struct dirset *tdirset;
 	struct file_copy *copy;
 	struct dead_file_copy *dfc = NULL;
-	int spool_host_is_valid = 0, other_is_valid = 0;
+	int spool_host_is_valid = 0, other_is_valid = 0, replicating = 0;
 
 	if (spool_host == NULL || gfarm_read_only_mode())
 		return (0);
@@ -3188,23 +3243,27 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 		} else if (FILE_COPY_IS_VALID(copy)) {
 			other_is_valid = 1;
 		} else if (!FILE_COPY_IS_BEING_REMOVED(copy)) {
-			return (0); /* being replicated */
+			++replicating;
 		}
 	}
 	if (!spool_host_is_valid || !other_is_valid)
 		return (0);
+	/*
+	 * the replications in flight may have read what was written
+	 * from the replica on `spool_host', and their results would be
+	 * accepted, since the generation is not changed.  discard them.
+	 */
+	if (!inode_replicating_invalidate_all(inode, replicating))
+		return (0);
 
 	tdirset = inode_get_tdirset(inode);
-	e = inode_remove_replica_internal(inode, spool_host, inode->i_gen,
-	    NULL, tdirset, 0, 0, 0, &dfc);
-	if (e != GFARM_ERR_NO_ERROR) {
+	e = inode_replica_abandon(inode, spool_host, tdirset, &dfc);
+	if (e != GFARM_ERR_NO_ERROR)
 		gflog_warning(GFARM_MSG_UNFIXED,
 		    "%s: inode %lld:%lld: removing the replica on %s which "
 		    "may be modified: %s", diag,
 		    (long long)inode->i_number, (long long)inode->i_gen,
 		    host_name(spool_host), gfarm_error_string(e));
-		return (0);
-	}
 	if (dfc != NULL)
 		dead_file_copy_mark_held(dfc);
 	/*
