@@ -2953,9 +2953,9 @@ inode_generation_update_revert(struct inode *inode, struct host *spool_host,
 	gfarm_error_t e;
 	struct inode_activity *ia = inode->u.c.activity;
 	struct dirset *tdirset = inode_get_tdirset(inode);
-	struct file_copy *copy;
+	struct file_copy *copy, **copyp;
 	struct dead_file_copy *dfc = NULL, *dfc_failed = NULL;
-	int spool_host_is_valid = 0, other_is_valid = 0;
+	int spool_host_is_valid = 0, other_is_valid = 0, replicating = 0;
 	gfarm_int64_t failed_gen = inode->i_gen;
 
 	if (spool_host == NULL || gfarm_read_only_mode())
@@ -2978,11 +2978,34 @@ inode_generation_update_revert(struct inode *inode, struct host *spool_host,
 		} else if (FILE_COPY_IS_VALID(copy)) {
 			other_is_valid = 1;
 		} else if (!FILE_COPY_IS_BEING_REMOVED(copy)) {
-			return (0); /* being replicated */
+			++replicating;
 		}
 	}
 	if (!spool_host_is_valid || !other_is_valid)
 		return (0);
+
+	/*
+	 * the replications in flight started with the generation to which
+	 * the file is reverted, but they may have read what was written
+	 * from the replica on `spool_host'.  discard their results.
+	 * give up, if there is a replication which cannot be discarded,
+	 * i.e. a replication initiated by a client of an old protocol.
+	 */
+	if (replicating > 0) {
+		struct inode_replicating_state *irs = ia->u.f.rstate;
+		struct file_replicating *fr;
+
+		if (irs != NULL) {
+			for (fr = irs->replicating_hosts.next_host;
+			    fr != &irs->replicating_hosts; fr = fr->next_host)
+				--replicating;
+		}
+		if (replicating > 0)
+			return (0);
+		for (fr = irs->replicating_hosts.next_host;
+		    fr != &irs->replicating_hosts; fr = fr->next_host)
+			fr->invalidated = 1;
+	}
 
 	--inode->i_gen;
 	e = db_inode_gen_modify(inode->i_number, inode->i_gen);
@@ -2999,8 +3022,27 @@ inode_generation_update_revert(struct inode *inode, struct host *spool_host,
 	 */
 	inode_cksum_invalidate_all(inode);
 	inode_cksum_remove(inode);
-	e = inode_remove_replica_internal(inode, spool_host, inode->i_gen,
-	    NULL, tdirset, 0, 0, 0, &dfc);
+	/*
+	 * do the same as inode_remove_replica_internal(), which cannot be
+	 * used here, since it refuses to remove a replica which may be
+	 * the source of a replication.  the replications in flight are
+	 * invalidated above.
+	 */
+	for (copyp = &inode->u.c.s.f.copies; (copy = *copyp) != NULL;
+	    copyp = &copy->host_next) {
+		if (copy->host == spool_host)
+			break;
+	}
+	assert(copy != NULL);
+	e = remove_replica_entity(inode, inode->i_gen, spool_host, 1,
+	    tdirset, &dfc);
+	if (e == GFARM_ERR_NO_ERROR) {
+		copy->flags &= ~FILE_COPY_VALID;
+		copy->flags |= FILE_COPY_BEING_REMOVED;
+	} else {
+		*copyp = copy->host_next;
+		free(copy);
+	}
 	/* the replica may have been renamed to the new generation */
 	(void)remove_replica_entity(inode, failed_gen, spool_host, 0,
 	    tdirset, &dfc_failed);
@@ -6751,6 +6793,7 @@ file_replicating_new(struct inode *inode, struct host *dst, struct host *src,
 	fr->src = src;
 	fr->inode = inode;
 	fr->igen = inode_get_gen(inode);
+	fr->invalidated = 0;
 	fr->cleanup = deferred_cleanup;
 
 	/* record this always, because gfarm_ctxp->profile may be changed */
@@ -6921,7 +6964,8 @@ inode_replicated(struct file_replicating *fr,
 	    dst_errcode == GFARM_ERR_NO_ERROR &&
 	    inode_is_file(inode) &&
 	    size == inode_get_size(inode) &&
-	    fr->igen == inode_get_gen(inode);
+	    fr->igen == inode_get_gen(inode) &&
+	    !fr->invalidated;
 
 	if (completed && read_only) {
 		/* neither the cksum nor the replica can be recorded */
@@ -6976,7 +7020,7 @@ inode_replicated(struct file_replicating *fr,
 		}
 	} else {
 		if (inode->i_mode == INODE_MODE_FREE ||
-		    fr->igen != inode_get_gen(inode) ||
+		    fr->igen != inode_get_gen(inode) || fr->invalidated ||
 		    inode_is_opened_for_writing(inode)) {
 			/* gflog_debug() should be enough, but to be sure */
 			gflog_info(GFARM_MSG_1004736,
