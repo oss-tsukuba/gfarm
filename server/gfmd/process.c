@@ -74,7 +74,23 @@ struct client_initiated_replication {
 	gfarm_int64_t gen;
 	struct host *dst;
 	gfarm_int32_t cksum_request_flags;
+	int invalidated;
 };
+
+/* is a client-initiated replication to the opener in flight? */
+int
+file_opening_is_replicating(struct file_opening *fo)
+{
+	return (fo->u.f.replica_source != NULL);
+}
+
+/* discard the result of the client-initiated replication in flight */
+void
+file_opening_replication_invalidate(struct file_opening *fo)
+{
+	if (fo->u.f.replica_source != NULL)
+		fo->u.f.replica_source->invalidated = 1;
+}
 
 struct file_opening *
 file_opening_alloc(struct inode *inode,
@@ -1529,6 +1545,7 @@ process_replica_adding(struct process *process, struct peer *peer,
 		}
 		fo->u.f.replica_source->gen = inode_get_gen(fo->inode);
 		fo->u.f.replica_source->dst = dst;
+		fo->u.f.replica_source->invalidated = 0;
 		fo->u.f.replica_source->cksum_request_flags =
 		    cksum_request_flags;
 		fo->u.f.spool_opener = peer;
@@ -1614,6 +1631,7 @@ process_replica_added(struct process *process,
 	    mtime_nsec != mtime->tv_nsec ||
 	    (size != -1 && size != inode_get_size(fo->inode)) ||
 	    fo->u.f.replica_source->gen != inode_get_gen(fo->inode) ||
+	    fo->u.f.replica_source->invalidated ||
 	    src_err != GFARM_ERR_NO_ERROR || dst_err != GFARM_ERR_NO_ERROR) {
 		/*
 		 * the mtime_sec/mtime_nsec comparison above is for
@@ -1643,7 +1661,7 @@ process_replica_added(struct process *process,
 			gflog_notice(GFARM_MSG_1002244,
 			    "inode(%lld) updated during replication: "
 			    "mtime %lld.%09lld/%lld.%09lld, "
-			    "size: %lld/%lld, gen:%lld/%lld",
+			    "size: %lld/%lld, gen:%lld/%lld%s",
 			    (long long)inode_get_number(fo->inode),
 			    (long long)mtime_sec, (long long)mtime_nsec,
 			    (long long)inode_get_mtime(fo->inode)->tv_sec,
@@ -1651,7 +1669,10 @@ process_replica_added(struct process *process,
 			    (long long)size,
 			    (long long)inode_get_size(fo->inode),
 			    (long long)fo->u.f.replica_source->gen,
-			    (long long)inode_get_gen(fo->inode));
+			    (long long)inode_get_gen(fo->inode),
+			    fo->u.f.replica_source->invalidated ?
+			    ", a replica which may be read was abandoned" :
+			    "");
 			e = GFARM_ERR_INVALID_FILE_REPLICA;
 		}
 		inode_remove_replica_incomplete(fo->inode, spool_host,
