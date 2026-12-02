@@ -154,6 +154,12 @@ struct file_replicating {
 	gfarm_int64_t igen; /* generation when replication started */
 
 	/*
+	 * the result must be discarded even if the generation is the same,
+	 * see inode_generation_update_revert()
+	 */
+	int invalidated;
+
+	/*
 	 * old generation which should be removed just after
 	 * the completion of the replication,
 	 * or, NULL
