@@ -7612,11 +7612,19 @@ inode_remove_replica_completed(gfarm_ino_t inum, gfarm_int64_t igen,
 	if (igen != inode->i_gen && igen != inode->i_gen + 1)
 		return;
 	copy = inode_get_file_copy(inode, host);
-	if (copy == NULL || !FILE_COPY_IS_BEING_REMOVED(copy))
+	if (copy == NULL)
 		return;
-	if (dead_file_copy_existing(inum,
-	    igen == inode->i_gen ? igen + 1 : inode->i_gen, host))
+	if (FILE_COPY_IS_BEING_REMOVED(copy)) {
+		if (dead_file_copy_existing(inum,
+		    igen == inode->i_gen ? igen + 1 : inode->i_gen, host))
+			return;
+	} else if (FILE_COPY_IS_VALID(copy) || igen != inode->i_gen) {
 		return;
+	}
+	/*
+	 * else: an incomplete replica of this generation,
+	 * see file_replicating_free_by_error_before_request()
+	 */
 
 	(void)inode_remove_file_copy(inode, host);
 	/* abandon error */
