@@ -400,7 +400,7 @@ struct gfs_client_fhstat_arg {
 
 /*
  * PREREQUISITE: abstract_host_receiver_lock()
- * LOCKS: giant_lock -> the locks of inode_generation_update_redo()
+ * LOCKS: giant_lock -> the locks of inode_generation_fhstat_result()
  * SLEEPS: yes (network I/O, giant_lock, and db access)
  */
 static gfarm_int32_t
@@ -426,8 +426,8 @@ gfs_client_fhstat_result(void *p, void *closure, size_t size)
 		giant_lock();
 		if (db_begin(diag) == GFARM_ERR_NO_ERROR)
 			transaction = 1;
-		inode_generation_update_redo(arg->ino, arg->gen, arg->host,
-		    filesize, &atime, &mtime);
+		inode_generation_fhstat_result(arg->ino, arg->gen, arg->host,
+		    e, filesize, &atime, &mtime);
 		if (transaction)
 			db_end(diag);
 		/* see dead_file_copy_host_connected() */
@@ -438,7 +438,15 @@ gfs_client_fhstat_result(void *p, void *closure, size_t size)
 		gflog_info(GFARM_MSG_UNFIXED, "%s(%lld, %lld, %s): %s", diag,
 		    (long long)arg->ino, (long long)arg->gen,
 		    host_name(arg->host), gfarm_error_string(e));
+		atime.tv_sec = mtime.tv_sec = 0;
+		atime.tv_nsec = mtime.tv_nsec = 0;
 		giant_lock();
+		if (db_begin(diag) == GFARM_ERR_NO_ERROR)
+			transaction = 1;
+		inode_generation_fhstat_result(arg->ino, arg->gen, arg->host,
+		    e, 0, &atime, &mtime);
+		if (transaction)
+			db_end(diag);
 		if (!inode_is_opened_for_writing_by_number(arg->ino))
 			dead_file_copy_release_held_at_close(arg->ino);
 		giant_unlock();
@@ -487,7 +495,7 @@ gfs_client_fhstat_request(void *closure)
 
 /*
  * ask the gfsd whether the replica of the generation exists or not.
- * inode_generation_update_redo() is called, if that exists.
+ * inode_generation_fhstat_result() is called with the reply.
  *
  * PREREQUISITE: nothing (but usually called with giant_lock held)
  * LOCKS: thread_pool::mutex, thread_jobq::mutex

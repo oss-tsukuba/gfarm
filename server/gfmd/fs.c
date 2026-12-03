@@ -5404,6 +5404,17 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 		 */
 		gflog_debug(GFARM_MSG_1003554, "%s: writing", diag);
 		e = GFARM_ERR_FILE_BUSY;
+	} else if (inode_generation_uncertain_is_pending(inum, gen,
+	    spool_host)) {
+		/*
+		 * the replica may have the name of the previous generation,
+		 * see inode_generation_fhstat_result()
+		 */
+		gflog_notice(GFARM_MSG_UNFIXED, "%s: %lld:%lld on %s: "
+		    "the gfsd will be asked about this replica, ignored",
+		    diag, (long long)inum, (long long)gen,
+		    host_name(spool_host));
+		e = GFARM_ERR_FILE_BUSY;
 	} else if (gfarm_read_only_mode()) {
 		gflog_debug(GFARM_MSG_1005210, "%s (%s@%s) for "
 		    "inode %llu:%llu during read_only",
@@ -5471,6 +5482,17 @@ gfm_server_replica_add(struct peer *peer, int from_client, int skip)
 		gflog_debug(GFARM_MSG_1001976,
 			"operation is not permitted: peer_get_host() failed");
 		e = GFARM_ERR_OPERATION_NOT_PERMITTED; /* error */
+	} else if (inode_generation_uncertain_is_pending(inum, gen,
+	    spool_host)) {
+		/*
+		 * the generation or the size of this replica may differ from
+		 * the metadata, see inode_generation_fhstat_result()
+		 */
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "%lld:%lld on %s: the gfsd will be asked about "
+		    "this replica, leave it as it is",
+		    (long long)inum, (long long)gen, host_name(spool_host));
+		e = GFARM_ERR_FILE_BUSY; /* busy file */
 	} else if (dead_file_copy_is_held(inum, gen, spool_host)) {
 		/*
 		 * this replica was abandoned, but is not removed yet.
