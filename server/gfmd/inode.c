@@ -2936,24 +2936,37 @@ inode_replicating_invalidate_all(struct inode *inode, int replicating)
 	struct inode_replicating_state *irs;
 	struct file_replicating *fr;
 	struct file_opening *fo;
+	struct file_copy *copy;
 
 	if (replicating <= 0)
 		return (1);
 	if (ia == NULL)
 		return (0);
 	irs = ia->u.f.rstate;
-	if (irs != NULL) {
-		for (fr = irs->replicating_hosts.next_host;
-		    fr != &irs->replicating_hosts; fr = fr->next_host)
-			--replicating;
+	/* is there a replica being created which cannot be discarded? */
+	for (copy = inode->u.c.s.f.copies; copy != NULL;
+	    copy = copy->host_next) {
+		if (FILE_COPY_IS_VALID(copy) ||
+		    FILE_COPY_IS_BEING_REMOVED(copy))
+			continue;
+		fr = NULL;
+		if (irs != NULL) {
+			for (fr = irs->replicating_hosts.next_host;
+			    fr != &irs->replicating_hosts; fr = fr->next_host)
+				if (fr->dst == copy->host)
+					break;
+			if (fr == &irs->replicating_hosts)
+				fr = NULL;
+		}
+		if (fr != NULL)
+			continue;
+		for (fo = ia->openings.opening_next; fo != &ia->openings;
+		    fo = fo->opening_next)
+			if (file_opening_replicating_dst(fo) == copy->host)
+				break;
+		if (fo == &ia->openings)
+			return (0);
 	}
-	for (fo = ia->openings.opening_next; fo != &ia->openings;
-	    fo = fo->opening_next) {
-		if (file_opening_is_replicating(fo))
-			--replicating;
-	}
-	if (replicating > 0)
-		return (0);
 	if (irs != NULL) {
 		for (fr = irs->replicating_hosts.next_host;
 		    fr != &irs->replicating_hosts; fr = fr->next_host)
@@ -5960,13 +5973,24 @@ inode_close_read(struct file_opening *fo, struct gfarm_timespec *atime,
 	if ((accmode_to_op(fo->flag) & GFS_W_OK) != 0) {
 		inode_del_ref_writers(inode);
 		/* see inode_generation_update_revert() */
-		if (ia->u.f.writers == 0 && ia->u.f.redo_host != NULL) {
-			if (inode->i_gen + 1 == ia->u.f.redo_gen)
-				async_back_channel_fhstat_request(
-				    ia->u.f.redo_host, inode->i_number,
-				    ia->u.f.redo_gen);
-			ia->u.f.redo_host = NULL;
+		if (ia->u.f.writers == 0 && ia->u.f.redo_host != NULL &&
+		    inode->i_gen + 1 == ia->u.f.redo_gen) {
+			/*
+			 * the held entries are released after the reply,
+			 * see gfs_client_fhstat_result()
+			 */
+			async_back_channel_fhstat_request(
+			    ia->u.f.redo_host, inode->i_number,
+			    ia->u.f.redo_gen);
+		} else if (ia->u.f.writers == 0) {
+			/*
+			 * no gfsd process closes the file by
+			 * GFM_PROTO_FHCLOSE_WRITE any more
+			 */
+			dead_file_copy_release_held_at_close(inode->i_number);
 		}
+		if (ia->u.f.writers == 0)
+			ia->u.f.redo_host = NULL;
 	}
 	if ((fo->flag & GFARM_FILE_TRUNC_PENDING) != 0 &&
 	    ia->u.f.writers == 0) {
@@ -6319,6 +6343,16 @@ inode_is_opened_for_writing(struct inode *inode)
 	struct inode_activity *ia = inode->u.c.activity;
 
 	return (ia != NULL && ia->u.f.writers > 0);
+}
+
+/* for dead_file_copy_host_connected() */
+int
+inode_is_opened_for_writing_by_number(gfarm_ino_t inum)
+{
+	struct inode *inode = inode_lookup(inum);
+
+	return (inode != NULL && inode_is_file(inode) &&
+	    inode_is_opened_for_writing(inode));
 }
 
 int
@@ -7601,11 +7635,19 @@ inode_remove_replica_completed(gfarm_ino_t inum, gfarm_int64_t igen,
 	if (igen != inode->i_gen && igen != inode->i_gen + 1)
 		return;
 	copy = inode_get_file_copy(inode, host);
-	if (copy == NULL || !FILE_COPY_IS_BEING_REMOVED(copy))
+	if (copy == NULL)
 		return;
-	if (dead_file_copy_existing(inum,
-	    igen == inode->i_gen ? igen + 1 : inode->i_gen, host))
+	if (FILE_COPY_IS_BEING_REMOVED(copy)) {
+		if (dead_file_copy_existing(inum,
+		    igen == inode->i_gen ? igen + 1 : inode->i_gen, host))
+			return;
+	} else if (FILE_COPY_IS_VALID(copy) || igen != inode->i_gen) {
 		return;
+	}
+	/*
+	 * else: an incomplete replica of this generation,
+	 * see file_replicating_free_by_error_before_request()
+	 */
 
 	(void)inode_remove_file_copy(inode, host);
 	/* abandon error */
