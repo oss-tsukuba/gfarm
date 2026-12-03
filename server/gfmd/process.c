@@ -77,11 +77,15 @@ struct client_initiated_replication {
 	int invalidated;
 };
 
-/* is a client-initiated replication to the opener in flight? */
-int
-file_opening_is_replicating(struct file_opening *fo)
+/*
+ * the destination of the client-initiated replication in flight,
+ * NULL if this is not such a file_opening
+ */
+struct host *
+file_opening_replicating_dst(struct file_opening *fo)
 {
-	return (fo->u.f.replica_source != NULL);
+	return (fo->u.f.replica_source != NULL ?
+	    fo->u.f.replica_source->dst : NULL);
 }
 
 /* discard the result of the client-initiated replication in flight */

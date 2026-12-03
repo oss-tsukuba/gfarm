@@ -31,6 +31,13 @@ struct dead_file_copy {
 	gfarm_uint64_t igen;
 	struct host *host;
 
+	/*
+	 * only valid if dfcstate_held, protected by removal_heldq.mutex:
+	 * the host was connected again while the file was opened for
+	 * writing, see dead_file_copy_host_connected()
+	 */
+	int release_at_close;
+
 	enum dead_file_copy_state {
 		dfcstate_deferred,	/* not on any dfc_workq */
 		dfcstate_kept,		/* do not move to removal_pendingq */
@@ -1503,6 +1510,9 @@ dead_file_copy_mark_held(struct dead_file_copy *dfc)
 		    host_name(dfc->host), state);
 		return;
 	}
+	gfarm_mutex_lock(&removal_heldq.mutex, diag, "lock");
+	dfc->release_at_close = 0;
+	gfarm_mutex_unlock(&removal_heldq.mutex, diag, "unlock");
 	dfc_workq_enqueue(&removal_heldq, dfc, dfcstate_held, diag);
 }
 
@@ -1534,15 +1544,74 @@ dead_file_copy_unhold(struct dead_file_copy *dfc, const char *diag)
  * were not moved to /lost+found are removed.
  * dead_file_copy_host_becomes_up() should be called after this.
  *
- * PREREQUISITE: nothing
+ * the entries of a file which is opened for writing are not released
+ * here but when the file is closed: the connection may have been lost
+ * without a restart of the gfsd, and then a gfsd process which is still
+ * writing the replica closes it by GFM_PROTO_FHCLOSE_WRITE later, see
+ * inode_replica_unabandon_modified() and inode_generation_update_redo().
+ *
+ * PREREQUISITE: giant_lock
  * LOCKS: removal_heldq.mutex -> dfc->mutex
  * SLEEPS: no
  */
 void
 dead_file_copy_host_connected(struct host *host)
 {
-	dfc_workq_host_remove(&removal_heldq, host,
-	    "host connected: removal_heldq");
+	struct dead_file_copy *dfc, *next;
+	static const char diag[] = "dead_file_copy_host_connected";
+
+	gfarm_mutex_lock(&removal_heldq.mutex, diag, "lock");
+	for (dfc = removal_heldq.q.workq_next; dfc != &removal_heldq.q;
+	    dfc = next) {
+		next = dfc->workq_next;
+
+		if (dfc->host != host)
+			continue;
+		if (inode_is_opened_for_writing_by_number(dfc->inum)) {
+			dfc->release_at_close = 1;
+			continue;
+		}
+		dfc_workq_remove(dfc);
+		gfarm_mutex_lock(&dfc->mutex, diag, "dfc state");
+		dfc->state = dfcstate_deferred;
+		gfarm_mutex_unlock(&dfc->mutex, diag, "dfc state");
+		dfc->workq_next = dfc->workq_prev = NULL; /* to be sure */
+	}
+	gfarm_mutex_unlock(&removal_heldq.mutex, diag, "unlock");
+}
+
+/*
+ * the file is not opened for writing any more: release the held entries
+ * of the file which were not released by dead_file_copy_host_connected().
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: removal_heldq.mutex -> dfc->mutex, dead_file_copy_scan.mutex
+ * SLEEPS: no
+ */
+void
+dead_file_copy_release_held_at_close(gfarm_ino_t inum)
+{
+	struct dead_file_copy *dfc, *next;
+	int released = 0;
+	static const char diag[] = "dead_file_copy_release_held_at_close";
+
+	gfarm_mutex_lock(&removal_heldq.mutex, diag, "lock");
+	for (dfc = removal_heldq.q.workq_next; dfc != &removal_heldq.q;
+	    dfc = next) {
+		next = dfc->workq_next;
+
+		if (dfc->inum != inum || !dfc->release_at_close)
+			continue;
+		dfc_workq_remove(dfc);
+		gfarm_mutex_lock(&dfc->mutex, diag, "dfc state");
+		dfc->state = dfcstate_deferred;
+		gfarm_mutex_unlock(&dfc->mutex, diag, "dfc state");
+		dfc->workq_next = dfc->workq_prev = NULL; /* to be sure */
+		released = 1;
+	}
+	gfarm_mutex_unlock(&removal_heldq.mutex, diag, "unlock");
+	if (released)
+		dead_file_copy_inode_status_changed(inum);
 }
 
 /*
@@ -1787,6 +1856,7 @@ dead_file_copy_alloc(gfarm_ino_t inum, gfarm_uint64_t igen, struct host *host)
 	dfc->host = host;
 
 	dfc->state = dfcstate_deferred;
+	dfc->release_at_close = 0;
 	gfarm_mutex_init(&dfc->mutex, diag, "dfc state");
 
 	/* to be sure */
