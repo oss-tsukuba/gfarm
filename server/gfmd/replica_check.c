@@ -415,7 +415,13 @@ replica_check_fix(struct replication_info *info, int *failp)
 		    (long long)info->inum, (long long)info->gen);
 		return (GFARM_ERR_NO_ERROR); /* ignore */
 	}
-	if (inode_is_opened_for_spool_writing(inode)) {
+	/*
+	 * do not replicate either while a generation update is pending,
+	 * since the generation may be reverted.  the check is done again
+	 * when the update is finished.
+	 */
+	if (inode_is_opened_for_spool_writing(inode) ||
+	    inode_new_generation_is_pending(inode)) {
 		RC_LOG_DEBUG(GFARM_MSG_1003627,
 		    "replica_check: %lld:%lld:%s: "
 		    "opened in write mode, ignored",

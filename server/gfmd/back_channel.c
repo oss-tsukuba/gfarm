@@ -430,11 +430,18 @@ gfs_client_fhstat_result(void *p, void *closure, size_t size)
 		    filesize, &atime, &mtime);
 		if (transaction)
 			db_end(diag);
+		/* see dead_file_copy_host_connected() */
+		if (!inode_is_opened_for_writing_by_number(arg->ino))
+			dead_file_copy_release_held_at_close(arg->ino);
 		giant_unlock();
 	} else {
 		gflog_info(GFARM_MSG_UNFIXED, "%s(%lld, %lld, %s): %s", diag,
 		    (long long)arg->ino, (long long)arg->gen,
 		    host_name(arg->host), gfarm_error_string(e));
+		giant_lock();
+		if (!inode_is_opened_for_writing_by_number(arg->ino))
+			dead_file_copy_release_held_at_close(arg->ino);
+		giant_unlock();
 	}
 	free(arg);
 	return (e);
