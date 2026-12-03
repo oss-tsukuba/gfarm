@@ -3048,7 +3048,7 @@ inode_replica_abandon(struct inode *inode, struct host *spool_host,
  */
 static int
 inode_generation_update_revert(struct inode *inode, struct host *spool_host,
-	gfarm_error_t reason, int hold,
+	gfarm_error_t reason, int hold, int closing_spool_writers,
 	int desired_replica_number, char *repattr, const char *diag)
 {
 	gfarm_error_t e;
@@ -3067,8 +3067,14 @@ inode_generation_update_revert(struct inode *inode, struct host *spool_host,
 	 */
 	if (gfmd_is_terminating())
 		return (0);
+	/*
+	 * another process is writing the replica, and will close it.
+	 * `closing_spool_writers' is the number of the references which
+	 * the closing gfsd itself has: 1 if the file is being closed by
+	 * its descriptor, 0 if it is being closed by GFM_PROTO_FHCLOSE_WRITE.
+	 */
 	if (ia->u.f.event_close_mode != INODE_CLOSE_V2_8 ||
-	    ia->u.f.spool_writers > 1)
+	    ia->u.f.spool_writers > closing_spool_writers)
 		return (0);
 	for (copy = inode->u.c.s.f.copies; copy != NULL;
 	    copy = copy->host_next) {
@@ -3510,7 +3516,7 @@ inode_new_generation_by_fd_finish(struct inode *inode, struct peer *peer,
 	    result != GFARM_ERR_CONFLICT_DETECTED &&
 	    inode_generation_update_revert(inode, peer_get_host(peer), result,
 	    close_mode != INODE_CLOSE_V2_8, /* gfsd is disconnected */
-	    desired_replica_number, repattr, diag);
+	    1, desired_replica_number, repattr, diag);
 
 	if (reverted) {
 		/* the metadata of the previous generation is kept */
@@ -3610,7 +3616,7 @@ inode_new_generation_by_cookie_finish(struct inode *inode,
 	    result != GFARM_ERR_CONFLICT_DETECTED &&
 	    inode_generation_update_revert(inode, peer_get_host(peer), result,
 	    close_mode != INODE_CLOSE_V2_8, /* gfsd is disconnected */
-	    /* desired_file_number is unknown */ 1,
+	    0, /* desired_file_number is unknown */ 1,
 	    /* repattr is unknown */ NULL, diag);
 
 	if (reverted) {
@@ -7982,7 +7988,13 @@ inode_prepare_to_replicate(struct inode *inode, struct process *process,
 	if ((flags & GFS_REPLICATE_FILE_FORCE) == 0 &&
 	    inode_is_opened_for_writing(inode))
 		return (GFARM_ERR_FILE_BUSY); /* src is busy */
-	else if ((e = file_replicating_new(inode, dst, src, NULL,
+	/*
+	 * the generation may be reverted,
+	 * see inode_generation_update_revert()
+	 */
+	if (inode_new_generation_is_pending(inode))
+		return (GFARM_ERR_RESOURCE_TEMPORARILY_UNAVAILABLE);
+	if ((e = file_replicating_new(inode, dst, src, NULL,
 	    inode_get_tdirset(inode), frp)) != GFARM_ERR_NO_ERROR)
 		return (e);
 
