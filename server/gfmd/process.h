@@ -93,7 +93,7 @@ struct file_opening {
 struct file_opening *file_opening_alloc(struct inode *,
 	struct peer *, struct host *, int);
 void file_opening_free(struct file_opening *, gfarm_mode_t);
-int file_opening_is_replicating(struct file_opening *);
+struct host *file_opening_replicating_dst(struct file_opening *);
 void file_opening_replication_invalidate(struct file_opening *);
 
 /*
