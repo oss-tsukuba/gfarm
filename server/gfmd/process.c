@@ -74,7 +74,27 @@ struct client_initiated_replication {
 	gfarm_int64_t gen;
 	struct host *dst;
 	gfarm_int32_t cksum_request_flags;
+	int invalidated;
 };
+
+/*
+ * the destination of the client-initiated replication in flight,
+ * NULL if this is not such a file_opening
+ */
+struct host *
+file_opening_replicating_dst(struct file_opening *fo)
+{
+	return (fo->u.f.replica_source != NULL ?
+	    fo->u.f.replica_source->dst : NULL);
+}
+
+/* discard the result of the client-initiated replication in flight */
+void
+file_opening_replication_invalidate(struct file_opening *fo)
+{
+	if (fo->u.f.replica_source != NULL)
+		fo->u.f.replica_source->invalidated = 1;
+}
 
 struct file_opening *
 file_opening_alloc(struct inode *inode,
@@ -754,6 +774,7 @@ process_new_generation_by_fd_abort(struct process *process, struct peer *peer,
 	struct file_opening *fo;
 	gfarm_error_t e = process_get_file_opening(process, peer, fd,
 	    &fo, diag);
+	struct inode *inode;
 	gfarm_ino_t inum;
 	gfarm_uint64_t igen;
 	gfarm_off_t isz;
@@ -769,9 +790,10 @@ process_new_generation_by_fd_abort(struct process *process, struct peer *peer,
 	}
 
 	/* process_new_generation_done() frees `fo' */
-	inum = inode_get_number(fo->inode);
-	igen = inode_get_gen(fo->inode);
-	isz = inode_get_size(fo->inode);
+	inode = fo->inode;
+	inum = inode_get_number(inode);
+	igen = inode_get_gen(inode);
+	isz = inode_get_size(inode);
 
 	e = process_new_generation_done(process, peer, fd,
 	    INODE_CLOSE_V2_4, reason, 0, NULL, NULL, diag);
@@ -1099,25 +1121,60 @@ process_close_or_abort_file(struct process *process, struct peer *peer, int fd,
 
 		/* i.e. REOPENed file, and I am a gfsd. */
 		if ((accmode_to_op(fo->flag) & GFS_W_OK) != 0) {
-			if (aborted) {
-				gflog_warning(GFARM_MSG_1004354,
-				    "gfsd on %s@%s exited"
-				    " without closing write-opened file"
-				    " (pid:%lld fd:%d). inode %llu:%llu"
-				    " might be modified, run gfspooldigest",
-				    peer_get_username(peer),
-				    peer_get_hostname(peer),
-				    (long long)process->pid, (int)fd,
-				    (long long)inode_get_number(fo->inode),
-				    (long long)inode_get_gen(fo->inode));
-			}
 			if (peer_get_pending_new_generation_by_fd(peer)
 			    == fd) {
+				/* this logs what happens to the inode */
 				peer_unset_pending_new_generation_by_fd(peer,
 				    GFARM_ERR_NO_SUCH_PROCESS);
-			} else {
+			} else if (!aborted) {
 				inode_del_ref_spool_writers(fo->inode);
 				inode_check_pending_replication(fo);
+			} else {
+				gfarm_ino_t inum = inode_get_number(fo->inode);
+				gfarm_uint64_t igen = inode_get_gen(fo->inode);
+
+				inode_del_ref_spool_writers(fo->inode);
+				if (inode_replica_abandon_modified(fo->inode,
+				    fo->u.f.spool_host,
+				    fo->u.f.replica_spec.desired_number,
+				    fo->u.f.replica_spec.repattr, diag)) {
+					/*
+					 * do not replicate the replica which
+					 * may be modified
+					 */
+					gflog_warning(GFARM_MSG_UNFIXED,
+					    "gfsd on %s@%s exited"
+					    " without closing write-opened file"
+					    " (pid:%lld fd:%d). inode %llu:%llu"
+					    ": the replica on the host may be "
+					    "modified and is abandoned, "
+					    "the file keeps the content of "
+					    "the other replicas. the replica "
+					    "is kept on the host until the "
+					    "gfsd is restarted, and then moved"
+					    " to /lost+found/%016llX%016llX-%s"
+					    " (or removed, if the spool check "
+					    "is disabled)",
+					    peer_get_username(peer),
+					    peer_get_hostname(peer),
+					    (long long)process->pid, (int)fd,
+					    (long long)inum, (long long)igen,
+					    (unsigned long long)inum,
+					    (unsigned long long)igen,
+					    peer_get_hostname(peer));
+				} else {
+					gflog_warning(GFARM_MSG_1004354,
+					    "gfsd on %s@%s exited"
+					    " without closing write-opened file"
+					    " (pid:%lld fd:%d). inode %llu:%llu"
+					    " might be modified, "
+					    "run gfspooldigest",
+					    peer_get_username(peer),
+					    peer_get_hostname(peer),
+					    (long long)process->pid, (int)fd,
+					    (long long)inum, (long long)igen);
+					inode_check_pending_replication(fo);
+				}
 			}
 		}
 		if (fo->opener != NULL) {
@@ -1287,7 +1344,7 @@ process_close_file_write(struct process *process, struct peer *peer, int fd,
 
 	if ((flags & GFM_PROTO_CLOSE_WRITE_GENERATION_UPDATE_NEEDED) != 0) {
 		/* defer file close for GFM_PROTO_GENERATION_UPDATED */
-		inode_new_generation_by_fd_start(fo->inode, peer);
+		inode_new_generation_by_fd_start(fo->inode, peer, close_mode);
 		peer_set_pending_new_generation_by_fd(peer, fd);
 	} else if (fo->opener != peer && fo->opener != NULL) {
 		/* closing REOPENed file, but the client is still opening */
@@ -1520,6 +1577,7 @@ process_replica_adding(struct process *process, struct peer *peer,
 		}
 		fo->u.f.replica_source->gen = inode_get_gen(fo->inode);
 		fo->u.f.replica_source->dst = dst;
+		fo->u.f.replica_source->invalidated = 0;
 		fo->u.f.replica_source->cksum_request_flags =
 		    cksum_request_flags;
 		fo->u.f.spool_opener = peer;
@@ -1605,6 +1663,7 @@ process_replica_added(struct process *process,
 	    mtime_nsec != mtime->tv_nsec ||
 	    (size != -1 && size != inode_get_size(fo->inode)) ||
 	    fo->u.f.replica_source->gen != inode_get_gen(fo->inode) ||
+	    fo->u.f.replica_source->invalidated ||
 	    src_err != GFARM_ERR_NO_ERROR || dst_err != GFARM_ERR_NO_ERROR) {
 		/*
 		 * the mtime_sec/mtime_nsec comparison above is for
@@ -1634,7 +1693,7 @@ process_replica_added(struct process *process,
 			gflog_notice(GFARM_MSG_1002244,
 			    "inode(%lld) updated during replication: "
 			    "mtime %lld.%09lld/%lld.%09lld, "
-			    "size: %lld/%lld, gen:%lld/%lld",
+			    "size: %lld/%lld, gen:%lld/%lld%s",
 			    (long long)inode_get_number(fo->inode),
 			    (long long)mtime_sec, (long long)mtime_nsec,
 			    (long long)inode_get_mtime(fo->inode)->tv_sec,
@@ -1642,7 +1701,10 @@ process_replica_added(struct process *process,
 			    (long long)size,
 			    (long long)inode_get_size(fo->inode),
 			    (long long)fo->u.f.replica_source->gen,
-			    (long long)inode_get_gen(fo->inode));
+			    (long long)inode_get_gen(fo->inode),
+			    fo->u.f.replica_source->invalidated ?
+			    ", a replica which may be read was abandoned" :
+			    "");
 			e = GFARM_ERR_INVALID_FILE_REPLICA;
 		}
 		inode_remove_replica_incomplete(fo->inode, spool_host,
