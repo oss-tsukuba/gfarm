@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <netdb.h>
+#include <sys/types.h>
+#include <sys/stat.h>
 
 #include <gfarm/gfarm.h>
 
@@ -25,7 +27,8 @@
 #define SASL_CLIENT_CONF	"gfarm-client"
 
 #define SASL_JWT_PATH_ENV	"JWT_USER_PATH"
-#define SASL_JWT_PATHNAME	"/tmp/jwt_user_u%lu/token.jwt"
+#define SASL_JWT_DIRNAME	"/tmp/jwt_user_u%lu"
+#define SASL_JWT_BASENAME	"token.jwt"
 #define SASL_PASSWORD_LEN_MAX	16384	/* enough size to hold OAuth JWT */
 
 struct gfarm_auth_sasl_client_static {
@@ -976,14 +979,57 @@ gfarm_sasl_secret_password_set_by_string(char *s)
 }
 
 /*
+ * The default directory of the JWT file is in /tmp, which is shared by
+ * the users.  If the directory is created by another user, or is writable
+ * by other users, they can make this user use their JWT, and for example,
+ * this user stores files as them without noticing it.
+ * jwt-agent and jwt-logon check the same condition before storing a JWT.
+ *
+ * The directory owned by root is accepted, since root can do anything.
+ */
+static gfarm_error_t
+gfarm_sasl_jwt_dir_check(const char *dir, uid_t uid)
+{
+	gfarm_error_t e;
+	struct stat st;
+
+	if (lstat(dir, &st) == -1) {
+		e = gfarm_errno_to_error(errno);
+		if (e != GFARM_ERR_NO_SUCH_FILE_OR_DIRECTORY)
+			gflog_warning(GFARM_MSG_UNFIXED, "directory %s: %s",
+			    dir, gfarm_error_string(e));
+		return (e);
+	}
+	if (!S_ISDIR(st.st_mode)) { /* including a symbolic link */
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: not a directory, JWT in it is ignored", dir);
+		return (GFARM_ERR_NOT_A_DIRECTORY);
+	}
+	if (st.st_uid != uid && st.st_uid != 0) {
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "directory %s: not owned by you, JWT in it is ignored",
+		    dir);
+		return (GFARM_ERR_OPERATION_NOT_PERMITTED);
+	}
+	if ((st.st_mode & (S_IWGRP|S_IWOTH)) != 0) {
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "directory %s: writable by group or others, "
+		    "JWT in it is ignored", dir);
+		return (GFARM_ERR_OPERATION_NOT_PERMITTED);
+	}
+	return (GFARM_ERR_NO_ERROR);
+}
+
+/*
  * PREREQUISITE: gfarm_privilege_lock
  */
 static gfarm_error_t
 gfarm_sasl_secret_password_set_by_jwt_file(void)
 {
 	gfarm_error_t e;
-	static const char jwt_path_template[] = SASL_JWT_PATHNAME;
-	char path[sizeof(jwt_path_template) + GFARM_INT64STRLEN];
+	static const char jwt_dir_template[] = SASL_JWT_DIRNAME;
+	char path[sizeof(jwt_dir_template) + GFARM_INT64STRLEN +
+	    sizeof(SASL_JWT_BASENAME)];
 	const char *filename;
 	sasl_secret_t *r;
 	char *password;
@@ -992,8 +1038,13 @@ gfarm_sasl_secret_password_set_by_jwt_file(void)
 	int popened = 0;
 
 	if ((filename = getenv(SASL_JWT_PATH_ENV)) == NULL) {
-		snprintf(path, sizeof path, jwt_path_template,
+		/* check the directory before appending the file name */
+		snprintf(path, sizeof path, jwt_dir_template,
 		    (unsigned long)getuid());
+		e = gfarm_sasl_jwt_dir_check(path, getuid());
+		if (e != GFARM_ERR_NO_ERROR)
+			return (e);
+		strcat(path, "/" SASL_JWT_BASENAME);
 		filename = path;
 	}
 
