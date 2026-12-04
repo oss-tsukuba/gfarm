@@ -3344,12 +3344,64 @@ inode_generation_held_release(struct inode *inode, gfarm_int64_t held_gen)
 			    copy->host, 1, tdirset, NULL);
 			/* abandon error */
 		} else if (FILE_COPY_IS_VALID(copy) ||
-		    FILE_COPY_IS_BEING_REMOVED(copy)) {
+		    (FILE_COPY_IS_BEING_REMOVED(copy) &&
+		     dead_file_copy_existing(inode->i_number, inode->i_gen,
+		     copy->host))) {
 			copyp = &copy->host_next;
 			continue;
 		}
+		/*
+		 * else: a replica being created, or a replica of
+		 * the previous generation which was being removed
+		 * before the generation update
+		 */
 		*copyp = copy->host_next;
 		free(copy);
+	}
+}
+
+/*
+ * the replica of the new generation does not exist (or cannot be used
+ * any more): go back to the previous generation, and make the replicas
+ * which have been held valid again.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: dbq.mutex, dfc_allq.mutex
+ * SLEEPS: yes (dbq.mutex)
+ */
+static void
+inode_generation_held_revert(struct inode *inode, const char *diag)
+{
+	gfarm_error_t e;
+	struct file_copy *copy, **copyp;
+
+	--inode->i_gen;
+	e = db_inode_gen_modify(inode->i_number, inode->i_gen);
+	if (e != GFARM_ERR_NO_ERROR)
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "%s: db_inode_gen_modify(%lld, %lld): %s", diag,
+		    (long long)inode->i_number, (long long)inode->i_gen,
+		    gfarm_error_string(e));
+	inode_cksum_invalidate_all(inode);
+	inode_cksum_remove(inode);
+	for (copyp = &inode->u.c.s.f.copies; (copy = *copyp) != NULL; ) {
+		if (FILE_COPY_IS_HELD(copy)) {
+			copy->flags = FILE_COPY_VALID;
+		} else if (FILE_COPY_IS_BEING_REMOVED(copy) &&
+		    !dead_file_copy_existing(inode->i_number, inode->i_gen,
+		    copy->host) &&
+		    !dead_file_copy_existing(inode->i_number, inode->i_gen + 1,
+		    copy->host)) {
+			/*
+			 * the removal which was started before the generation
+			 * update was completed while the replicas were held,
+			 * see inode_remove_replica_completed()
+			 */
+			*copyp = copy->host_next;
+			free(copy);
+			continue;
+		}
+		copyp = &copy->host_next;
 	}
 }
 
@@ -3513,17 +3565,40 @@ inode_generation_uncertain_host_connected(struct host *host)
 
 /*
  * PREREQUISITE: giant_lock
- * LOCKS: nothing
- * SLEEPS: no
+ * LOCKS: the locks of inode_generation_held_revert() and
+ *	inode_generation_uncertain_free(), replica_check_mutex
+ * SLEEPS: yes (dbq.mutex)
  */
 void
 inode_generation_uncertain_host_removed(struct host *host)
 {
 	struct inode_generation_uncertain *u, **up;
+	struct inode *inode;
+	static const char diag[] = "inode_generation_uncertain_host_removed";
 
 	for (up = &generation_uncertain_list; (u = *up) != NULL; ) {
 		if (u->host == host) {
 			*up = u->next;
+			/*
+			 * the gfsd cannot be asked any more.
+			 * do not remove the replicas which are held,
+			 * they are the only replicas of the file.
+			 */
+			if (u->holding && !gfarm_read_only_mode() &&
+			    (inode = inode_lookup(u->inum)) != NULL &&
+			    inode_is_file(inode) && inode->i_gen == u->gen) {
+				inode_generation_held_revert(inode, diag);
+				u->holding = 0;
+				gflog_warning(GFARM_MSG_UNFIXED,
+				    "%s: inode %lld: %s was removed before "
+				    "the gfsd reported whether the replica of "
+				    "generation %lld exists, reverted to "
+				    "%lld: the file keeps the previous "
+				    "content", diag, (long long)u->inum,
+				    host_name(host), (long long)u->gen,
+				    (long long)inode->i_gen);
+				replica_check_start_rep_request_failed();
+			}
 			inode_generation_uncertain_free(u);
 		} else {
 			up = &u->next;
@@ -3736,20 +3811,7 @@ inode_generation_fhstat_result(gfarm_ino_t inum, gfarm_int64_t gen,
 		}
 		if (dead_file_copy_existing_on_any_host(inum, gen))
 			return;
-		--inode->i_gen;
-		e = db_inode_gen_modify(inum, inode->i_gen);
-		if (e != GFARM_ERR_NO_ERROR)
-			gflog_error(GFARM_MSG_UNFIXED,
-			    "%s: db_inode_gen_modify(%lld, %lld): %s", diag,
-			    (long long)inum, (long long)inode->i_gen,
-			    gfarm_error_string(e));
-		inode_cksum_invalidate_all(inode);
-		inode_cksum_remove(inode);
-		for (copy = inode->u.c.s.f.copies; copy != NULL;
-		    copy = copy->host_next) {
-			if (FILE_COPY_IS_HELD(copy))
-				copy->flags = FILE_COPY_VALID;
-		}
+		inode_generation_held_revert(inode, diag);
 		u->holding = 0;
 		/* what was written, if it exists, has the previous name */
 		e = inode_replica_abandon(inode, host, tdirset, &dfc);
