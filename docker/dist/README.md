@@ -125,6 +125,7 @@ When you would like to execute `all.sh` (or `all-rpm.sh`) again, execute `unconf
 When you change the source code, execute `docker/dist/install.sh` in the top source directory and `restart.sh`.
 
 When you install Gfarm by `all.sh`, `regress.sh` and `failover.sh` are available for tests.
+`regress.sh` runs the regression test with the root privilege on c1 and the one as a user on c2.  To run only one of them, specify `root` or `user` as an argument.
 
 ## For OAuth authentication
 
@@ -176,6 +177,10 @@ Wait settings can be overridden with environment variables:
 | `MYSQL_WAIT_TIMEOUT_SECONDS` | `300` | Maximum wait for MariaDB |
 | `MARIADB_ADMIN_CONNECT_TIMEOUT_SECONDS` | `2` | Per-check MariaDB connection timeout |
 
+The ports of the remote desktop (13389) and the http proxy (13128) are published on 127.0.0.1 of the host where Docker containers for Gfarm is running, because ports published by Docker bypass the firewall of the host.  To use them from another host, forward the ports by ssh, and specify localhost as follows.
+
+    % ssh -L 13389:127.0.0.1:13389 -L 13128:127.0.0.1:13128 (the host where Docker containers for Gfarm is running)
+
 - connect remote desktop to localhost:13389
 - login ubuntu/ubuntu
 - launch Firefox (or Chromium (/rdesktop/chromium-start.sh))
@@ -203,7 +208,7 @@ Passphrase: (paste the passphrase displayed)
 
 - proxy server settings for any web browser on your desktop
   - protocol: HTTP
-  - server: (IP address of the host where Docker containers for Gfarm is running)
+  - server: localhost
   - port: 13128
 - connect to https://jwt-server/ by web browser
 - ignore the certificate warning on https://jwt-server/

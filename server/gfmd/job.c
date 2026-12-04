@@ -126,9 +126,11 @@ job_table_remove(int id, char *user, struct job_table_entry **listp)
 {
 	struct job_table_entry **pp = listp;
 
-	if (id >= job_table_size || job_table[id] == NULL)
+	if (id < 0 || id >= job_table_size || job_table[id] == NULL)
 		return (EBADF);
-	if (strcmp(job_table[id]->info->user, user) != 0)
+	/* `user' is NULL, if the process of the peer was already freed */
+	if (user != NULL && job_table[id]->info->user != NULL &&
+	    strcmp(job_table[id]->info->user, user) != 0)
 		return (EPERM);
 
 	for (; *pp != NULL; pp = &(*pp)->next)
@@ -271,7 +273,7 @@ gfj_server_register(struct peer *peer, int from_client, int skip)
 		info->nodes[i].state = GFJ_NODE_NONE;
 	}
 
-	if (skip || !from_client) {
+	if (skip || !from_client || user == NULL) {
 		for (i = 0; i < total_nodes; i++)
 			free(info->nodes[i].hostname);
 		for (i = 0; i < argc; i++)
@@ -339,9 +341,9 @@ gfj_server_register_node(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFJ_PROTO_REGISTER_NODE";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_fatal(GFARM_MSG_1000295, "%s: not implemented", diag);
-
-	return (gfj_server_put_reply(peer, diag, GFARM_ERR_NO_ERROR, ""));
+	gflog_warning(GFARM_MSG_UNFIXED, "%s: not implemented", diag);
+	peer_record_protocol_error(peer);
+	return (GFARM_ERR_PROTOCOL);
 }
 
 gfarm_error_t
@@ -546,8 +548,7 @@ gfj_server_hostinfo(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFJ_PROTO_HOSTINFO";
 
 	/* XXX - NOT IMPLEMENTED */
-
-	gflog_fatal(GFARM_MSG_1000296, "%s: not implemented", diag);
-
-	return (gfj_server_put_reply(peer, diag, GFARM_ERR_NO_ERROR, ""));
+	gflog_warning(GFARM_MSG_UNFIXED, "%s: not implemented", diag);
+	peer_record_protocol_error(peer);
+	return (GFARM_ERR_PROTOCOL);
 }

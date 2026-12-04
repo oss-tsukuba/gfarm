@@ -1903,7 +1903,8 @@ gfm_server_remove(struct peer *peer, int from_client, int skip)
 	giant_unlock();
 	e2 = gfm_server_put_reply(peer, diag, e, "");
 
-	if (gfarm_ctxp->file_trace && !GFARM_S_ISDIR(inodet.imode)) {
+	if (gfarm_ctxp->file_trace && e == GFARM_ERR_NO_ERROR &&
+	    !GFARM_S_ISDIR(inodet.imode)) {
 		if ((e = process_get_path_for_trace_log(process, peer, cfd,
 		    &path, diag)) != GFARM_ERR_NO_ERROR) {
 			gflog_error(GFARM_MSG_1003296,
@@ -3084,7 +3085,9 @@ reopen_resume(struct peer *peer, void *closure, int *suspendedp)
 		    (long long)inum, (long long)gen, flags);
 		e = GFARM_ERR_READ_ONLY_FILE_SYSTEM;
 	} else {
-		if (db_begin(diag) == GFARM_ERR_NO_ERROR)
+		/* db_begin() must not be called in read_only mode */
+		if (!gfarm_read_only_mode() &&
+		    db_begin(diag) == GFARM_ERR_NO_ERROR)
 			transaction = 1;
 		e = process_reopen_file(process, peer, spool_host, arg->fd,
 		    &inum, &gen, &mode, &flags, &to_create, diag);
@@ -3899,6 +3902,8 @@ gfm_server_fhclose_write(struct peer *peer, int from_client, int skip,
 	e = gfm_server_fhclose_write_common(
 	    peer, from_client, INODE_CLOSE_V2_4, inum, size, &atime, &mtime,
 	    &flags, &old_gen, &new_gen, &cookie, suspendedp, diag);
+	if (*suspendedp) /* fhclose_write_resume() will reply */
+		return (GFARM_ERR_NO_ERROR);
 
 	return (gfm_server_put_reply(peer, diag, e, "illl",
 	    flags, old_gen, new_gen, cookie));
@@ -3924,6 +3929,8 @@ gfm_server_fhclose_write_v2_8(struct peer *peer, int from_client, int skip,
 	e = gfm_server_fhclose_write_common(
 	    peer, from_client, INODE_CLOSE_V2_8, inum, 0, NULL, NULL,
 	    &flags, &old_gen, &new_gen, &cookie, suspendedp, diag);
+	if (*suspendedp) /* fhclose_write_resume() will reply */
+		return (GFARM_ERR_NO_ERROR);
 
 	return (gfm_server_put_reply(peer, diag, e, "illl",
 	    flags, old_gen, new_gen, cookie));
@@ -3967,6 +3974,8 @@ gfm_server_fhclose_write_cksum(struct peer *peer, int from_client, int skip,
 	e = gfm_server_fhclose_write_common(
 	    peer, from_client, INODE_CLOSE_V2_4, inum, size, &atime, &mtime,
 	    &flags, &old_gen, &new_gen, &cookie, suspendedp, diag);
+	if (*suspendedp) /* fhclose_write_resume() will reply */
+		return (GFARM_ERR_NO_ERROR);
 
 	return (gfm_server_put_reply(peer, diag, e, "illl",
 	    flags, old_gen, new_gen, cookie));
@@ -3984,10 +3993,20 @@ generation_updated_common(struct peer *peer, int from_client,
 	struct host *spool_host;
 	struct process *process;
 	struct inode *inode;
+	int transaction = 0;
 
 	giant_lock();
 
 	/* callees of process_new_generation_done() handle read_only */
+
+	/*
+	 * process_new_generation_done() updates the database several times.
+	 * do them in one transaction, otherwise each of them is synchronized
+	 * to the journal file and the synchronous slaves
+	 * while holding giant_lock.
+	 */
+	if (!gfarm_read_only_mode() && db_begin(diag) == GFARM_ERR_NO_ERROR)
+		transaction = 1;
 
 	if (from_client) { /* from gfsd only */
 		gflog_debug(GFARM_MSG_1002266, "%s: from client", diag);
@@ -4027,6 +4046,10 @@ generation_updated_common(struct peer *peer, int from_client,
 		    host_name(spool_host), fd,
 		    gfarm_error_string(result));
 	}
+
+	if (transaction)
+		db_end(diag);
+
 	return (e);
 }
 
@@ -4110,13 +4133,11 @@ generation_updated_by_cookie_common(struct peer *peer, int from_client,
 		    peer_get_pending_new_generation_by_cookie(peer, cookie);
 
 		if (inode == NULL) {
+			/* `inode' is NULL, it must not be referred here */
 			gflog_info(GFARM_MSG_1005198, "%s (%s@%s) "
-			    "cookie %llu for inode %llu:%llu during read_only:"
-			    " obsolete cookie",
+			    "cookie %llu during read_only: obsolete cookie",
 			    diag,
 			    peer_get_username(peer), peer_get_hostname(peer),
-			    (long long)inode_get_number(inode),
-			    (long long)inode_get_gen(inode),
 			    (long long)cookie);
 			e = GFARM_ERR_BAD_COOKIE;
 		} else {
@@ -4772,6 +4793,12 @@ gfm_server_replica_remove_by_file(struct peer *peer, int from_client, int skip)
 		gflog_debug(GFARM_MSG_1001956,
 			"process_get_file_inode() failed: %s",
 			gfarm_error_string(e));
+	} else if (!inode_is_file(inode)) {
+		e = inode_is_dir(inode) ? GFARM_ERR_IS_A_DIRECTORY :
+		    GFARM_ERR_OPERATION_NOT_SUPPORTED;
+		gflog_debug(GFARM_MSG_UNFIXED, "%s: inode %llu: %s", diag,
+		    (long long)inode_get_number(inode),
+		    gfarm_error_string(e));
 	} else if ((host = host_lookup(hostname)) == NULL) {
 		gflog_debug(GFARM_MSG_1001957, "host_lookup() failed");
 		e = GFARM_ERR_NO_SUCH_OBJECT;

@@ -7,6 +7,8 @@
 #include <stdio.h>
 #include <unistd.h>
 #include <netdb.h>
+#include <sys/types.h>
+#include <sys/stat.h>
 
 #include <gfarm/gfarm.h>
 
@@ -25,9 +27,9 @@
 #define SASL_CLIENT_CONF	"gfarm-client"
 
 #define SASL_JWT_PATH_ENV	"JWT_USER_PATH"
-#define SASL_JWT_PATHNAME	"/tmp/jwt_user_u%lu/token.jwt"
+#define SASL_JWT_DIRNAME	"/tmp/jwt_user_u%lu"
+#define SASL_JWT_BASENAME	"token.jwt"
 #define SASL_PASSWORD_LEN_MAX	16384	/* enough size to hold OAuth JWT */
-#define SASL_MECH_DELIMITER " \t"
 
 struct gfarm_auth_sasl_client_static {
 	gfarm_error_t sasl_client_initialized;
@@ -38,46 +40,6 @@ struct gfarm_auth_sasl_client_static {
 		double d; /* for alignment */
 	} u;
 };
-
-static int
-has_common_token(const char *words1, const char *words2) {
-	if (!words1 || !words2 || !*words2) {
-		return (0);
-	}
-
-	const char *p = words1;
-
-	while (*p) {
-		/* get a word from words1 */
-		p += strspn(p, SASL_MECH_DELIMITER);
-		if (!*p) {
-			break;
-		}
-
-		const char *word1 = p;
-		size_t len1 = strcspn(p, SASL_MECH_DELIMITER);
-		p += len1;
-
-		/* compare to all words in words2 */
-		const char *n = words2;
-		while (*n) {
-			n += strspn(n, SASL_MECH_DELIMITER);
-			if (!*n) {
-				break;
-			}
-
-			const char *word2 = n;
-			size_t len2 = strcspn(n, SASL_MECH_DELIMITER);
-			n += len2;
-
-			if (len1 == len2 && strncmp(word1, word2, len2) == 0) {
-				return (1);
-			}
-		}
-	}
-
-	return (0);
-}
 
 gfarm_error_t
 gfarm_auth_request_sasl_common(struct gfp_xdr *conn,
@@ -204,8 +166,8 @@ gfarm_auth_request_sasl_common(struct gfp_xdr *conn,
 	}
 
 	if (gfarm_ctxp->sasl_mechanisms != NULL &&
-	    !has_common_token(mechanism_candidates,
-				  gfarm_ctxp->sasl_mechanisms)) {
+	    !gfarm_sasl_mechanism_list_match(mechanism_candidates,
+	    gfarm_ctxp->sasl_mechanisms)) {
 
 		/* chosen_mechanism == "" means error */
 		e = gfp_xdr_send(conn, "s", "");
@@ -228,10 +190,11 @@ gfarm_auth_request_sasl_common(struct gfp_xdr *conn,
 		return (GFARM_ERR_AUTHENTICATION);
 	}
 
+	/* choose a mechanism from the ones both sides allow */
+	gfarm_sasl_mechanism_list_filter(mechanism_candidates,
+	    gfarm_ctxp->sasl_mechanisms);
 	gfarm_privilege_lock("sasl_client_start");
-	r = sasl_client_start(sasl_conn,
-	    gfarm_ctxp->sasl_mechanisms != NULL ?
-	    gfarm_ctxp->sasl_mechanisms : mechanism_candidates,
+	r = sasl_client_start(sasl_conn, mechanism_candidates,
 	    NULL, &data, &len, &chosen_mechanism);
 	gfarm_privilege_unlock("sasl_client_start");
 	free(mechanism_candidates);
@@ -562,8 +525,8 @@ gfarm_auth_request_sasl_receive_mechanisms(int events, int fd, void *closure,
 		    state->hostname);
 		free(mechanism_candidates);
 	} else if (gfarm_ctxp->sasl_mechanisms != NULL &&
-	    !has_common_token(mechanism_candidates,
-				  gfarm_ctxp->sasl_mechanisms)) {
+	    !gfarm_sasl_mechanism_list_match(mechanism_candidates,
+	    gfarm_ctxp->sasl_mechanisms)) {
 
 		/* chosen_mechanism == "" means error */
 		e = gfp_xdr_send(state->conn, "s", "");
@@ -588,10 +551,11 @@ gfarm_auth_request_sasl_receive_mechanisms(int events, int fd, void *closure,
 		gfarm_fd_event_set_callback(state->writable,
 		    gfarm_auth_request_sasl_send_chosen_mechanism, state);
 
+		/* choose a mechanism from the ones both sides allow */
+		gfarm_sasl_mechanism_list_filter(mechanism_candidates,
+		    gfarm_ctxp->sasl_mechanisms);
 		gfarm_privilege_lock("sasl_client_start");
-		r = sasl_client_start(state->sasl_conn,
-		    gfarm_ctxp->sasl_mechanisms != NULL ?
-		    gfarm_ctxp->sasl_mechanisms : mechanism_candidates,
+		r = sasl_client_start(state->sasl_conn, mechanism_candidates,
 		    NULL, &state->data, &state->len,
 		    &state->chosen_mechanism);
 		gfarm_privilege_unlock("sasl_client_start");
@@ -1015,14 +979,57 @@ gfarm_sasl_secret_password_set_by_string(char *s)
 }
 
 /*
+ * The default directory of the JWT file is in /tmp, which is shared by
+ * the users.  If the directory is created by another user, or is writable
+ * by other users, they can make this user use their JWT, and for example,
+ * this user stores files as them without noticing it.
+ * jwt-agent and jwt-logon check the same condition before storing a JWT.
+ *
+ * The directory owned by root is accepted, since root can do anything.
+ */
+static gfarm_error_t
+gfarm_sasl_jwt_dir_check(const char *dir, uid_t uid)
+{
+	gfarm_error_t e;
+	struct stat st;
+
+	if (lstat(dir, &st) == -1) {
+		e = gfarm_errno_to_error(errno);
+		if (e != GFARM_ERR_NO_SUCH_FILE_OR_DIRECTORY)
+			gflog_warning(GFARM_MSG_UNFIXED, "directory %s: %s",
+			    dir, gfarm_error_string(e));
+		return (e);
+	}
+	if (!S_ISDIR(st.st_mode)) { /* including a symbolic link */
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: not a directory, JWT in it is ignored", dir);
+		return (GFARM_ERR_NOT_A_DIRECTORY);
+	}
+	if (st.st_uid != uid && st.st_uid != 0) {
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "directory %s: not owned by you, JWT in it is ignored",
+		    dir);
+		return (GFARM_ERR_OPERATION_NOT_PERMITTED);
+	}
+	if ((st.st_mode & (S_IWGRP|S_IWOTH)) != 0) {
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "directory %s: writable by group or others, "
+		    "JWT in it is ignored", dir);
+		return (GFARM_ERR_OPERATION_NOT_PERMITTED);
+	}
+	return (GFARM_ERR_NO_ERROR);
+}
+
+/*
  * PREREQUISITE: gfarm_privilege_lock
  */
 static gfarm_error_t
 gfarm_sasl_secret_password_set_by_jwt_file(void)
 {
 	gfarm_error_t e;
-	static const char jwt_path_template[] = SASL_JWT_PATHNAME;
-	char path[sizeof(jwt_path_template) + GFARM_INT64STRLEN];
+	static const char jwt_dir_template[] = SASL_JWT_DIRNAME;
+	char path[sizeof(jwt_dir_template) + GFARM_INT64STRLEN +
+	    sizeof(SASL_JWT_BASENAME)];
 	const char *filename;
 	sasl_secret_t *r;
 	char *password;
@@ -1031,8 +1038,13 @@ gfarm_sasl_secret_password_set_by_jwt_file(void)
 	int popened = 0;
 
 	if ((filename = getenv(SASL_JWT_PATH_ENV)) == NULL) {
-		snprintf(path, sizeof path, jwt_path_template,
+		/* check the directory before appending the file name */
+		snprintf(path, sizeof path, jwt_dir_template,
 		    (unsigned long)getuid());
+		e = gfarm_sasl_jwt_dir_check(path, getuid());
+		if (e != GFARM_ERR_NO_ERROR)
+			return (e);
+		strcat(path, "/" SASL_JWT_BASENAME);
 		filename = path;
 	}
 

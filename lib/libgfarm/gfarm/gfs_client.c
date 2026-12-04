@@ -53,6 +53,7 @@
 #include "config.h"
 #include "conn_cache.h"
 #include "gfs_proto.h"
+#include "gfm_proto.h" /* GFM_PROTO_PROCESS_KEY_LEN_SHAREDSECRET */
 #define GFARM_USE_OPENSSL
 #include "gfs_client.h"
 #include "gfm_client.h"
@@ -79,6 +80,9 @@ struct gfs_connection {
 
 	int is_local;
 	gfarm_pid_t pid; /* parallel process ID */
+	/* the key of the process, to identify the process with pid */
+	char pid_key[GFM_PROTO_PROCESS_KEY_LEN_SHAREDSECRET];
+	size_t pid_key_len;
 
 	int opened; /* reference counter */
 
@@ -229,6 +233,35 @@ gfs_client_pid(struct gfs_connection *gfs_server)
 	return (gfs_server->pid);
 }
 
+static void
+gfs_client_pid_set(struct gfs_connection *gfs_server, gfarm_pid_t pid,
+	const char *key, size_t size)
+{
+	gfs_server->pid = pid;
+	if (size <= sizeof(gfs_server->pid_key)) {
+		memcpy(gfs_server->pid_key, key, size);
+		gfs_server->pid_key_len = size;
+	} else { /* never matches in gfs_client_process_is_set_to() */
+		gfs_server->pid_key_len = 0;
+	}
+}
+
+/*
+ * is this gfsd set to the specified process?
+ *
+ * the pid alone cannot tell it, because a process of another gfmd,
+ * e.g. the new master gfmd after a failover, may have the same pid.
+ */
+int
+gfs_client_process_is_set_to(struct gfs_connection *gfs_server,
+	const char *key, size_t size, gfarm_pid_t pid)
+{
+	return (gfs_server->pid != 0 && gfs_server->pid == pid &&
+	    gfs_server->pid_key_len != 0 &&
+	    gfs_server->pid_key_len == size &&
+	    memcmp(gfs_server->pid_key, key, size) == 0);
+}
+
 int
 gfs_client_connection_failover_count(struct gfs_connection *gfs_server)
 {
@@ -243,7 +276,8 @@ gfs_client_connection_set_failover_count(
 }
 
 #define gfs_client_connection_is_cached(gfs_server) \
-	gfp_is_cached_connection((gfs_server)->cache_entry)
+	gfp_is_cached_connection(&staticp->server_cache, \
+	    (gfs_server)->cache_entry)
 
 #define gfs_client_connection_used(gfs_server) \
 	gfp_cached_connection_used(&staticp->server_cache, \
@@ -746,17 +780,23 @@ gfs_client_connection_acquire(const char *canonical_hostname, const char *user,
 	return (e);
 }
 
-/* NOTE: the caller should check gfmd failover */
-gfarm_error_t
-gfs_client_connection_acquire_by_host(struct gfm_connection *gfm_server,
+/*
+ * *gfm_errorp is set to true, if the error is returned from gfmd.
+ * otherwise, e.g. if the error is caused by gfsd, it is set to false.
+ */
+static gfarm_error_t
+gfs_client_connection_acquire_by_host0(struct gfm_connection *gfm_server,
 	const char *canonical_hostname, int port,
-	struct gfs_connection **gfs_serverp, const char *source_ip)
+	struct gfs_connection **gfs_serverp, const char *source_ip,
+	int *gfm_errorp)
 {
 	gfarm_error_t e;
 	struct gfp_cached_connection *cache_entry;
 	int created;
 	struct sockaddr peer_addr;
 	const char *user = gfm_client_username(gfm_server);
+
+	*gfm_errorp = 0;
 
 	/*
 	 * lookup gfs_server_cache first,
@@ -777,7 +817,9 @@ gfs_client_connection_acquire_by_host(struct gfm_connection *gfm_server,
 	}
 	e = gfm_host_address_get(gfm_server, canonical_hostname, port,
 	    &peer_addr, NULL);
-	if (e == GFARM_ERR_NO_ERROR)
+	if (e != GFARM_ERR_NO_ERROR)
+		*gfm_errorp = 1;
+	else
 		e = gfs_client_connection_alloc_and_auth(canonical_hostname,
 		    user, &peer_addr, cache_entry, gfs_serverp, source_ip,
 		    gfarm_filesystem_failover_count(
@@ -795,6 +837,18 @@ gfs_client_connection_acquire_by_host(struct gfm_connection *gfm_server,
 			gfarm_error_string(e));
 	}
 	return (e);
+}
+
+/* NOTE: the caller should check gfmd failover */
+gfarm_error_t
+gfs_client_connection_acquire_by_host(struct gfm_connection *gfm_server,
+	const char *canonical_hostname, int port,
+	struct gfs_connection **gfs_serverp, const char *source_ip)
+{
+	int gfm_error;
+
+	return (gfs_client_connection_acquire_by_host0(gfm_server,
+	    canonical_hostname, port, gfs_serverp, source_ip, &gfm_error));
 }
 
 /*
@@ -905,15 +959,22 @@ gfs_client_connection_and_process_acquire(
 	struct gfs_connection *gfs_server;
 	int gfsd_nretries = GFS_CONN_RETRY_COUNT;
 	int failover_nretries = GFS_FAILOVER_RETRY_COUNT;
+	int gfm_error;
 
 	for (;;) {
 		for (;;) {
-			e = gfs_client_connection_acquire_by_host(
+			e = gfs_client_connection_acquire_by_host0(
 			    *gfm_serverp, canonical_hostname, port,
-			    &gfs_server, source_ip);
+			    &gfs_server, source_ip, &gfm_error);
 			if (e == GFARM_ERR_NO_ERROR)
 				break;
-			if (!gfm_client_connection_should_failover(
+			/*
+			 * a connection error to gfsd does not mean
+			 * a gfmd failover.  return it to the caller,
+			 * which may schedule another host.
+			 */
+			if (!gfm_error ||
+			    !gfm_client_connection_should_failover(
 			    *gfm_serverp, e) || --failover_nretries < 0) {
 				gflog_debug(GFARM_MSG_1003902,
 				    "gfs_client_connection_acquire_by_host: "
@@ -1091,8 +1152,17 @@ gfs_client_connect_start_auth(int events, int fd, void *closure,
 	struct gfs_client_connect_state *state = closure;
 	int error;
 	socklen_t error_size = sizeof(error);
-	int rv = getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &error_size);
+	int rv;
 
+	if ((events & GFARM_EVENT_TIMEOUT) != 0) {
+		assert(events == GFARM_EVENT_TIMEOUT);
+		/* the connection is disposed by the result function */
+		state->error = GFARM_ERR_OPERATION_TIMED_OUT;
+		if (state->continuation != NULL)
+			(*state->continuation)(state->closure);
+		return;
+	}
+	rv = getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &error_size);
 	if (rv == -1) { /* Solaris, see UNP by rstevens */
 		state->error = gfarm_errno_to_error(errno);
 	} else if (error != 0) {
@@ -1217,13 +1287,22 @@ gfs_client_connect_request_multiplexed(struct gfarm_eventqueue *q,
 	state->error = GFARM_ERR_NO_ERROR;
 #ifndef __KERNEL__
 	if (connection_in_progress) {
-		state->writable = gfarm_fd_event_alloc(GFARM_EVENT_WRITE,
+		struct timeval timeout;
+
+		/*
+		 * Without the timeout, this waits until TCP gives up
+		 * (more than 2 minutes), if the host is unreachable.
+		 */
+		timeout.tv_sec = connect_timeout;
+		timeout.tv_usec = 0;
+		state->writable = gfarm_fd_event_alloc(
+		    GFARM_EVENT_WRITE|GFARM_EVENT_TIMEOUT,
 		    gfp_xdr_fd(gfs_server->conn), NULL, NULL,
 		    gfs_client_connect_start_auth, state);
 		if (state->writable == NULL) {
 			e = GFARM_ERR_NO_MEMORY;
 		} else if ((rv = gfarm_eventqueue_add_event(q, state->writable,
-		    NULL)) == 0) {
+		    &timeout)) == 0) {
 			*statepp = state;
 			/* go to gfs_client_connect_start_auth() */
 			return (GFARM_ERR_NO_ERROR);
@@ -1630,7 +1709,7 @@ gfs_client_process_set(struct gfs_connection *gfs_server,
 	e = gfs_client_rpc_wo_lock(gfs_server, 0,
 	    GFS_PROTO_PROCESS_SET, "ibl/", type, size, key, pid);
 	if (e == GFARM_ERR_NO_ERROR)
-		gfs_server->pid = pid;
+		gfs_client_pid_set(gfs_server, pid, key, size);
 	else
 		gflog_debug(GFARM_MSG_1001202,
 			"gfs_client_rpc() failed: %s",
@@ -1649,7 +1728,7 @@ gfs_client_process_reset(struct gfs_connection *gfs_server,
 	e = gfs_client_rpc_wo_lock(gfs_server, 0, GFS_PROTO_PROCESS_RESET,
 		"ibli/", type, size, key, pid, gfs_server->failover_count);
 	if (e == GFARM_ERR_NO_ERROR)
-		gfs_server->pid = pid;
+		gfs_client_pid_set(gfs_server, pid, key, size);
 	else {
 		gfs_server->pid = 0;
 		gflog_debug(GFARM_MSG_1003377,

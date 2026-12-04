@@ -4,6 +4,26 @@
 
 本マニュアルはGfarmが導入されていることを前提として、Gfarmの構築を行うためのものです。Gfarmを構築するために、まずファイルシステムメタデータを管理するメタデータサーバの構築を行います。その後、ファイルシステムノード、クライアントの構築を行います。
 
+### サービス操作コマンドの読み替え
+
+本マニュアルは systemd を用いる Linux を前提としています。
+それ以外のシステム（FreeBSD、NetBSD、macOS、SysVinit を用いる Linux など）や、
+config-gfarm で `--prefix` オプションを指定した場合は、
+`sudo systemctl 操作 サービス名` を、
+root で実行する `$RC_DIR/サービス名 操作` に読み替えてください。
+ただし `systemctl start gfmd-slave` は `$RC_DIR/gfmd slavestart` となります。
+`systemctl enable` に相当する設定は `config-gfarm` が行います
+（`--prefix` 指定時および自動 enable が未実装の macOS は除く）。
+
+| OS             | $RC_DIR               |
+| -------------- | --------------------- |
+| FreeBSD, macOS | `/usr/local/etc/rc.d` |
+| NetBSD         | `/etc/rc.d`           |
+| その他         | `/etc/init.d`         |
+
+`--prefix` を指定した場合は `<prefix>/etc/rc.d`（FreeBSD、NetBSD、macOS）
+または `<prefix>/etc/init.d`（その他）となります。
+
 ## メタデータサーバ設定
 
 メタデータサーバは複数のサーバでマスタースレーブ型の冗長構成をとることができます。以下、ローカルサーバの特権ユーザで実行する必要のあるコマンドはsudoで実行しています。
@@ -128,7 +148,7 @@ Gfarmの構築をマスターメタデータサーバと同様に行います。
 mds[23]% sudo config-gfarm -N -A $USER -r -X -d md5
 ```
 
-`config-gfarm`のオプションはメタデータサーバを構築したときと同じオプションを指定します。
+`config-gfarm`のオプションはマスターメタデータサーバを構築したときと同じオプションを指定します。
 -Nオプションはconfig-gfarm実行時にサーバ起動を行わないオプションです。
 <!-- >
 次に、マスターと同様に有効にする認証方式を`gfmd.conf`に追加します。
@@ -200,7 +220,7 @@ TLS通信を利用する場合ファイルシステムノードのサービス�
 
 共有鍵方式を用いる場合は`_gfarmfs`の共有鍵`$HOME/.gfarm_shared_key`をメタデータサーバからコピーします。所有者が`_gfarmfs`となっていること、パーミッションが0600であることを確認してください。
 
-メタデータサーバから設定ファイル`gfarm2.conf`をコピーし、その後`config-gfsd`でファイルシステムノードの設定を行います。以下はファイルシステムノードfs1.example.comにおいて`/var/spool/gfarm`以下のディレクトリをGfarmファイルシステムに組込む例です。
+メタデータサーバから設定ファイル`gfarm2.conf`をコピーし、その後`config-gfsd`でファイルシステムノードの設定を行います。以下はファイルシステムノードfs1.example.comにおいて`/var/spool/gfarm`以下のディレクトリをGfarmファイルシステムに組み込む例です。
 
 ```console
 fs% sudo config-gfsd /var/spool/gfarm
@@ -232,8 +252,8 @@ Environment=X509_USER_KEY=/etc/grid-security/gfsd/gfsdkey.pem
 ファイルシステムノードに戻り、ファイルシステムサーバgfsdを起動します。
 
 ```console
-fs% sudo systemctl start gfsd.service
-fs% sudo systemctl enable gfsd.service
+fs% sudo systemctl start gfsd
+fs% sudo systemctl enable gfsd
 ```
 
 ### 動作確認
@@ -329,7 +349,7 @@ mds1% gfuser -A taro SASL $ID
 
 ### マウント
 
-Gfarm ファイルシステムは`gfarm2fs`でマウントすることができます。
+Gfarmファイルシステムは`gfarm2fs`でマウントすることができます。
 
 ```console
 % mkdir /tmp/foo
