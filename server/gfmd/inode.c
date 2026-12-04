@@ -5278,6 +5278,8 @@ inode_unlink(struct inode *base, const char *name, struct process *process,
 	return (GFARM_ERR_NO_ERROR);
 }
 
+static int inode_has_replica_on_up_host(struct inode *);
+
 gfarm_error_t
 inode_open(struct file_opening *fo, struct dirset *tdirset)
 {
@@ -5295,6 +5297,18 @@ inode_open(struct file_opening *fo, struct dirset *tdirset)
 		    (fo->flag & GFARM_FILE_TRUNC) == 0 &&
 		    !inode_has_no_replica(inode) &&
 		    !inode_has_writable_replica(inode)) {
+			/*
+			 * if no host which has a valid replica is up,
+			 * this is not due to the disk space, and
+			 * a client cannot solve this by making a replica
+			 * on a writable host.
+			 */
+			if (!inode_has_replica_on_up_host(inode)) {
+				gflog_debug(GFARM_MSG_UNFIXED,
+				    "inode_open: no host which has "
+				    "a replica is up");
+				return (GFARM_ERR_NO_FILESYSTEM_NODE);
+			}
 			gflog_debug(GFARM_MSG_1005081,
 			    "inode_open: NO_SPACE or READ_ONLY_FILE_SYSTEM");
 			return (GFARM_ERR_NO_SPACE);
@@ -5795,6 +5809,20 @@ inode_has_writable_replica(struct inode *inode)
 	    copy = copy->host_next) {
 		if (FILE_COPY_IS_VALID(copy) &&
 		    host_is_disk_available_or_unknown(copy->host, 0))
+			return (1);
+	}
+	return (0);
+}
+
+/* is there a valid replica on a host which is up? */
+static int
+inode_has_replica_on_up_host(struct inode *inode)
+{
+	struct file_copy *copy;
+
+	for (copy = inode->u.c.s.f.copies; copy != NULL;
+	    copy = copy->host_next) {
+		if (FILE_COPY_IS_VALID(copy) && host_is_up(copy->host))
 			return (1);
 	}
 	return (0);
