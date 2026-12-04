@@ -19,8 +19,11 @@ until [ X"`get_stat Gen`" != X"$gen" ]; do
 done
 same_content $gfile $new || fail "the file does not have what was written"
 wait_replicas 2 || fail "the number of the replicas is not restored"
-gfexport -h $OTHER_HOST $gfile | cmp -s - $new ||
-	fail "the replica on $OTHER_HOST does not have what was written"
+# the other replica is created again, and it may be on another host
+for h in `gfwhere $gfile`; do
+	gfexport -h $h $gfile | cmp -s - $new ||
+		fail "the replica on $h does not have what was written"
+done
 lostf=	# nothing in /lost+found
 
 exit_code=$exit_pass
