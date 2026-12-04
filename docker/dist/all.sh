@@ -162,6 +162,7 @@ mech_list: XOAUTH2 ANONYMOUS PLAIN
 xoauth2_scope: hpci
 xoauth2_aud: hpci
 xoauth2_user_claim: hpci.id
+xoauth2_issuers: https://keycloak:8443/auth/realms/HPCI
 EOF
 [ -n "${https_proxy:-}" ] && echo "proxy: ${https_proxy}"
 [ -n "${no_proxy:-}" ] && echo "no_proxy: ${no_proxy}"
