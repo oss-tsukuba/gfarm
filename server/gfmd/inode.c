@@ -3881,9 +3881,14 @@ inode_generation_fhstat_result(gfarm_ino_t inum, gfarm_int64_t gen,
 		return;
 
 	if (gen == u->gen && result == GFARM_ERR_NO_ERROR) {
-		inode_generation_uncertain_fix(inode, size, atime, mtime);
-		/* the replicas of the previous generation are removed */
+		/*
+		 * the replicas of the previous generation are removed.
+		 * this has to be done before the size is changed, since
+		 * the quota of the replicas is released with the size
+		 * of the inode.  `u' is freed by this.
+		 */
 		inode_generation_uncertain_forget(inode);
+		inode_generation_uncertain_fix(inode, size, atime, mtime);
 		gflog_notice(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: "
 		    "the gfsd on %s reported that the replica exists, "
 		    "the file has what was written (size:%lld)", diag,
