@@ -23,7 +23,8 @@ DOC =	../LICENSE ../RELNOTES \
 	xattr-dev.ja xattr-install.ja xattr-man.ja \
 	failover.ja disaster.ja \
 	encfs.en.md encfs.ja.md \
-	automount.en.md automount.ja.md
+	automount.en.md automount.ja.md \
+	write-close-failure.ja.md
 
 include $(top_srcdir)/makes/subdir.mk
 
