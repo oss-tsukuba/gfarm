@@ -203,6 +203,15 @@ gfs_pio_reopen(struct gfarm_filesystem *fs, GFS_File gf)
 			free(gf->url);
 			gf->url = real_url;
 		}
+		/*
+		 * do not report the checksum of what this process wrote
+		 * at the close.  another client may have modified the file
+		 * while this process was disconnected from gfmd, and gfmd
+		 * does not remember that the checksum of this descriptor
+		 * is invalidated by that.
+		 */
+		if ((gf->mode & GFS_FILE_MODE_WRITE) != 0)
+			gf->mode &= ~GFS_FILE_MODE_DIGEST_CALC;
 	} else if (e == GFARM_ERR_GFMD_FAILED_OVER) {
 		/* i.e. (*gf->ops->view_reopen)(gf) returned this error */
 		if (real_url != NULL) {
