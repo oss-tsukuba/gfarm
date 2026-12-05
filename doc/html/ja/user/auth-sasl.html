@@ -227,6 +227,11 @@ XOAUTH2 で用いるアクセストークンを置いてください。
 このファイルが他のユーザーに読みとられないように、
 chmod(1) コマンドを用いて JWT ファイルのモードを 0600 ないし 0400 に
 設定してください。
+ファイル /tmp/jwt_user_u&lt;自身のUNIX_UID&gt;/token.jwt は、
+そのディレクトリの所有者が自分自身あるいは root で、
+グループやその他のユーザーが書き込めない場合にのみ利用されます。
+umask 002 で mkdir(1) したディレクトリの場合は、
+"chmod go-w" で書き込み権を外してください。
 <P>
 <A HREF="https://github.com/oss-tsukuba/jwt-logon">jwt-logon</A> コマンドや <A HREF="https://github.com/oss-tsukuba/jwt-agent">jwt-agent</A> コマンドを用いると、
 トークンを取得してこのファイルに適切なモードで JWT を設定することができます。

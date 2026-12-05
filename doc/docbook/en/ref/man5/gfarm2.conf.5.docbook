@@ -2326,6 +2326,8 @@ The default is 30 seconds.
 Gfarm client library starts an authentication procedure,
 but gives up the procedure, if this timeout period is passed
 without any response from the metadata server.
+This timeout also limits the time to wait for the connection
+to the metadata servers specified by metadb_server_list.
 This unit of this directive is second, and the default value is 35.
 </para>
 <para>For example,</para>
@@ -3232,6 +3234,8 @@ it takes precedence over this directive.
 This directive can be omitted on the server side,
 in which case the mechanism is selected
 according to the Cyrus SASL configuration.
+On the client side, a mechanism is selected among the mechanisms
+which are specified by this directive and also offered by the server.
 </para>
 <para>For example,</para>
 <literallayout format="linespecific" class="normal">
@@ -3274,6 +3278,9 @@ If this directive is not specified, the file pointed to by the
 JWT_USER_PATH environment variable, or if the environment is not set either,
 the contents of the file /tmp/jwt_user_u&lt;USER_ID&gt;/token.jwt is
 used as the password.
+The latter file is ignored with a warning,
+unless the directory /tmp/jwt_user_u&lt;USER_ID&gt; is owned by
+the user or root, and is not writable by group or others.
 Note that reading from the file is a function intended for
 use with the XOAUTH2 mechanism,
 but the password may be read from this file even when non-XOAUTH2 mechanisms
