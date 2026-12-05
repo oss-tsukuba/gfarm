@@ -1,3 +1,119 @@
+Release note for Gfarm 2.8.13
+=============================
+
+[2026.12.5]
+
+Update note
+* log messages of gfmd when the connection to gfsd is lost during the
+  close of a written file are changed.  [1005486] is logged only when
+  the cleanup in gfmd fails, and [1004010] is a warning instead of an
+  error.  When gfmd asks gfsd about the replica, a notice is logged
+  instead.  Please update a log monitor which watches them
+* the directory of the default JWT file (/tmp/jwt_user_u<UID>) must
+  be owned by the user or root, and must not be writable by group or
+  others.  Otherwise the JWT file is ignored with a warning.  A
+  directory with mode 0775 can be fixed by "chmod go-w"
+
+Documentation
+* doc/write-close-failure.ja.md - what happens when the close of a
+  written file fails, the log messages of gfmd and gfsd, and what an
+  administrator should do (in Japanese)
+* gfarm-prun(1), gfarm-pcp(1) - new manual pages
+* proofread and update README, OVERVIEW, INSTALL, SETUP, Gfarm-FAQ,
+  KNOWN_PROBLEMS, and the user's manual in doc/html.  Add the English
+  version of the pages of the user's manual which existed only in
+  Japanese.  INSTALL-manual and SETUP-manual are installed
+* SETUP-manual - describe the service control commands on non-systemd
+  systems
+* gfarm2.conf(5) - max_open_files - describe the limit of gfsd (2048
+  descriptors per client process)
+* remove the debian/ directory, which was for Gfarm 1.4
+
+Updated feature
+* gfmd, gfsd - when the close of a written file fails, e.g. gfsd dies
+  or the connection to gfsd is lost, the file keeps either the
+  previous content or what was written.  gfmd keeps the replicas of
+  the previous generation until gfsd tells whether the replica of the
+  new generation exists.  The file cannot be read until then, and a
+  warning is logged if it is not settled for 10 minutes [#1358]
+  [#1360] [#1365] [#1374]
+* gfsd - the close of a written file fails when the replica cannot be
+  renamed to the new generation, or when a write conflict is
+  detected.  What was written is moved to /lost+found [#1358] [#1370]
+* gfdf - the -i and -u options ask gfsd in parallel.  The -j option
+  specifies the concurrency [#1030]
+* gfmd - reduce the number of synchronizations of the journal file at
+  the removal of replicas and at the generation update [#1307]
+* gfsd - return "too many open files" instead of "bad file descriptor"
+  for a descriptor number of 2048 or larger [#1343]
+* libgfarm - replace the shared key file by rename(2) instead of
+  overwriting it, so that another host sharing the home directory by
+  NFS does not read the old or partially written key, which makes
+  the sharedsecret authentication fail
+* SASL authentication - check the owner and the mode of the directory
+  of the default JWT file
+* gfmd - add missing checks in request handlers
+* gfmd - clarify the notice for an ignored checksum report from a
+  client
+
+Bug fix
+* gfmd - a file may lose all replicas when the close of a written
+  file fails, e.g. gfsd dies, the connection to gfsd is lost, or the
+  rename to the new generation fails [#1358] [#1360] [#1365] [#1374]
+* gfsd - the close of a written file fails with "no such file or
+  directory" and the file loses the replica, when another gfsd process
+  writing the same replica dies before the rename [#1369]
+* gfmd - a write open fails with "no space" when all the hosts having
+  the replicas are down.  Now it fails with "no filesystem node"
+  [#1381]
+* libgfarm - the close of a written file fails with "expired" or
+  "checksum mismatch" after gfsd reconnects to gfmd or after a gfmd
+  failover, although the file is updated correctly [#1362] [#1371]
+* libgfarm - data read from a file may be corrupted when gfmd fails
+  over during the read [#1323]
+* libgfarm - an operation on an opened file fails with "gfmd was
+  failed over" or "bad file descriptor" when a gfmd failover happens
+  twice in a row [#1345]
+* libgfarm - some opened files become unusable when the connection to
+  gfmd is lost again during the reopen at a gfmd failover [#1339]
+  [#1341]
+* libgfarm - a read fails with "operation timed out" after 180
+  seconds when the gfsd chosen from the scheduling cache does not
+  respond, although another replica is available [#1336]
+* libgfarm - the client side scheduler never tries a gfsd again once
+  it did not respond, even after it recovers [#1334]
+* libgfarm - the time limit to wait for gfmd at connection is not
+  effective.  Now it is gfmd_authentication_timeout [#1330]
+* SASL authentication - fails when sasl_mechanisms on the server side
+  lists more than one mechanism
+* slave gfmd - journal records which were acknowledged may be lost
+  when the slave is promoted to the master [#1356]
+* gfmd - a file, a directory or a link can be created in a removed
+  directory [#1354]
+* gfmd - a truncation by open(O_TRUNC) and close without I/O may be
+  undone, or the data written just after that may be lost [#1351].
+  Also gfmd may abort at startup due to a replica entry without an
+  inode
+* gfmd - aborts in read_only mode, e.g. at shutdown, when a result of
+  replication or a removal result of a dead file copy arrives, and
+  when a process is freed [#1311] [#1313] [#1321] [#1325]
+* gfmd - a reply is sent twice for a suspended
+  GFM_PROTO_FHCLOSE_WRITE, a descriptor of the journal file is closed
+  twice, and problems at the reconnection to PostgreSQL without the
+  metadata replication
+* gfmd - fails to create an entry in /lost+found with "already exists"
+  when the request is retried [#1319]
+* gfsd - exits when gfmd is restarted or fails over during the spool
+  check [#1316]
+* gfsd - may crash when a file is copied to /lost+found, due to an
+  uninitialized variable [#1327]
+* gfmd - data race in the reduced log messages [#1315]
+* gfpconcat - the output is written to a local file named by the
+  argument of the -m option, when -m is specified after -o.  gfcp -
+  the -m option enables the -p option [#1332]
+* gfarm-prun, gfarm-pcp - a host whose name is a substring of the
+  local host name is skipped
+
 Release note for Gfarm 2.8.12
 =============================
 
