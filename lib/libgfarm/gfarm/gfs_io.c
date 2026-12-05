@@ -505,9 +505,26 @@ gfm_close_fd(struct gfm_connection *gfm_server, int fd,
 
 	close_info.igenp = igenp;
 	close_info.cksum_info = cksum_info;
-	if ((e = gfm_client_compound_fd_op(gfm_server, fd,
-	    gfm_close_request, gfm_close_result, NULL, &close_info))
-	    != GFARM_ERR_NO_ERROR)
+	e = gfm_client_compound_fd_op(gfm_server, fd,
+	    gfm_close_request, gfm_close_result, NULL, &close_info);
+	if (e == GFARM_ERR_EXPIRED && cksum_info != NULL) {
+		/*
+		 * the checksum was not accepted, because gfmd invalidated
+		 * the checksum of this descriptor, e.g. gfsd closed the file
+		 * by GFM_PROTO_FHCLOSE_WRITE after it reconnected to gfmd.
+		 * this is not a failure of the close, but the descriptor is
+		 * not closed yet, since the compound request was aborted
+		 * at the checksum.  close it without the checksum.
+		 */
+		gflog_info(GFARM_MSG_UNFIXED,
+		    "gfm_close_fd fd=%d: the checksum is not accepted (%s), "
+		    "closing without the checksum",
+		    fd, gfarm_error_string(e));
+		close_info.cksum_info = NULL;
+		e = gfm_client_compound_fd_op(gfm_server, fd,
+		    gfm_close_request, gfm_close_result, NULL, &close_info);
+	}
+	if (e != GFARM_ERR_NO_ERROR)
 		gflog_debug(GFARM_MSG_1003934,
 		    "gfm_close_fd fd=%d: %s", fd, gfarm_error_string(e));
 	return (e);
