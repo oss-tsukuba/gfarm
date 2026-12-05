@@ -4,6 +4,11 @@ This runbook covers the Docker Compose setup and `make test-e2e` entry point for
 
 Set up the Gfarm virtual cluster by following [Explore on virtual clusters](../README.md#explore-on-virtual-clusters). Start and configure `docker/dist/jwt-server` and Keycloak by following [For OAuth authentication](../README.md#for-oauth-authentication).
 
+## Prerequisites
+
+- Place a `gfarm-http-gateway` checkout that includes `server/e2e-test/docker-dist.mk` at the top of the Gfarm source tree (`<gfarm>/gfarm-http-gateway`, matching the default `GFARM_HTTP_GATEWAY_DIR=../../../gfarm-http-gateway`), or set `GFARM_HTTP_GATEWAY_DIR` (and `DOCKER_DIST_CHECKOUT_ROOT` if the checkout inside `gfarm-c1` is not under `/home/$USER/gfarm`).
+- Note: until `server/e2e-test/docker-dist.mk` is merged into upstream `gfarm-http-gateway` `main`, use the branch that provides it (for example, `feature/enhancement-2026`). Otherwise `docker/dist/http-gateway` targets and `make -C docker/dist bake-images` will fail with a missing `docker-dist.mk` error.
+
 ## Run with Docker Compose
 
 Use this setup to verify `gfarm-http-gateway` against the docker/dist Gfarm environment. The Compose file and http-gw image build definition are maintained in `gfarm-http-gateway/server/e2e-test/docker-dist/`; this directory supplies the Gfarm network and host paths.
@@ -33,3 +38,5 @@ Squid is the forward proxy for browsers outside the Docker environment; configur
 Run `make help` in this directory for the available targets. To build all images manually with Bake, run `make -C .. bake-images`.
 
 This directory’s `Makefile` sets the docker/dist defaults. See “docker/dist test settings” in `DEVELOPMENT.md` for what each variable controls.
+
+> **Note:** `make test-e2e` (and `make test-e2e-matrix`) switches the test user's `~/.gfarm2rc` inside `gfarm-c1` to XOAUTH2 (`edconf.sh oauth2`) and registers the SASL mapping via `gfuser -A` without restoring the previous configuration afterward.

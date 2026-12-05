@@ -72,4 +72,8 @@ down:
 
 # Keep docker/dist-specific service and connection settings here. The
 # gfarm-http-gateway checkout owns the integration test runner and its Make targets.
-include $(GFARM_HTTP_GATEWAY_DIR)/server/e2e-test/docker-dist.mk
+DOCKER_DIST_MK := $(GFARM_HTTP_GATEWAY_DIR)/server/e2e-test/docker-dist.mk
+ifeq ($(wildcard $(DOCKER_DIST_MK)),)
+$(error Missing $(DOCKER_DIST_MK). Place a gfarm-http-gateway checkout containing server/e2e-test/docker-dist.mk at $(GFARM_HTTP_GATEWAY_DIR), or set GFARM_HTTP_GATEWAY_DIR)
+endif
+include $(DOCKER_DIST_MK)
