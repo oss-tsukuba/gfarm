@@ -19,8 +19,8 @@ class KeycloakConfig(msgspec.Struct):
     realm: str
     client_secret: str
     jwt_server_urls: list[str]
-    gateway_urls: list[str]
     verify_cert: bool
+    gateway_urls: list[str] = msgspec.field(default_factory=list)
 
 
 with open(sys.argv[1], 'rb') as f:

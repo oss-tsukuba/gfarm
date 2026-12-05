@@ -135,19 +135,14 @@ View JWT Server and Keycloak access logs with `docker compose logs -f jwt-server
 
 ### Initialize both JWT Servers
 
-Before either initialization target, build the images from the current checkout:
+Run once on first setup with empty database volumes (`make init` builds the images with cache, initializes both databases, and configures Keycloak; run `make build` beforehand if you need a `--no-cache` rebuild):
 
     % cd jwt-server
-    % make build
-
-Run once on first setup with empty database volumes:
-
-    # Run once for the initial setup with empty database volumes.
     % make init
     % docker compose up -d
     % cd ..
 
-- `make init`: initializes both databases and Keycloak.
+- `make init`: builds images (with cache) and initializes both databases and Keycloak.
 - Keycloak client: registers the `http-gw` HTTP and HTTPS redirect URIs from `setup-keycloak/keycloak-config.yaml`.
 - `make setup` is retired; batch tests initialize the JWT Server stack with `make init`.
 - Later startup: `docker compose up -d` starts all initialized services.
@@ -156,7 +151,7 @@ Run once on first setup with empty database volumes:
 
 Use this setup for GitHub Actions and environments that need only JWT Server 1:
 
-- First setup with an empty database volume: `make init-jwt-server1`
+- First setup with an empty database volume: `make init-jwt-server1` (builds images with cache, initializes `jwt-server-db`, and configures Keycloak)
 - Start or restart: `docker compose up -d jwt-server-front`
 
 ### Startup behavior
