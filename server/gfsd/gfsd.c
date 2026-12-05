@@ -11,6 +11,7 @@
 #include <sys/wait.h>
 #include <sys/socket.h>
 #include <sys/un.h>
+#include <sys/file.h> /* flock() */
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <sys/resource.h>
@@ -1522,6 +1523,38 @@ open_data(char *path, int flags)
 	return (fd);
 }
 
+/*
+ * a gfsd process which opens a replica for writing holds a shared lock
+ * of the local file until it closes the file, so that the source of
+ * a replication can tell that the replica is being written, even when
+ * gfmd does not know that, e.g. the connection between the gfsd process
+ * and gfmd is lost, or just after a gfmd failover.
+ * see replication_src_cksum_error().
+ */
+static void
+replica_lock_for_writing(int local_fd, gfarm_ino_t ino, gfarm_uint64_t gen,
+	const char *diag)
+{
+	while (flock(local_fd, LOCK_SH) == -1) {
+		if (errno == EINTR)
+			continue;
+		/* not fatal, e.g. a file system which does not support it */
+		gflog_debug(GFARM_MSG_UNFIXED, "%s: %lld:%lld: flock: %s",
+		    diag, (long long)ino, (long long)gen, strerror(errno));
+		break;
+	}
+}
+
+/* is the replica opened for writing by another gfsd process? */
+static int
+replica_is_being_written(int local_fd)
+{
+	if (flock(local_fd, LOCK_EX|LOCK_NB) == -1)
+		return (errno == EWOULDBLOCK);
+	(void)flock(local_fd, LOCK_UN);
+	return (0);
+}
+
 int file_table_size = 0;
 
 struct file_entry {
@@ -1766,6 +1799,8 @@ file_table_add(gfarm_int32_t net_fd,
 	}
 	if (r < 0 && fstat(local_fd, &st) < 0)
 		fatal_errno(GFARM_MSG_1000463, "%s: %s", diag, path);
+	if ((flags & O_ACCMODE) != O_RDONLY)
+		replica_lock_for_writing(local_fd, ino, gen, diag);
 	if ((flags & O_ACCMODE) != O_WRONLY) {
 		local_fd_rdonly = -1;
 	} else if ((local_fd_rdonly = open_data(path,
@@ -4654,6 +4689,18 @@ replication_src_cksum_error(gfarm_ino_t ino, gfarm_uint64_t gen,
 {
 	gfarm_error_t e;
 	gfarm_uint64_t open_status;
+
+	/*
+	 * the replica is modified after the checksum was set,
+	 * but it is not corrupted.  gfmd may not know the writer.
+	 */
+	if (replica_is_being_written(local_fd)) {
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "%lld:%lld: the replica is different from the checksum, "
+		    "but it is being written, not regarded as corrupted",
+		    (long long)ino, (long long)gen);
+		return (0);
+	}
 
 	e = gfm_client_replica_open_status(gfm_server, ino, gen, &open_status);
 	if (e != GFARM_ERR_NO_ERROR)
