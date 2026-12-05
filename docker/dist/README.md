@@ -129,11 +129,48 @@ When you install Gfarm by `all.sh`, `regress.sh` and `failover.sh` are available
 
 ## For OAuth authentication
 
+For Docker-based `gfarm-http-gateway` checks, see [http-gateway/README.md](http-gateway/README.md).
+
+View JWT Server and Keycloak access logs with `docker compose logs -f jwt-server-front jwt-server-back keycloak` from `docker/dist/jwt-server`.
+
+### Initialize both JWT Servers
+
+Run once on first setup with empty database volumes (`make init` builds the images with cache, initializes both databases, and configures Keycloak; run `make build` beforehand if you need a `--no-cache` rebuild):
+
     % cd jwt-server
-    (To update images if necessary)% make build
+    % make init
     % docker compose up -d
-    % make setup
     % cd ..
+
+- `make init`: builds images (with cache) and initializes both databases and Keycloak.
+- Keycloak client: registers the `http-gw` HTTP and HTTPS redirect URIs from `setup-keycloak/keycloak-config.yaml`.
+- `make setup` is retired; batch tests initialize the JWT Server stack with `make init`.
+- Later startup: `docker compose up -d` starts all initialized services.
+
+### Initialize JWT Server 1 only
+
+Use this setup for GitHub Actions and environments that need only JWT Server 1:
+
+- First setup with an empty database volume: `make init-jwt-server1` (builds images with cache, initializes `jwt-server-db`, and configures Keycloak)
+- Start or restart: `docker compose up -d jwt-server-front`
+
+### Startup behavior
+
+- Readiness: each JWT Server backend waits for MariaDB and Keycloak on every start.
+- Keycloak not yet configured: the Keycloak OIDC discovery URL returns an error until `make init` creates the HPCI realm. A backend started before that exits after `JWT_SERVER_DEPENDENCY_WAIT_TIMEOUT_SECONDS`, so run `make init` before `docker compose up -d`.
+- Initialization containers: stop after setup; `make down` removes them with the Compose services while preserving volumes.
+- Volume reset: `make down-v` (or `make -C jwt-server down-v`) runs `docker compose down -v --remove-orphans`, removing the JWT Server database and Keycloak volumes.
+
+Wait settings can be overridden with environment variables:
+
+| Variable | Default | Purpose |
+|---|---:|---|
+| `JWT_SERVER_DEPENDENCY_WAIT_INTERVAL_SECONDS` | `2` | Delay between Keycloak readiness checks |
+| `JWT_SERVER_DEPENDENCY_WAIT_TIMEOUT_SECONDS` | `300` | Maximum wait for dependencies |
+| `JWT_SERVER_OIDC_DISCOVERY_URL` | `https://keycloak:8443/auth/realms/HPCI/.well-known/openid-configuration` | Keycloak OIDC discovery URL |
+| `MYSQL_WAIT_INTERVAL_SECONDS` | `2` | Delay between MariaDB readiness checks |
+| `MYSQL_WAIT_TIMEOUT_SECONDS` | `300` | Maximum wait for MariaDB |
+| `MARIADB_ADMIN_CONNECT_TIMEOUT_SECONDS` | `2` | Per-check MariaDB connection timeout |
 
 The ports of the remote desktop (13389) and the http proxy (13128) are published on 127.0.0.1 of the host where Docker containers for Gfarm is running, because ports published by Docker bypass the firewall of the host.  To use them from another host, forward the ports by ssh, and specify localhost as follows.
 
@@ -179,10 +216,12 @@ Passphrase: (paste the passphrase displayed)
 % sh ./minica.sh --update
 % cd jwt-server
 % docker compose down -v --remove-orphans
+% make init
 % docker compose up -d
-% make setup
 % cd ..
 ```
+
+After updating `minica/`, rebuild and reinitialize the `c*` containers as well (see [Explore on virtual clusters](#explore-on-virtual-clusters)) so that all containers trust the updated CA certificate.
 
 ## For HPCI Storage
 
@@ -204,6 +243,8 @@ Build, install and setup tests for all distributions.
     % sh ./batchtest.sh [ regress | regress_full ]
 
 When regress or regress\_full option is specified this test includes regression tests.  For all authentications, use regress\_full not regress.  The log files of regression tests are stored in gfarm/build/regress.
+
+The `batchtest.sh` scripts run `make down-v` before and after testing. This removes the JWT Server database and Keycloak volumes; each run initializes them again with `make init`.
 
 `batchtest.sh` accepts the following options.
 
