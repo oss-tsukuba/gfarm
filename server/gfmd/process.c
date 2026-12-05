@@ -798,13 +798,31 @@ process_new_generation_by_fd_abort(struct process *process, struct peer *peer,
 	e = process_new_generation_done(process, peer, fd,
 	    INODE_CLOSE_V2_4, reason, 0, NULL, NULL, diag);
 
-	gflog_error(GFARM_MSG_1005486,
-	    "%s: gfsd connection to %s is lost (%s) "
-	    "during GFM_PROTO_CLOSE_WRITE: "
-	    "inode %lld:%lld may be lost. (size:%lld): %s",
-	    diag, peer_get_hostname(peer), gfarm_error_string(reason),
-	    (long long)inum, (long long)igen, (long long)isz,
-	    gfarm_error_string(e));
+	if (e != GFARM_ERR_NO_ERROR)
+		gflog_error(GFARM_MSG_1005486,
+		    "%s: gfsd connection to %s is lost (%s) "
+		    "during GFM_PROTO_CLOSE_WRITE: "
+		    "inode %lld:%lld may be lost. (size:%lld): %s",
+		    diag, peer_get_hostname(peer), gfarm_error_string(reason),
+		    (long long)inum, (long long)igen, (long long)isz,
+		    gfarm_error_string(e));
+	else if (inode_generation_is_uncertain_by_number(inum))
+		/* see inode_generation_fhstat_result() */
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: gfsd connection to %s is lost (%s) "
+		    "during GFM_PROTO_CLOSE_WRITE: "
+		    "inode %lld:%lld: whether what was written is in "
+		    "the file is not known until the gfsd is asked "
+		    "(size:%lld)",
+		    diag, peer_get_hostname(peer), gfarm_error_string(reason),
+		    (long long)inum, (long long)igen, (long long)isz);
+	else
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "%s: gfsd connection to %s is lost (%s) "
+		    "during GFM_PROTO_CLOSE_WRITE: "
+		    "inode %lld:%lld may be lost. (size:%lld)",
+		    diag, peer_get_hostname(peer), gfarm_error_string(reason),
+		    (long long)inum, (long long)igen, (long long)isz);
 }
 
 gfarm_error_t

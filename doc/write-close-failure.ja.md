@@ -30,11 +30,13 @@ gfsd が名前を変えたあとで停止した、または完了の報告だけ
 
 ```
 gfmd <notice> ...: inode I:G: the replica on HOST may not exist, the replicas of the previous generation are kept, the gfsd will be asked what it has
-gfmd <err> [1005486] ...: gfsd connection to HOST is lost (connection aborted) during GFM_PROTO_CLOSE_WRITE: inode I:G may be lost. (size:S): success
+gfmd <warning> ...: gfsd connection to HOST is lost (connection aborted) during GFM_PROTO_CLOSE_WRITE: inode I:G: whether what was written is in the file is not known until the gfsd is asked (size:S)
 gfmd <notice> inode_generation_fhstat_result: inode I:G: the gfsd on HOST reported that the replica exists, the file has what was written (size:S)
 ```
 
-1 行目が保留の開始、3 行目が解決です。2 行目の `may be lost` は、この時点では結果が未確定であることを示します。再接続後のクローズ（`GFM_PROTO_FHCLOSE_WRITE`）で起きた場合は、2 行目が `[1004010] gfsd connection is lost during GFM_PROTO_FHCLOSE_WRITE: inode I:G may be lost. (new size:S, old size:S)` になります。
+1 行目が保留の開始、3 行目が解決です。2 行目は保留の原因（gfsd との接続断）を示し、この時点では結果が未確定です。再接続後のクローズ（`GFM_PROTO_FHCLOSE_WRITE`）で起きた場合は、2 行目が `gfsd connection is lost during GFM_PROTO_FHCLOSE_WRITE: inode I:G: whether what was written is in the file is not known until the gfsd is asked (new size:S, old size:S)` になります。
+
+保留しなかった場合（「制限事項と注意点」を参照）は、2 行目の代わりに `<err>` で `inode I:G may be lost.` が出ます。gfsd に問い合わせないので、結果を知らせるログは続きません。
 
 ### 2. 保留して、前の内容に戻る
 
@@ -42,7 +44,7 @@ gfsd が名前を変える前に停止した場合です。ファイルは前の
 
 ```
 gfmd <notice> ...: inode I:G: the replica on HOST may not exist, the replicas of the previous generation are kept, the gfsd will be asked what it has
-gfmd <err> [1005486] ...: gfsd connection to HOST is lost (connection aborted) during GFM_PROTO_CLOSE_WRITE: inode I:G may be lost. (size:S): success
+gfmd <warning> ...: gfsd connection to HOST is lost (connection aborted) during GFM_PROTO_CLOSE_WRITE: inode I:G: whether what was written is in the file is not known until the gfsd is asked (size:S)
 gfmd <warning> inode_generation_fhstat_result: inode I: the gfsd on HOST reported that the replica of generation G does not exist, reverted to G-1: the file keeps the previous content, what was written is kept on the host until the gfsd is restarted
 ```
 
@@ -151,6 +153,7 @@ gfmd <err> [1003624] replica_check: I:G:USER: lost all replicas
 | 出力元・レベル | メッセージ（要点） | 意味 | 対応 |
 | --- | --- | --- | --- |
 | gfmd notice | `the replica on HOST may not exist, the replicas of the previous generation are kept, the gfsd will be asked what it has` | 保留を開始した。ファイルは一時的に読めない | 不要。HOST の gfsd が止まっていれば起動する |
+| gfmd warning | `gfsd connection (to HOST) is lost ... inode I:G: whether what was written is in the file is not known until the gfsd is asked` | 保留（または問い合わせ待ち）の原因が gfsd との接続断であることを示す。結果は続く `inode_generation_fhstat_result` の行で分かる | 不要 |
 | gfmd notice | `the replica on HOST is the only one, the gfsd will be asked what it has` | 複製が 1 つのファイルで結果が不明。gfsd に問い合わせる | 同上 |
 | gfmd notice | `the gfsd on HOST reported that the replica exists, the file has what was written (size:S)` | 解決。書き込んだ内容になった | 不要 |
 | gfmd warning | `the gfsd on HOST reported that the replica of generation G does not exist, reverted to G-1: the file keeps the previous content` | 解決。前の内容に戻った。書き込みは反映されていない | 書き込んだ内容が必要なら `/lost+found` から取り出す |
@@ -169,7 +172,7 @@ gfmd <err> [1003624] replica_check: I:G:USER: lost all replicas
 
 | 出力元・番号 | メッセージ（要点） | この場面での意味 |
 | --- | --- | --- |
-| gfmd err [1005486] | `gfsd connection to HOST is lost (...) during GFM_PROTO_CLOSE_WRITE: inode I:G may be lost.` | クローズの途中で gfsd との接続が切れた。この時点では結果は未確定。続く `inode_generation_fhstat_result` の行で結果が分かる |
+| gfmd err [1005486] ほか | `gfsd connection to HOST is lost (...) during GFM_PROTO_CLOSE_WRITE: inode I:G may be lost. (size:S)` | クローズの途中で gfsd との接続が切れ、保留も問い合わせもしなかった。複製の状態は不明のまま。行末に `: エラー` が付く `[1005486]` は、gfmd 内部の後始末も失敗したことを示す |
 | gfmd err [1004010] | `gfsd connection is lost during GFM_PROTO_FHCLOSE_WRITE: inode I:G may be lost.` | 同上（再接続後のクローズの場合） |
 | gfmd warning [1003484] | `inode I:G on host HOST, fd N: new generation rename: ...` | gfsd が名前の変更に失敗したと報告した |
 | gfmd warning [1004354] | `gfsd on USER@HOST exited without closing write-opened file ... might be modified, run gfspooldigest` | gfsd がクローズせず終了したが、複製を無効にできなかった（複製が 1 つ、または別の書き込みがある） |

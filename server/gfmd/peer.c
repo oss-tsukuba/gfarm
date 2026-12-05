@@ -1673,13 +1673,24 @@ peer_unset_pending_new_generation_by_cookie(
 		    inode, peer, cookie->id, INODE_CLOSE_V2_4, reason,
 		    inode_get_size(inode), NULL, NULL,
 		    user_tenant_name(peer_get_user(peer)));
-		gflog_error(GFARM_MSG_1004010,
-		    "gfsd connection is lost during "
-		    "GFM_PROTO_FHCLOSE_WRITE: "
-		    "inode %lld:%lld may be lost. "
-		    "(new size:%lld, old size:%lld)",
-		    (long long)inum, (long long)igen,
-		    (long long)isz, (long long)cookie->old_size);
+		if (inode_generation_is_uncertain_by_number(inum))
+			/* see inode_generation_fhstat_result() */
+			gflog_warning(GFARM_MSG_UNFIXED,
+			    "gfsd connection is lost during "
+			    "GFM_PROTO_FHCLOSE_WRITE: "
+			    "inode %lld:%lld: whether what was written is "
+			    "in the file is not known until the gfsd is "
+			    "asked (new size:%lld, old size:%lld)",
+			    (long long)inum, (long long)igen,
+			    (long long)isz, (long long)cookie->old_size);
+		else
+			gflog_error(GFARM_MSG_1004010,
+			    "gfsd connection is lost during "
+			    "GFM_PROTO_FHCLOSE_WRITE: "
+			    "inode %lld:%lld may be lost. "
+			    "(new size:%lld, old size:%lld)",
+			    (long long)inum, (long long)igen,
+			    (long long)isz, (long long)cookie->old_size);
 		GFARM_HCIRCLEQ_REMOVE(cookie, cookie_link);
 		free(cookie);
 	}

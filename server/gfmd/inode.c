@@ -3663,6 +3663,16 @@ inode_generation_is_uncertain(struct inode *inode)
 	return (0);
 }
 
+/* for the log messages of the callers of the generation update */
+int
+inode_generation_is_uncertain_by_number(gfarm_ino_t inum)
+{
+	struct inode *inode = inode_lookup(inum);
+
+	return (inode != NULL && inode_is_file(inode) &&
+	    inode_generation_is_uncertain(inode));
+}
+
 /*
  * PREREQUISITE: giant_lock
  * LOCKS: the locks of inode_generation_uncertain_ask()
