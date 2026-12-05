@@ -21,7 +21,8 @@ if [ "$UPDATE" = "--update" ]; then
 fi
 
 # MINICA_SKIP_BUILD is set when the gfarm-minica image is already built
-if [ -z "${MINICA_SKIP_BUILD:-}" ] && ! docker image inspect gfarm-minica >/dev/null 2>&1; then
+if [ -z "${MINICA_SKIP_BUILD:-}" ] &&
+	! docker image inspect gfarm-minica >/dev/null 2>&1; then
 	docker build . -t gfarm-minica
 fi
 
