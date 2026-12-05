@@ -30,13 +30,13 @@ gfsd が名前を変えたあとで停止した、または完了の報告だけ
 
 ```
 gfmd <notice> ...: inode I:G: the replica on HOST may not exist, the replicas of the previous generation are kept, the gfsd will be asked what it has
-gfmd <warning> ...: gfsd connection to HOST is lost (connection aborted) during GFM_PROTO_CLOSE_WRITE: inode I:G: whether what was written is in the file is not known until the gfsd is asked (size:S)
+gfmd <notice> ...: gfsd connection to HOST is lost (connection aborted) during GFM_PROTO_CLOSE_WRITE: inode I:G: whether what was written is in the file is not known until the gfsd is asked (size:S)
 gfmd <notice> inode_generation_fhstat_result: inode I:G: the gfsd on HOST reported that the replica exists, the file has what was written (size:S)
 ```
 
 1 行目が保留の開始、3 行目が解決です。2 行目は保留の原因（gfsd との接続断）を示し、この時点では結果が未確定です。再接続後のクローズ（`GFM_PROTO_FHCLOSE_WRITE`）で起きた場合は、2 行目が `gfsd connection is lost during GFM_PROTO_FHCLOSE_WRITE: inode I:G: whether what was written is in the file is not known until the gfsd is asked (new size:S, old size:S)` になります。
 
-保留しなかった場合（「制限事項と注意点」を参照）は、2 行目の代わりに `<err>` で `inode I:G may be lost.` が出ます。gfsd に問い合わせないので、結果を知らせるログは続きません。
+保留しなかった場合（「制限事項と注意点」を参照）は、2 行目の代わりに `<warning>` で `inode I:G may be lost.` が出ます。gfsd に問い合わせないので、結果を知らせるログは続きません。
 
 ### 2. 保留して、前の内容に戻る
 
@@ -44,7 +44,7 @@ gfsd が名前を変える前に停止した場合です。ファイルは前の
 
 ```
 gfmd <notice> ...: inode I:G: the replica on HOST may not exist, the replicas of the previous generation are kept, the gfsd will be asked what it has
-gfmd <warning> ...: gfsd connection to HOST is lost (connection aborted) during GFM_PROTO_CLOSE_WRITE: inode I:G: whether what was written is in the file is not known until the gfsd is asked (size:S)
+gfmd <notice> ...: gfsd connection to HOST is lost (connection aborted) during GFM_PROTO_CLOSE_WRITE: inode I:G: whether what was written is in the file is not known until the gfsd is asked (size:S)
 gfmd <warning> inode_generation_fhstat_result: inode I: the gfsd on HOST reported that the replica of generation G does not exist, reverted to G-1: the file keeps the previous content, what was written is kept on the host until the gfsd is restarted
 ```
 
@@ -101,7 +101,13 @@ gfmd <warning> gfsd on USER@HOST exited without closing write-opened file (pid:P
 gfmd <notice> ...: inode I:G: the gfsd on HOST is closing the file, the replica which was abandoned is valid again
 ```
 
-複製が 1 つしかない場合や、同じ複製を別のプロセスが書き込み中の場合は無効にできません。次のメッセージが出ます。複製が 1 つの場合は、gfmd が gfsd にサイズを問い合わせて合わせます（ケース 4 と同じログ）。
+複製が 1 つしかない場合や、同じ複製を別のプロセスが書き込み中の場合は無効にできません。複製が 1 つの場合は、gfmd が gfsd にサイズを問い合わせて合わせます（続きはケース 4 と同じログ）。
+
+```
+gfmd <notice> gfsd on USER@HOST exited without closing write-opened file (pid:P fd:F). inode I:G might be modified, the gfsd will be asked about the replica
+```
+
+問い合わせない場合は、次のメッセージが出ます。
 
 ```
 gfmd <warning> [1004354] gfsd on USER@HOST exited without closing write-opened file (pid:P fd:F). inode I:G might be modified, run gfspooldigest
@@ -120,12 +126,23 @@ gfmd <notice> [1002244] inode(I) updated during replication: ..., a replica whic
 
 最後の行は、失敗の時点で進行中だった複製作成の結果を捨てたことを示します。書き込み途中の内容を読んだ可能性があるためで、複製はあとで作り直されます。
 
+### 保留が長く続いている場合の警告
+
+保留（または複製が 1 つのファイルの問い合わせ待ち）が 10 分以上解決しないと、gfmd は警告を出します。確認はハートビート間隔（`metadb_heartbeat_interval`、既定 180 秒）ごとなので、最初の警告は 10 分から最大でその間隔だけ遅れます。以後、間隔を延ばしながら（最長 1 日）解決するまで繰り返します。gfmd はこの間、定期的に gfsd への問い合わせをやり直します。
+
+```
+gfmd <warning> inode I:G: the replica on HOST has not been confirmed for T seconds, the file cannot be read: the gfsd is not connected
+gfmd <warning> inode I:G: the replica on HOST has not been confirmed for T seconds, the file cannot be read: the file is opened for writing, or the removal of a replica of the previous generation is pending on another host
+```
+
+1 つ目は書き込みホストの gfsd が接続していない場合で、gfsd を起動すれば解決します。2 つ目は gfsd は接続しているが解決できない場合です。そのファイルを書き込みで開いたままのクライアントがいるか、前の世代の複製の削除が停止中の別ホストで残っています。
+
 ### 7. 保留中に書き込みホストを削除した
 
 保留中に `gfhost -d` で書き込みホストを削除すると、gfsd に問い合わせられなくなるので、前の内容に戻します。
 
 ```
-gfmd <warning> inode_generation_uncertain_host_removed: inode I: HOST was removed before the gfsd reported whether the replica of generation G exists, reverted to G-1: the file keeps the previous content
+gfmd <notice> inode_generation_uncertain_host_removed: inode I: HOST was removed before the gfsd reported whether the replica of generation G exists, reverted to G-1: the file keeps the previous content
 ```
 
 ### 8. 解決前に gfmd の再起動・フェイルオーバーが重なった
@@ -146,14 +163,14 @@ gfmd <err> [1003624] replica_check: I:G:USER: lost all replicas
 
 ## ログメッセージ一覧
 
-対応が必要なのは、最終的に `lost all replicas` が出続ける場合と、`the file has no replica` が出た場合だけです。それ以外は記録として残るだけで、放置して構いません。
+管理者の対応が必要なものは warning 以上、不要なものは notice 以下で出ます。復旧の作業が必要なのは、`lost all replicas` が出続ける場合と、`the file has no replica` が出た場合です。`has not been confirmed for T seconds` が出た場合は、保留が解決していないので原因を取り除きます。
 
 ### この動作に固有のメッセージ
 
 | 出力元・レベル | メッセージ（要点） | 意味 | 対応 |
 | --- | --- | --- | --- |
 | gfmd notice | `the replica on HOST may not exist, the replicas of the previous generation are kept, the gfsd will be asked what it has` | 保留を開始した。ファイルは一時的に読めない | 不要。HOST の gfsd が止まっていれば起動する |
-| gfmd warning | `gfsd connection (to HOST) is lost ... inode I:G: whether what was written is in the file is not known until the gfsd is asked` | 保留（または問い合わせ待ち）の原因が gfsd との接続断であることを示す。結果は続く `inode_generation_fhstat_result` の行で分かる | 不要 |
+| gfmd notice | `gfsd connection (to HOST) is lost ... inode I:G: whether what was written is in the file is not known until the gfsd is asked` | 保留（または問い合わせ待ち）の原因が gfsd との接続断であることを示す。結果は続く `inode_generation_fhstat_result` の行で分かる | 不要 |
 | gfmd notice | `the replica on HOST is the only one, the gfsd will be asked what it has` | 複製が 1 つのファイルで結果が不明。gfsd に問い合わせる | 同上 |
 | gfmd notice | `the gfsd on HOST reported that the replica exists, the file has what was written (size:S)` | 解決。書き込んだ内容になった | 不要 |
 | gfmd warning | `the gfsd on HOST reported that the replica of generation G does not exist, reverted to G-1: the file keeps the previous content` | 解決。前の内容に戻った。書き込みは反映されていない | 書き込んだ内容が必要なら `/lost+found` から取り出す |
@@ -161,7 +178,9 @@ gfmd <err> [1003624] replica_check: I:G:USER: lost all replicas
 | gfmd err | `the gfsd on HOST reported that the replica does not exist, the file has no replica` | 複製 1 つのファイルで、複製がどちらの世代名でも見つからない | `/lost+found` から復旧する |
 | gfmd warning | `gfsd on USER@HOST exited without closing write-opened file ... the replica on the host may be modified and is abandoned, the file keeps the content of the other replicas ...` | gfsd がクローズせず終了。書き込みホストの複製を無効にした | 書き込み途中の内容が必要なら、HOST の gfsd を再起動して `/lost+found` から取り出す |
 | gfmd notice | `the gfsd on HOST is closing the file, the replica which was abandoned is valid again` | 接続が切れただけだった。無効にした複製を戻した | 不要 |
-| gfmd warning | `HOST was removed before the gfsd reported whether the replica of generation G exists, reverted to G-1` | 保留中に書き込みホストが削除された。前の内容に戻した | 不要 |
+| gfmd notice | `HOST was removed before the gfsd reported whether the replica of generation G exists, reverted to G-1` | 保留中に書き込みホストが削除された。前の内容に戻した | 不要 |
+| gfmd warning | `inode I:G: the replica on HOST has not been confirmed for T seconds ...` | 保留や問い合わせ待ちが 10 分以上続いている。保留中のファイルは読めない | HOST の gfsd が停止していれば起動する。接続済みなら、書き込みで開いたままのクライアントや、停止中の他ホストを確認する |
+| gfmd notice | `gfsd on USER@HOST exited without closing write-opened file ... might be modified, the gfsd will be asked about the replica` | gfsd がクローズせず終了。複製が 1 つなので、gfsd にサイズを問い合わせる | 不要 |
 | gfmd notice | `GFM_PROTO_REPLICA_LOST: I:G on HOST: the gfsd will be asked about this replica, ignored` | 保留中。複製が見つからないという報告を無視した | 不要 |
 | gfmd notice | `I:G on HOST: the gfsd will be asked about this replica, leave it as it is` | 保留中。スプールチェックが見つけた複製をそのままにした | 不要 |
 | gfmd notice | `I:G on HOST: abandoned replica, let the gfsd move it to /lost+found` | 無効にした複製をスプールチェックが見つけた。`/lost+found` に移させる | 不要 |
@@ -172,10 +191,10 @@ gfmd <err> [1003624] replica_check: I:G:USER: lost all replicas
 
 | 出力元・番号 | メッセージ（要点） | この場面での意味 |
 | --- | --- | --- |
-| gfmd err [1005486] ほか | `gfsd connection to HOST is lost (...) during GFM_PROTO_CLOSE_WRITE: inode I:G may be lost. (size:S)` | クローズの途中で gfsd との接続が切れ、保留も問い合わせもしなかった。複製の状態は不明のまま。行末に `: エラー` が付く `[1005486]` は、gfmd 内部の後始末も失敗したことを示す |
-| gfmd err [1004010] | `gfsd connection is lost during GFM_PROTO_FHCLOSE_WRITE: inode I:G may be lost.` | 同上（再接続後のクローズの場合） |
+| gfmd warning（行末に `: エラー` が付く場合は err [1005486]） | `gfsd connection to HOST is lost (...) during GFM_PROTO_CLOSE_WRITE: inode I:G may be lost. (size:S)` | クローズの途中で gfsd との接続が切れ、保留も問い合わせもしなかった。複製の状態は不明のまま。行末に `: エラー` が付く `[1005486]` は、gfmd 内部の後始末も失敗したことを示す |
+| gfmd warning [1004010] | `gfsd connection is lost during GFM_PROTO_FHCLOSE_WRITE: inode I:G may be lost.` | 同上（再接続後のクローズの場合） |
 | gfmd warning [1003484] | `inode I:G on host HOST, fd N: new generation rename: ...` | gfsd が名前の変更に失敗したと報告した |
-| gfmd warning [1004354] | `gfsd on USER@HOST exited without closing write-opened file ... might be modified, run gfspooldigest` | gfsd がクローズせず終了したが、複製を無効にできなかった（複製が 1 つ、または別の書き込みがある） |
+| gfmd warning [1004354] | `gfsd on USER@HOST exited without closing write-opened file ... might be modified, run gfspooldigest` | gfsd がクローズせず終了したが、複製を無効にできず、gfsd にも問い合わせない（別の書き込みがある、など） |
 | gfmd err [1004023] | `inode I:G modification on HOST is lost during gfmd failover, current generation G2` | フェイルオーバー後、古い世代への書き込みのクローズが届いた。その書き込みは反映されない |
 | gfmd err [1003624] | `replica_check: I:G:USER: lost all replicas` | 有効な複製が 1 つもない。解決するまで繰り返し出る |
 | gfmd warning [1003485] | `inode I:G on HOST: invalid metadata deleted` | gfsd が「複製の実体がない」と報告し、gfmd が複製の登録を外した |

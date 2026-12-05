@@ -47,6 +47,7 @@
 #include "process.h" /* struct file_opening */
 #include "xattr_info.h"
 #include "back_channel.h"
+#include "callout.h"
 #include "acl.h"
 #include "xattr.h"
 #include "fsngroup.h"
@@ -3314,8 +3315,16 @@ struct inode_generation_uncertain {
 	struct host *host;
 	int try_previous;	/* the replica may have the name of gen - 1 */
 	int holding;		/* the other replicas of gen - 1 are held */
+	time_t since;
+	time_t next_warning;	/* see inode_generation_uncertain_watch() */
 };
 static struct inode_generation_uncertain *generation_uncertain_list = NULL;
+
+/* warn about an entry which is not settled for this period (seconds) */
+#define GENERATION_UNCERTAIN_WARNING_INITIAL	600
+#define GENERATION_UNCERTAIN_WARNING_MAX	86400
+static struct callout *generation_uncertain_callout = NULL;
+static int generation_uncertain_callout_pending = 0;
 
 /*
  * the replicas of the previous generation `held_gen' do not have to be
@@ -3563,6 +3572,83 @@ inode_generation_uncertain_host_connected(struct host *host)
 	}
 }
 
+static void inode_generation_uncertain_watch_schedule(void);
+
+/*
+ * warn about the entries which are not settled for a long time, since
+ * the file cannot be read until then, and ask the gfsd again.
+ * the period of the warning about an entry is doubled every time.
+ *
+ * PREREQUISITE: nothing
+ * LOCKS: giant_lock -> the locks of inode_generation_uncertain_ask(),
+ *	callout_module.mutex
+ * SLEEPS: yes (giant_lock)
+ *
+ * this function is called via callout
+ */
+static void *
+inode_generation_uncertain_watch(void *arg)
+{
+	struct inode_generation_uncertain *u, *next;
+	time_t now, period;
+
+	giant_lock();
+	generation_uncertain_callout_pending = 0;
+	now = time(NULL);
+	for (u = generation_uncertain_list; u != NULL; u = next) {
+		next = u->next;
+		u = inode_generation_uncertain_lookup(u->inum, u->host, 0);
+		if (u == NULL)
+			continue;
+		next = u->next;
+		if (now >= u->next_warning) {
+			gflog_warning(GFARM_MSG_UNFIXED,
+			    "inode %lld:%lld: the replica on %s has not "
+			    "been confirmed for %lld seconds%s: %s",
+			    (long long)u->inum, (long long)u->gen,
+			    host_name(u->host), (long long)(now - u->since),
+			    u->holding ? ", the file cannot be read" : "",
+			    !host_is_up(u->host) ?
+			    "the gfsd is not connected" :
+			    "the file is opened for writing, or the removal "
+			    "of a replica of the previous generation is "
+			    "pending on another host");
+			period = u->next_warning - u->since;
+			if (period < GENERATION_UNCERTAIN_WARNING_MAX)
+				period *= 2;
+			u->next_warning = now + period;
+		}
+		inode_generation_uncertain_ask(u);
+	}
+	if (generation_uncertain_list != NULL)
+		inode_generation_uncertain_watch_schedule();
+	giant_unlock();
+
+	/* this return value won't be used, because this thread is detached */
+	return (NULL);
+}
+
+/*
+ * PREREQUISITE: giant_lock
+ * LOCKS: callout_module.mutex
+ * SLEEPS: no
+ */
+static void
+inode_generation_uncertain_watch_schedule(void)
+{
+	if (generation_uncertain_callout_pending)
+		return;
+	if (generation_uncertain_callout == NULL &&
+	    (generation_uncertain_callout = callout_new()) == NULL)
+		return;
+	generation_uncertain_callout_pending = 1;
+	/* see the comment in host_busyq_scanner_schedule() */
+	callout_reset(generation_uncertain_callout,
+	    gfarm_metadb_heartbeat_interval * 1000000,
+	    sync_protocol_get_thrpool(),
+	    inode_generation_uncertain_watch, NULL);
+}
+
 /*
  * PREREQUISITE: giant_lock
  * LOCKS: the locks of inode_generation_held_revert() and
@@ -3589,7 +3675,7 @@ inode_generation_uncertain_host_removed(struct host *host)
 			    inode_is_file(inode) && inode->i_gen == u->gen) {
 				inode_generation_held_revert(inode, diag);
 				u->holding = 0;
-				gflog_warning(GFARM_MSG_UNFIXED,
+				gflog_notice(GFARM_MSG_UNFIXED,
 				    "%s: inode %lld: %s was removed before "
 				    "the gfsd reported whether the replica of "
 				    "generation %lld exists, reverted to "
@@ -3705,8 +3791,11 @@ inode_generation_uncertain_add(struct inode *inode, struct host *host,
 	u->host = host;
 	u->try_previous = try_previous;
 	u->holding = holding;
+	u->since = time(NULL);
+	u->next_warning = u->since + GENERATION_UNCERTAIN_WARNING_INITIAL;
 	u->next = generation_uncertain_list;
 	generation_uncertain_list = u;
+	inode_generation_uncertain_watch_schedule();
 	if (inode_generation_uncertain_lookup(u->inum, host, 0) != u)
 		return; /* the host does not have a valid replica */
 	gflog_notice(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: the replica on "
