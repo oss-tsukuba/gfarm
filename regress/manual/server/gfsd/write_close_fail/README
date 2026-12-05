@@ -1,0 +1,29 @@
+Tests of a failure of the close of a written file
+
+rename_fail.sh	the rename of the replica at the close fails
+gfsd_abort.sh	the gfsd process for the client dies before the close,
+		and the gfsd is restarted (the spool check moves what was
+		written to /lost+found)
+client_abort.sh	the client dies before the close
+
+Requirements:
+- two or more file system nodes
+- run on a file system node, by a user who is a member of the gfarmroot
+  group, and can use sudo to become root and _gfarmfs on that node
+  (USE_SUDO=false, if the user can kill a gfsd process, access the spool
+  directory and restart the gfsd without sudo)
+- "spool_check_level lost_found" (default) for gfsd_abort.sh
+- no other client should access the file system node during the tests,
+  since gfsd_abort.sh kills the newest gfsd process for a client
+
+How to run:
+1. copy example-config.sh to config.sh in this directory, and edit it
+	GFSD_HOST_NAME		the name of this file system node in gfhost
+	GFSD_RESTART_COMMAND	the command to restart the gfsd
+	GFSD_SPOOL_DIR		the spool directory
+	USE_SUDO		true or false
+2. change the directory to regress of the build directory, and
+	$ sh $srcdir/regress/manual/server/gfsd/write_close_fail/rename_fail.sh
+	$ sh $srcdir/regress/manual/server/gfsd/write_close_fail/gfsd_abort.sh
+	$ sh $srcdir/regress/manual/server/gfsd/write_close_fail/client_abort.sh
+   the exit status is 0, if the test passes.
