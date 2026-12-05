@@ -163,8 +163,8 @@ Use this setup for GitHub Actions and environments that need only JWT Server 1:
 
 - Readiness: each JWT Server backend waits for MariaDB and Keycloak on every start.
 - Keycloak not yet configured: the Keycloak OIDC discovery URL returns an error until `make init` creates the HPCI realm. A backend started before that exits after `JWT_SERVER_DEPENDENCY_WAIT_TIMEOUT_SECONDS`, so run `make init` before `docker compose up -d`.
-- Initialization containers: stop after setup; `make down` removes them with the Compose services.
-- Volume reset: top-level `make down` calls `docker/dist/jwt-server`'s `make down`, removing the JWT Server database and Keycloak volumes.
+- Initialization containers: stop after setup; `make down` removes them with the Compose services while preserving volumes.
+- Volume reset: `make down-v` (or `make -C jwt-server down-v`) runs `docker compose down -v --remove-orphans`, removing the JWT Server database and Keycloak volumes.
 
 Wait settings can be overridden with environment variables:
 
@@ -249,7 +249,7 @@ Build, install and setup tests for all distributions.
 
 When regress or regress\_full option is specified this test includes regression tests.  For all authentications, use regress\_full not regress.  The log files of regression tests are stored in gfarm/build/regress.
 
-The `batchtest.sh` scripts run `make down` before and after testing. This removes the JWT Server database and Keycloak volumes; each run initializes them again with `make init`.
+The `batchtest.sh` scripts run `make down-v` before and after testing. This removes the JWT Server database and Keycloak volumes; each run initializes them again with `make init`.
 
 `batchtest.sh` accepts the following options.
 

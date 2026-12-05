@@ -73,10 +73,15 @@ setup-jwt-server1:
 setup-jwt-server2:
 	docker exec gfarm-jwt-server2-db /jwt/setup_master2.sh
 
+.PHONY: up down down-v ps
+
 up:
 	docker compose up -d
 
 down:
+	docker compose down --remove-orphans
+
+down-v:
 	docker compose down -v --remove-orphans
 
 ps:

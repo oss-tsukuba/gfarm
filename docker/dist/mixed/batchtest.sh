@@ -6,7 +6,7 @@ trap '[ $status = 0 ] && echo Done || echo NG; exit $status' 0 1 2 15
 DOCKEREXEC="docker exec -u $USER -w /home/$USER/gfarm/docker/dist/mixed gfarm-c1"
 
 # clean up
-make down
+make down-v
 
 docker compose up -d
 
@@ -23,6 +23,6 @@ $DOCKEREXEC sh ../check-oauth.sh
 $DOCKEREXEC sh ../check-multitenant.sh
 
 # clean up
-make down
+make down-v
 
 status=0

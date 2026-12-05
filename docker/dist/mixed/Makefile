@@ -7,3 +7,7 @@ login:
 down:
 	$(MAKE) -C ../jwt-server down
 	docker compose down
+
+down-v:
+	$(MAKE) -C ../jwt-server down-v
+	docker compose down

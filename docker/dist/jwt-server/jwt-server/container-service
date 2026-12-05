@@ -54,6 +54,7 @@ stop_mariadb() {
 
 case "${1:-}" in
     tomcat)
+        trap 'exit 0' TERM INT
         update-ca-trust
         if ! keytool -list -cacerts -storepass changeit -alias minica >/dev/null 2>&1; then
             keytool -noprompt -import -cacerts -storepass changeit -alias minica \
@@ -65,7 +66,8 @@ case "${1:-}" in
             /opt/tomcat/conf/server.xml
         tail -F --retry /opt/tomcat/logs/jwt-server-access.log 2>/dev/null &
         tail_pid=$!
-        runuser -u tomcat -- /opt/tomcat/bin/catalina.sh run &
+        setpriv --reuid=tomcat --regid=tomcat --init-groups \
+            /opt/tomcat/bin/catalina.sh run &
         tomcat_pid=$!
         trap 'kill -TERM "$tomcat_pid" "$tail_pid" 2>/dev/null || true; wait "$tomcat_pid" 2>/dev/null || true; wait "$tail_pid" 2>/dev/null || true; exit 0' TERM INT
         set +e

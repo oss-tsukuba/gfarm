@@ -53,6 +53,8 @@ services:
     networks:
       gfarm_net:
   jwt-server-front:
+    init: true
+    stop_signal: SIGWINCH
     image: gfarm-jwt-server:local
     hostname: jwt-server-front
     container_name: gfarm-jwt-server-front
@@ -71,6 +73,7 @@ services:
           - jwt-server
       jwt-server-front-back:
   jwt-server-back:
+    init: true
     build:
       context: jwt-server
       args:
@@ -101,6 +104,7 @@ services:
       jwt-server-back-db:
         ipv4_address: *jwt-server-back-db-ip
   jwt-server-db:
+    init: true
     image: gfarm-jwt-server:local
     hostname: jwt-server-db
     container_name: gfarm-jwt-server-db
@@ -120,6 +124,8 @@ services:
         aliases:
           - jwt-server-db-repl
   jwt-server2-front:
+    init: true
+    stop_signal: SIGWINCH
     image: gfarm-jwt-server:local
     hostname: jwt-server2-front
     container_name: gfarm-jwt-server2-front
@@ -138,6 +144,7 @@ services:
           - jwt-server2
       jwt-server-front-back:
   jwt-server2-back:
+    init: true
     image: gfarm-jwt-server:local
     hostname: jwt-server2-back
     container_name: gfarm-jwt-server2-back
@@ -160,6 +167,7 @@ services:
       jwt-server-back-db:
         ipv4_address: *jwt-server2-back-db-ip
   jwt-server2-db:
+    init: true
     image: gfarm-jwt-server:local
     hostname: jwt-server2-db
     container_name: gfarm-jwt-server2-db

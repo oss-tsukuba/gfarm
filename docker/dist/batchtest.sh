@@ -59,7 +59,7 @@ test()
 sh ./minica.sh
 
 # clean up
-make down
+make down-v
 
 # JWT Server
 docker compose build --build-arg UID=$(id -u) c1
@@ -83,6 +83,6 @@ do
 done
 
 # clean up
-make down
+make down-v
 
 status=0

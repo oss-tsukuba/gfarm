@@ -8,6 +8,10 @@ down:
 	$(MAKE) -C jwt-server down
 	docker compose down -t 2
 
+down-v:
+	$(MAKE) -C jwt-server down-v
+	docker compose down -t 2
+
 BUILD_USER ?= $(shell id -un)
 BUILD_UID ?= $(shell id -u)
 
