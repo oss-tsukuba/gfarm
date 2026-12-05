@@ -485,7 +485,7 @@ inode_cksum_set(struct inode *inode,
 			 * the cksum will be set by replication or
 			 * by reading the whole file.
 			 */
-			gflog_notice(GFARM_MSG_UNFIXED,
+			gflog_notice(GFARM_MSG_1005909,
 			   "%s: (%llu:%llu): checksum is not set by gfsd, "
 			   "the report <%s>:<%.*s> from the client is ignored",
 			   diag,
@@ -3174,7 +3174,7 @@ inode_replica_revalidate(struct inode *inode, struct file_copy *copy,
 	host_status_update_disk_usage(copy->host, inode_get_size(inode));
 	e = db_filecopy_add(inode->i_number, host_name(copy->host));
 	if (e != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_UNFIXED,
+		gflog_error(GFARM_MSG_1005910,
 		    "%s: db_filecopy_add(%lld, %s): %s", diag,
 		    (long long)inode->i_number, host_name(copy->host),
 		    gfarm_error_string(e));
@@ -3261,7 +3261,7 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 	tdirset = inode_get_tdirset(inode);
 	e = inode_replica_abandon(inode, spool_host, tdirset, &dfc);
 	if (e != GFARM_ERR_NO_ERROR)
-		gflog_warning(GFARM_MSG_UNFIXED,
+		gflog_warning(GFARM_MSG_1005911,
 		    "%s: inode %lld:%lld: the replica on %s which may be "
 		    "modified is removed from the metadata, but is left on "
 		    "the host: %s", diag,
@@ -3335,7 +3335,7 @@ inode_replica_unabandon_modified(struct inode *inode, struct host *spool_host,
 	inode_replica_revalidate(inode, copy, inode_get_tdirset(inode), diag);
 	dead_file_copy_release_held(inode->i_number, inode->i_gen,
 	    spool_host, 1);
-	gflog_notice(GFARM_MSG_UNFIXED,
+	gflog_notice(GFARM_MSG_1005912,
 	    "%s: inode %lld:%lld: the gfsd on %s is closing the file, "
 	    "the replica which was abandoned is valid again", diag,
 	    (long long)inode->i_number, (long long)inode->i_gen,
@@ -3440,7 +3440,7 @@ inode_generation_held_revert(struct inode *inode, const char *diag)
 	--inode->i_gen;
 	e = db_inode_gen_modify(inode->i_number, inode->i_gen);
 	if (e != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_UNFIXED,
+		gflog_error(GFARM_MSG_1005913,
 		    "%s: db_inode_gen_modify(%lld, %lld): %s", diag,
 		    (long long)inode->i_number, (long long)inode->i_gen,
 		    gfarm_error_string(e));
@@ -3655,7 +3655,7 @@ inode_generation_uncertain_watch(void *arg)
 			continue;
 		next = u->next;
 		if (now >= u->next_warning) {
-			gflog_warning(GFARM_MSG_UNFIXED,
+			gflog_warning(GFARM_MSG_1005914,
 			    "inode %lld:%lld: the replica on %s has not "
 			    "been confirmed for %lld seconds%s: %s",
 			    (long long)u->inum, (long long)u->gen,
@@ -3728,7 +3728,7 @@ inode_generation_uncertain_host_removed(struct host *host)
 			    inode_is_file(inode) && inode->i_gen == u->gen) {
 				inode_generation_held_revert(inode, diag);
 				u->holding = 0;
-				gflog_notice(GFARM_MSG_UNFIXED,
+				gflog_notice(GFARM_MSG_1005915,
 				    "%s: inode %lld: %s was removed before "
 				    "the gfsd reported whether the replica of "
 				    "generation %lld exists, reverted to "
@@ -3833,7 +3833,7 @@ inode_generation_uncertain_add(struct inode *inode, struct host *host,
 	if (u == NULL) {
 		if (holding)
 			inode_generation_held_release(inode, inode->i_gen - 1);
-		gflog_error(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: "
+		gflog_error(GFARM_MSG_1005916, "%s: inode %lld:%lld: "
 		    "no memory to remember the replica on %s", diag,
 		    (long long)inode->i_number, (long long)inode->i_gen,
 		    host_name(host));
@@ -3851,7 +3851,7 @@ inode_generation_uncertain_add(struct inode *inode, struct host *host,
 	inode_generation_uncertain_watch_schedule();
 	if (inode_generation_uncertain_lookup(u->inum, host, 0) != u)
 		return; /* the host does not have a valid replica */
-	gflog_notice(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: the replica on "
+	gflog_notice(GFARM_MSG_1005917, "%s: inode %lld:%lld: the replica on "
 	    "%s %s, the gfsd will be asked what it has", diag,
 	    (long long)inode->i_number, (long long)inode->i_gen,
 	    host_name(host), holding ? "may not exist, the replicas of the "
@@ -3949,7 +3949,7 @@ inode_generation_fhstat_result(gfarm_ino_t inum, gfarm_int64_t gen,
 		 */
 		inode_generation_uncertain_forget(inode);
 		inode_generation_uncertain_fix(inode, size, atime, mtime);
-		gflog_notice(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: "
+		gflog_notice(GFARM_MSG_1005918, "%s: inode %lld:%lld: "
 		    "the gfsd on %s reported that the replica exists, "
 		    "the file has what was written (size:%lld)", diag,
 		    (long long)inum, (long long)gen, host_name(host),
@@ -3988,7 +3988,7 @@ inode_generation_fhstat_result(gfarm_ino_t inum, gfarm_int64_t gen,
 		/* in case that the gfsd renames the replica after this */
 		(void)remove_replica_entity(inode, u->gen, host, 0,
 		    tdirset, NULL);
-		gflog_warning(GFARM_MSG_UNFIXED, "%s: inode %lld: "
+		gflog_warning(GFARM_MSG_1005919, "%s: inode %lld: "
 		    "the gfsd on %s reported that the replica of generation "
 		    "%lld does not exist, reverted to %lld: "
 		    "the file keeps the previous content%s", diag,
@@ -3997,7 +3997,7 @@ inode_generation_fhstat_result(gfarm_ino_t inum, gfarm_int64_t gen,
 		    ", what was written is kept on the host until the gfsd "
 		    "is restarted" : "");
 		if (e != GFARM_ERR_NO_ERROR)
-			gflog_warning(GFARM_MSG_UNFIXED,
+			gflog_warning(GFARM_MSG_1005920,
 			    "%s: inode %lld:%lld: the replica on %s is removed "
 			    "from the metadata, but is left on the host: %s",
 			    diag,
@@ -4024,12 +4024,12 @@ inode_generation_fhstat_result(gfarm_ino_t inum, gfarm_int64_t gen,
 		--inode->i_gen;
 		e = db_inode_gen_modify(inum, inode->i_gen);
 		if (e != GFARM_ERR_NO_ERROR)
-			gflog_error(GFARM_MSG_UNFIXED,
+			gflog_error(GFARM_MSG_1005921,
 			    "%s: db_inode_gen_modify(%lld, %lld): %s", diag,
 			    (long long)inum, (long long)inode->i_gen,
 			    gfarm_error_string(e));
 		inode_generation_uncertain_fix(inode, size, atime, mtime);
-		gflog_notice(GFARM_MSG_UNFIXED, "%s: inode %lld: "
+		gflog_notice(GFARM_MSG_1005922, "%s: inode %lld: "
 		    "the gfsd on %s reported that the replica was not "
 		    "renamed to generation %lld, reverted to %lld: "
 		    "the file has what was written (size:%lld)", diag,
@@ -4039,7 +4039,7 @@ inode_generation_fhstat_result(gfarm_ino_t inum, gfarm_int64_t gen,
 	    (gen != u->gen && gen != u->gen - 1)) {
 		return; /* not asked by this entry */
 	} else {
-		gflog_error(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: "
+		gflog_error(GFARM_MSG_1005923, "%s: inode %lld:%lld: "
 		    "the gfsd on %s reported that the replica does not "
 		    "exist, the file has no replica", diag,
 		    (long long)inum, (long long)u->gen, host_name(host));
@@ -4610,7 +4610,7 @@ inode_lookup_basename(struct inode *parent, const char *name, int len,
 		 * the parent directory was already removed, but is still
 		 * opened.  an entry created here would be unreachable.
 		 */
-		gflog_debug(GFARM_MSG_UNFIXED,
+		gflog_debug(GFARM_MSG_1005924,
 		    "inode_lookup_basename: parent %lld:%lld is removed",
 		    (long long)parent->i_number, (long long)parent->i_gen);
 		return (GFARM_ERR_NO_SUCH_FILE_OR_DIRECTORY);
@@ -5510,7 +5510,7 @@ inode_create_file_in_lost_found(
 	    !inode_is_opened_for_writing(n) &&
 	    inode_get_size(n) == size &&
 	    gfarm_timespec_cmp(inode_get_mtime(n), mtime) == 0) {
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005925,
 		    "inode %lld:%lld on %s -> %lld:%lld: "
 		    "/%s/%s exists without a replica, reused",
 		    (long long)inum_old, (long long)gen_old, host_name(host),
@@ -6540,7 +6540,7 @@ inode_open(struct file_opening *fo, struct dirset *tdirset)
 			 * on a writable host.
 			 */
 			if (!inode_has_replica_on_up_host(inode)) {
-				gflog_debug(GFARM_MSG_UNFIXED,
+				gflog_debug(GFARM_MSG_1005926,
 				    "inode_open: no host which has "
 				    "a replica is up");
 				return (GFARM_ERR_NO_FILESYSTEM_NODE);
@@ -7877,7 +7877,7 @@ inode_replicated(struct file_replicating *fr,
 
 	if (completed && read_only) {
 		/* neither the cksum nor the replica can be recorded */
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005927,
 		    "inode %lld:%lld: replication to %s completed, "
 		    "but gfmd became read_only during the replication, "
 		    "the replica is not recorded, the replica check will "

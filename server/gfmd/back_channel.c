@@ -435,7 +435,7 @@ gfs_client_fhstat_result(void *p, void *closure, size_t size)
 			dead_file_copy_release_held_at_close(arg->ino);
 		giant_unlock();
 	} else {
-		gflog_info(GFARM_MSG_UNFIXED, "%s(%lld, %lld, %s): %s", diag,
+		gflog_info(GFARM_MSG_1005899, "%s(%lld, %lld, %s): %s", diag,
 		    (long long)arg->ino, (long long)arg->gen,
 		    host_name(arg->host), gfarm_error_string(e));
 		atime.tv_sec = mtime.tv_sec = 0;
@@ -483,7 +483,7 @@ gfs_client_fhstat_request(void *closure)
 	    GFS_PROTO_FHREMOVE_TIMEOUT, GFS_PROTO_FHSTAT, "ll",
 	    arg->ino, arg->gen);
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_info(GFARM_MSG_UNFIXED, "%s(%lld, %lld, %s): %s", diag,
+		gflog_info(GFARM_MSG_1005900, "%s(%lld, %lld, %s): %s", diag,
 		    (long long)arg->ino, (long long)arg->gen,
 		    host_name(arg->host), gfarm_error_string(e));
 		free(arg);
@@ -509,7 +509,7 @@ async_back_channel_fhstat_request(struct host *host,
 
 	GFARM_MALLOC(arg);
 	if (arg == NULL) {
-		gflog_error(GFARM_MSG_UNFIXED,
+		gflog_error(GFARM_MSG_1005901,
 		    "GFS_PROTO_FHSTAT(%lld, %lld, %s): no memory",
 		    (long long)ino, (long long)gen, host_name(host));
 		return;

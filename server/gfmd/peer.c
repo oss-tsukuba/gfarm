@@ -1675,7 +1675,7 @@ peer_unset_pending_new_generation_by_cookie(
 		    user_tenant_name(peer_get_user(peer)));
 		if (inode_generation_is_uncertain_by_number(inum))
 			/* see inode_generation_fhstat_result() */
-			gflog_notice(GFARM_MSG_UNFIXED,
+			gflog_notice(GFARM_MSG_1005930,
 			    "gfsd connection is lost during "
 			    "GFM_PROTO_FHCLOSE_WRITE: "
 			    "inode %lld:%lld: whether what was written is "

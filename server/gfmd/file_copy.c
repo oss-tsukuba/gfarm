@@ -164,7 +164,7 @@ file_copy_db_remove_one_orphan(void *closure,
 		/* see file_copy_add_one() */
 		e = db_filecopy_remove(inum, hostname);
 		if (e != GFARM_ERR_NO_ERROR)
-			gflog_error(GFARM_MSG_UNFIXED,
+			gflog_error(GFARM_MSG_1005904,
 			    "cannot remove a replica (%s, %lld) "
 			    "from the backend DB: %s",
 			    hostname, (long long)inum, gfarm_error_string(e));

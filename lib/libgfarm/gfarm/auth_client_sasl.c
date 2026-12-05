@@ -996,23 +996,23 @@ gfarm_sasl_jwt_dir_check(const char *dir, uid_t uid)
 	if (lstat(dir, &st) == -1) {
 		e = gfarm_errno_to_error(errno);
 		if (e != GFARM_ERR_NO_SUCH_FILE_OR_DIRECTORY)
-			gflog_warning(GFARM_MSG_UNFIXED, "directory %s: %s",
+			gflog_warning(GFARM_MSG_1005893, "directory %s: %s",
 			    dir, gfarm_error_string(e));
 		return (e);
 	}
 	if (!S_ISDIR(st.st_mode)) { /* including a symbolic link */
-		gflog_warning(GFARM_MSG_UNFIXED,
+		gflog_warning(GFARM_MSG_1005894,
 		    "%s: not a directory, JWT in it is ignored", dir);
 		return (GFARM_ERR_NOT_A_DIRECTORY);
 	}
 	if (st.st_uid != uid && st.st_uid != 0) {
-		gflog_warning(GFARM_MSG_UNFIXED,
+		gflog_warning(GFARM_MSG_1005895,
 		    "directory %s: not owned by you, JWT in it is ignored",
 		    dir);
 		return (GFARM_ERR_OPERATION_NOT_PERMITTED);
 	}
 	if ((st.st_mode & (S_IWGRP|S_IWOTH)) != 0) {
-		gflog_warning(GFARM_MSG_UNFIXED,
+		gflog_warning(GFARM_MSG_1005896,
 		    "directory %s: writable by group or others, "
 		    "JWT in it is ignored", dir);
 		return (GFARM_ERR_OPERATION_NOT_PERMITTED);
