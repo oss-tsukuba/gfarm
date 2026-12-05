@@ -1175,6 +1175,7 @@ fi
 %{doc_prefix}/xattr-man.ja
 %{doc_prefix}/automount.en.md
 %{doc_prefix}/automount.ja.md
+%{doc_prefix}/write-close-failure.ja.md
 %{doc_prefix}/encfs.en.md
 %{doc_prefix}/encfs.ja.md
 %{doc_prefix}/quota.en

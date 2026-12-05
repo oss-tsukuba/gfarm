@@ -47,6 +47,7 @@
 #include "process.h" /* struct file_opening */
 #include "xattr_info.h"
 #include "back_channel.h"
+#include "callout.h"
 #include "acl.h"
 #include "xattr.h"
 #include "fsngroup.h"
@@ -72,12 +73,15 @@ struct file_copy {
 	int flags; /* 0, if there is ongoing replication about lastest gen */
 #define FILE_COPY_VALID		1
 #define FILE_COPY_BEING_REMOVED	2
+#define FILE_COPY_HELD		4 /* see inode_generation_update_hold() */
 };
 
 #define FILE_COPY_IS_VALID(fc) \
 		(((fc)->flags & FILE_COPY_VALID) != 0)
 #define FILE_COPY_IS_BEING_REMOVED(fc) \
 		(((fc)->flags & FILE_COPY_BEING_REMOVED) != 0)
+#define FILE_COPY_IS_HELD(fc) \
+		(((fc)->flags & FILE_COPY_HELD) != 0)
 /*
  * !FILE_COPY_IS_VALID() means either
  *	the replica is being created (incomplete).
@@ -166,6 +170,8 @@ struct inode_activity {
 			} event_type;
 			struct event_waiter *event_waiters;
 			struct peer *event_source;
+			/* only valid during a generation update */
+			enum inode_close_mode event_close_mode;
 
 			struct gfarm_timespec last_update;
 			int writers, spool_writers;
@@ -827,7 +833,7 @@ inode_free_list_init(void)
 
 /*
  * PREREQUISITE: giant_lock
- * LOCKS: total_num_inodes_mutex
+ * LOCKS: total_num_inodes_mutex, dfc_allq.mutex
  * SLEEPS: no
  */
 struct inode *
@@ -895,6 +901,13 @@ inode_alloc_num(gfarm_ino_t inum)
 		inode->u.l.next->u.l.prev = inode->u.l.prev;
 		inode->u.l.prev->u.l.next = inode->u.l.next;
 		inode->i_gen++; /* see inode_undo_alloc() */
+		/*
+		 * a replica of the next generation of the removed file may be
+		 * being removed.  do not reuse that generation.
+		 * see inode_generation_fhstat_result()
+		 */
+		while (dead_file_copy_existing_on_any_host(inum, inode->i_gen))
+			inode->i_gen++;
 	}
 	inode->i_nlink_ini = 0;
 	inode->u.c.activity = NULL;
@@ -1457,6 +1470,7 @@ make_replicas_except(struct inode *inode, struct dirset *tdirset,
 static gfarm_error_t
 remove_replica_entity(struct inode *, gfarm_int64_t, struct host *,
 	int, struct dirset *, struct dead_file_copy **);
+static void inode_generation_uncertain_forget(struct inode *);
 
 /*
  * spool_host may be NULL, if GFARM_FILE_TRUNC_PENDING
@@ -1480,6 +1494,9 @@ update_replicas(struct inode *inode, struct host *spool_host,
 	struct file_replicating *fr;
 	gfarm_error_t e, save_e = GFARM_ERR_NO_ERROR;
 
+	/* the replicas of the previous generation are not held any more */
+	inode_generation_uncertain_forget(inode);
+
 	/*
 	 * First of all, about each and every host having replica of
 	 * the inode:
@@ -1492,6 +1509,17 @@ update_replicas(struct inode *inode, struct host *spool_host,
 	 */
 	for (copyp = &inode->u.c.s.f.copies; (copy = *copyp) != NULL; ) {
 		if (copy->host == spool_host) {
+			copyp = &copy->host_next;
+			continue;
+		}
+		if (FILE_COPY_IS_BEING_REMOVED(copy) &&
+		    dead_file_copy_existing(inode->i_number, inode->i_gen,
+		    copy->host)) {
+			/*
+			 * a replica of the current generation is being
+			 * removed from the host, keep the host as that.
+			 * see inode_generation_fhstat_result()
+			 */
 			copyp = &copy->host_next;
 			continue;
 		}
@@ -1656,6 +1684,7 @@ inode_remove(struct inode *inode, struct dirset *tdirset)
 	if (inode_is_file(inode)) {
 		struct file_copy *copy, *cn;
 
+		inode_generation_uncertain_forget(inode);
 		for (copy = inode->u.c.s.f.copies; copy != NULL; copy = cn) {
 			if (FILE_COPY_IS_VALID(copy) &&
 			    !FILE_COPY_IS_BEING_REMOVED(copy)) {
@@ -2812,18 +2841,21 @@ inode_new_generation_is_pending(struct inode *inode)
 }
 
 void
-inode_new_generation_by_fd_start(struct inode *inode, struct peer *peer)
+inode_new_generation_by_fd_start(struct inode *inode, struct peer *peer,
+	enum inode_close_mode close_mode)
 {
 	struct inode_activity *ia = inode->u.c.activity;
 
 	assert(ia != NULL);
 	ia->u.f.event_type = EVENT_GEN_UPDATED;
 	ia->u.f.event_source = peer;
+	ia->u.f.event_close_mode = close_mode;
 }
 
 gfarm_error_t
 inode_new_generation_by_cookie_start(struct inode *inode,
-	struct peer *peer, gfarm_uint64_t cookie)
+	struct peer *peer, gfarm_uint64_t cookie,
+	enum inode_close_mode close_mode)
 {
 	/*
 	 * EVENT_GEN_UPDATED_BY_COOKIE is one of special cases:
@@ -2839,6 +2871,7 @@ inode_new_generation_by_cookie_start(struct inode *inode,
 	}
 	ia->u.f.event_type = EVENT_GEN_UPDATED_BY_COOKIE;
 	ia->u.f.event_source = peer;
+	ia->u.f.event_close_mode = close_mode;
 	return (GFARM_ERR_NO_ERROR);
 }
 
@@ -2876,6 +2909,1081 @@ static void inode_metadata_update(struct inode *, gfarm_off_t,
 	struct gfarm_timespec *, struct gfarm_timespec *);
 static void inode_generation_updated(struct inode *,
 	struct host *, int, char *, const char *);
+static gfarm_error_t inode_remove_replica_internal(struct inode *,
+	struct host *, gfarm_int64_t, struct replica_spec *, struct dirset *,
+	int, int, int, struct dead_file_copy **);
+static void inode_generation_uncertain_add(struct inode *, struct host *,
+	int, int, const char *);
+struct inode_generation_uncertain;
+static struct inode_generation_uncertain *inode_generation_uncertain_lookup(
+	gfarm_ino_t, struct host *, int);
+static void inode_generation_uncertain_check(gfarm_ino_t);
+
+/*
+ * discard the results of the replications of the file in flight,
+ * because they may have read a replica which is abandoned.
+ * both the replications initiated by gfmd (file_replicating) and
+ * those initiated by a client (file_opening of the destination gfsd)
+ * are discarded.
+ * `replicating' is the number of the replicas being created.
+ *
+ * returns FALSE without discarding anything, if there is a replication
+ * which cannot be discarded.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+static int
+inode_replicating_invalidate_all(struct inode *inode, int replicating)
+{
+	struct inode_activity *ia = inode->u.c.activity;
+	struct inode_replicating_state *irs;
+	struct file_replicating *fr;
+	struct file_opening *fo;
+	struct file_copy *copy;
+
+	if (replicating <= 0)
+		return (1);
+	if (ia == NULL)
+		return (0);
+	irs = ia->u.f.rstate;
+	/* is there a replica being created which cannot be discarded? */
+	for (copy = inode->u.c.s.f.copies; copy != NULL;
+	    copy = copy->host_next) {
+		if (FILE_COPY_IS_VALID(copy) ||
+		    FILE_COPY_IS_BEING_REMOVED(copy))
+			continue;
+		fr = NULL;
+		if (irs != NULL) {
+			for (fr = irs->replicating_hosts.next_host;
+			    fr != &irs->replicating_hosts; fr = fr->next_host)
+				if (fr->dst == copy->host)
+					break;
+			if (fr == &irs->replicating_hosts)
+				fr = NULL;
+		}
+		if (fr != NULL)
+			continue;
+		for (fo = ia->openings.opening_next; fo != &ia->openings;
+		    fo = fo->opening_next)
+			if (file_opening_replicating_dst(fo) == copy->host)
+				break;
+		if (fo == &ia->openings)
+			return (0);
+	}
+	if (irs != NULL) {
+		for (fr = irs->replicating_hosts.next_host;
+		    fr != &irs->replicating_hosts; fr = fr->next_host)
+			fr->invalidated = 1;
+	}
+	for (fo = ia->openings.opening_next; fo != &ia->openings;
+	    fo = fo->opening_next)
+		file_opening_replication_invalidate(fo);
+	return (1);
+}
+
+/*
+ * remove the valid replica of the current generation on `spool_host'.
+ * this does the same as inode_remove_replica_internal(), which cannot be
+ * used to abandon a replica, since it refuses to remove a replica which
+ * may be the source of a replication.  the replications in flight have
+ * to be invalidated by inode_replicating_invalidate_all() before this.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of remove_replica_entity()
+ * SLEEPS: yes (dbq.mutex)
+ */
+static gfarm_error_t
+inode_replica_abandon(struct inode *inode, struct host *spool_host,
+	struct dirset *tdirset, struct dead_file_copy **dfcp)
+{
+	gfarm_error_t e;
+	struct file_copy *copy, **copyp;
+
+	for (copyp = &inode->u.c.s.f.copies; (copy = *copyp) != NULL;
+	    copyp = &copy->host_next) {
+		if (copy->host == spool_host)
+			break;
+	}
+	assert(copy != NULL);
+	e = remove_replica_entity(inode, inode->i_gen, spool_host, 1,
+	    tdirset, dfcp);
+	if (e == GFARM_ERR_NO_ERROR) {
+		copy->flags &= ~FILE_COPY_VALID;
+		copy->flags |= FILE_COPY_BEING_REMOVED;
+	} else {
+		*copyp = copy->host_next;
+		free(copy);
+	}
+	return (e);
+}
+
+/*
+ * The generation update of the replica on `spool_host' failed, and
+ * the status of the replica is unknown, e.g. gfsd died after it was told
+ * the new generation, either before or after renaming the replica.
+ *
+ * If there is another valid replica, which is of the previous generation,
+ * do not remove it: the replicas of the previous generation on the other
+ * hosts are held (neither readable nor removed, and their entries of
+ * the backend DB are kept, i.e. no dead_file_copy is made) until the gfsd
+ * tells whether the replica of the new generation exists or not,
+ * see inode_generation_fhstat_result().
+ * The generation is not changed here.
+ *
+ * This is not done, if the metadata was already updated at the close
+ * (i.e. before GFM_PROTO_CLOSE_WRITE_V2_8), another process is writing
+ * the replica, there is no other valid replica, or gfmd is read-only.
+ * `closing_spool_writers' is the number of the references which
+ * the closing gfsd itself has: 1 if the file is being closed by
+ * its descriptor, 0 if it is being closed by GFM_PROTO_FHCLOSE_WRITE.
+ *
+ * returns TRUE, if the replicas are held.  the caller must call
+ * inode_generation_uncertain_add() with `holding' after that.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+static int
+inode_generation_update_hold(struct inode *inode, struct host *spool_host,
+	int closing_spool_writers)
+{
+	struct inode_activity *ia = inode->u.c.activity;
+	struct file_copy *copy;
+	int spool_host_is_valid = 0, other_is_valid = 0, replicating = 0;
+
+	if (spool_host == NULL || gfarm_read_only_mode())
+		return (0);
+	/*
+	 * the gfsd is alive, and closes the file by GFM_PROTO_FHCLOSE_WRITE
+	 * after it reconnects to gfmd
+	 */
+	if (gfmd_is_terminating())
+		return (0);
+	/* another process is writing the replica, and will close it */
+	if (ia->u.f.event_close_mode != INODE_CLOSE_V2_8 ||
+	    ia->u.f.spool_writers > closing_spool_writers)
+		return (0);
+	for (copy = inode->u.c.s.f.copies; copy != NULL;
+	    copy = copy->host_next) {
+		if (copy->host == spool_host) {
+			if (!FILE_COPY_IS_VALID(copy))
+				return (0);
+			spool_host_is_valid = 1;
+		} else if (FILE_COPY_IS_VALID(copy)) {
+			other_is_valid = 1;
+		} else if (!FILE_COPY_IS_BEING_REMOVED(copy)) {
+			++replicating;
+		}
+	}
+	if (!spool_host_is_valid || !other_is_valid)
+		return (0);
+	/*
+	 * the replications in flight started with the previous generation,
+	 * but they may have read what was written from the replica on
+	 * `spool_host'.  discard their results.
+	 */
+	if (!inode_replicating_invalidate_all(inode, replicating))
+		return (0);
+	/* forget the old entry before holding the replicas */
+	(void)inode_generation_uncertain_lookup(inode->i_number, spool_host,
+	    1);
+	for (copy = inode->u.c.s.f.copies; copy != NULL;
+	    copy = copy->host_next) {
+		if (copy->host != spool_host && FILE_COPY_IS_VALID(copy))
+			copy->flags = FILE_COPY_BEING_REMOVED | FILE_COPY_HELD;
+	}
+	return (1);
+}
+
+/*
+ * make a replica which is being removed valid again.
+ * do not use inode_add_replica(), because this must not fail due to
+ * the quota limit: the replica was valid before.
+ * this has to be done before releasing the dead_file_copy,
+ * see inode_remove_replica_completed().
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of quota_update_replica_add(),
+ *	abstract_host::mutex, total_disk_mutex, dbq.mutex
+ * SLEEPS: yes (dbq.mutex)
+ */
+static void
+inode_replica_revalidate(struct inode *inode, struct file_copy *copy,
+	struct dirset *tdirset, const char *diag)
+{
+	gfarm_error_t e;
+
+	copy->flags = FILE_COPY_VALID;
+	quota_update_replica_add(inode, tdirset);
+	inode_tdirset_check(inode, tdirset, diag);
+	host_status_update_disk_usage(copy->host, inode_get_size(inode));
+	e = db_filecopy_add(inode->i_number, host_name(copy->host));
+	if (e != GFARM_ERR_NO_ERROR)
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "%s: db_filecopy_add(%lld, %s): %s", diag,
+		    (long long)inode->i_number, host_name(copy->host),
+		    gfarm_error_string(e));
+}
+
+/*
+ * The gfsd on `spool_host' exited without closing a file which was opened
+ * for writing, i.e. the replica may be modified, although the generation
+ * is not updated.
+ * If there is another valid replica, abandon the replica on `spool_host',
+ * otherwise the content of the file depends on the replica to read.
+ * The removal is held until the host is connected again,
+ * see removal_heldq in dead_file_copy.c.
+ * If the gfsd is alive and only the connection was lost, it closes
+ * the file by GFM_PROTO_FHCLOSE_WRITE later, and
+ * inode_replica_unabandon_modified() makes the replica valid again.
+ *
+ * The results of the replications of the file in flight are discarded,
+ * since they may have read the replica.  This is not done, if there is
+ * a replication which cannot be discarded.
+ *
+ * returns TRUE, if the replica is abandoned.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_replica_abandon(),
+ *	dead_file_copy_mark_held(), rep_prioq.mutex, replica_check_mutex
+ * SLEEPS: yes (dbq.mutex)
+ */
+int
+inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
+	int desired_replica_number, char *repattr, const char *diag)
+{
+	gfarm_error_t e;
+	struct inode_activity *ia = inode->u.c.activity;
+	struct dirset *tdirset;
+	struct file_copy *copy;
+	struct dead_file_copy *dfc = NULL;
+	int spool_host_is_valid = 0, other_is_valid = 0, replicating = 0;
+
+	if (spool_host == NULL || gfarm_read_only_mode())
+		return (0);
+	/*
+	 * the gfsd did not exit, and closes the file by
+	 * GFM_PROTO_FHCLOSE_WRITE after it reconnects to gfmd
+	 */
+	if (gfmd_is_terminating())
+		return (0);
+	/* another process is writing the replica, and will close it */
+	if (ia != NULL && ia->u.f.spool_writers > 0)
+		return (0);
+	for (copy = inode->u.c.s.f.copies; copy != NULL;
+	    copy = copy->host_next) {
+		if (copy->host == spool_host) {
+			if (!FILE_COPY_IS_VALID(copy))
+				return (0);
+			spool_host_is_valid = 1;
+		} else if (FILE_COPY_IS_VALID(copy)) {
+			other_is_valid = 1;
+		} else if (!FILE_COPY_IS_BEING_REMOVED(copy)) {
+			++replicating;
+		}
+	}
+	if (spool_host_is_valid && !other_is_valid) {
+		/*
+		 * this is the only replica, which cannot be abandoned.
+		 * its size may be changed, ask the gfsd about that.
+		 * the checksum of the previous content must not be used.
+		 */
+		inode_cksum_invalidate_all(inode);
+		inode_cksum_remove(inode);
+		inode_generation_uncertain_add(inode, spool_host, 0, 0, diag);
+		return (0);
+	}
+	if (!spool_host_is_valid || !other_is_valid)
+		return (0);
+	/*
+	 * the replications in flight may have read what was written
+	 * from the replica on `spool_host', and their results would be
+	 * accepted, since the generation is not changed.  discard them.
+	 */
+	if (!inode_replicating_invalidate_all(inode, replicating))
+		return (0);
+
+	tdirset = inode_get_tdirset(inode);
+	e = inode_replica_abandon(inode, spool_host, tdirset, &dfc);
+	if (e != GFARM_ERR_NO_ERROR)
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld:%lld: removing the replica on %s which "
+		    "may be modified: %s", diag,
+		    (long long)inode->i_number, (long long)inode->i_gen,
+		    host_name(spool_host), gfarm_error_string(e));
+	if (dfc != NULL)
+		dead_file_copy_mark_held(dfc);
+	/*
+	 * a client which accessed the replica directly must not set
+	 * the checksum of what it wrote at the close.
+	 */
+	inode_cksum_invalidate_all(inode);
+
+	/* the number of the replicas decreased */
+	replica_check_enqueue(inode, tdirset,
+	    desired_replica_number, repattr, diag);
+	replica_check_start_rep_request_failed();
+	return (1);
+}
+
+/*
+ * returns the replica on `spool_host' which was abandoned by
+ * inode_replica_abandon_modified() and can be valid again,
+ * i.e. the file is not changed since then.  otherwise NULL.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: dfc_allq.mutex, dfc->mutex
+ * SLEEPS: no
+ */
+static struct file_copy *
+inode_replica_abandoned_modified(struct inode *inode, struct host *spool_host)
+{
+	struct file_copy *copy;
+
+	if (gfarm_read_only_mode())
+		return (NULL);
+	/* not the case of inode_generation_fhstat_result() */
+	if (!dead_file_copy_is_held(inode->i_number, inode->i_gen,
+	    spool_host) ||
+	    dead_file_copy_existing(inode->i_number, inode->i_gen + 1,
+	    spool_host))
+		return (NULL);
+	for (copy = inode->u.c.s.f.copies; copy != NULL;
+	    copy = copy->host_next) {
+		if (copy->host == spool_host)
+			return (FILE_COPY_IS_BEING_REMOVED(copy) ?
+			    copy : NULL);
+	}
+	return (NULL);
+}
+
+/*
+ * The gfsd which lost the connection is closing the file, i.e.
+ * the replica which was abandoned by inode_replica_abandon_modified()
+ * is what the gfsd wrote completely.  make it valid again.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_replica_revalidate() and
+ *	dead_file_copy_release_held()
+ * SLEEPS: yes (dbq.mutex)
+ */
+static void
+inode_replica_unabandon_modified(struct inode *inode, struct host *spool_host,
+	const char *diag)
+{
+	struct file_copy *copy =
+	    inode_replica_abandoned_modified(inode, spool_host);
+
+	if (copy == NULL)
+		return;
+	inode_replica_revalidate(inode, copy, inode_get_tdirset(inode), diag);
+	dead_file_copy_release_held(inode->i_number, inode->i_gen,
+	    spool_host, 1);
+	gflog_notice(GFARM_MSG_UNFIXED,
+	    "%s: inode %lld:%lld: the gfsd on %s is closing the file, "
+	    "the replica which was abandoned is valid again", diag,
+	    (long long)inode->i_number, (long long)inode->i_gen,
+	    host_name(spool_host));
+}
+
+/*
+ * The generation update (or a write) of the replica on `host' failed:
+ * gfmd does not know the name of the replica (i.e. whether it was renamed
+ * to the new generation or not) and its size.
+ * - a generation update failed, and there are other valid replicas:
+ *   they are of the previous generation, and they are held (`holding'),
+ *   see inode_generation_update_hold().
+ * - otherwise (a generation update failed, or the gfsd exited without
+ *   closing the file, see inode_replica_abandon_modified()):
+ *   the replica on the host is the only one which has the content of
+ *   the file.  Without knowing the name and the size, the file cannot be
+ *   read, and the spool check of the gfsd moves the replica to /lost+found.
+ *
+ * Such replicas are remembered here, and the gfsd is asked about them by
+ * GFS_PROTO_FHSTAT when no process is writing the file and the host is
+ * connected, see inode_generation_fhstat_result().
+ * This is not recorded in the backend DB, i.e. it is forgotten by
+ * a restart of gfmd.
+ */
+struct inode_generation_uncertain {
+	struct inode_generation_uncertain *next;
+	gfarm_ino_t inum;
+	gfarm_int64_t gen;	/* the generation in the metadata */
+	struct host *host;
+	int try_previous;	/* the replica may have the name of gen - 1 */
+	int holding;		/* the other replicas of gen - 1 are held */
+	time_t since;
+	time_t next_warning;	/* see inode_generation_uncertain_watch() */
+};
+static struct inode_generation_uncertain *generation_uncertain_list = NULL;
+
+/* warn about an entry which is not settled for this period (seconds) */
+#define GENERATION_UNCERTAIN_WARNING_INITIAL	600
+#define GENERATION_UNCERTAIN_WARNING_MAX	86400
+static struct callout *generation_uncertain_callout = NULL;
+static int generation_uncertain_callout_pending = 0;
+
+/*
+ * the replicas of the previous generation `held_gen' do not have to be
+ * held any more: remove them.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of remove_replica_entity()
+ * SLEEPS: yes (dbq.mutex)
+ */
+static void
+inode_generation_held_release(struct inode *inode, gfarm_int64_t held_gen)
+{
+	struct file_copy *copy, **copyp;
+	struct dirset *tdirset = inode_get_tdirset(inode);
+
+	/*
+	 * forget them as update_replicas() does.
+	 * the replicas being created are of the previous generation too,
+	 * they are removed when the replications finish,
+	 * see inode_remove_replica_incomplete().
+	 */
+	for (copyp = &inode->u.c.s.f.copies; (copy = *copyp) != NULL; ) {
+		if (FILE_COPY_IS_HELD(copy)) {
+			copy->flags = FILE_COPY_BEING_REMOVED;
+			(void)remove_replica_entity(inode, held_gen,
+			    copy->host, 1, tdirset, NULL);
+			/* abandon error */
+		} else if (FILE_COPY_IS_VALID(copy) ||
+		    (FILE_COPY_IS_BEING_REMOVED(copy) &&
+		     dead_file_copy_existing(inode->i_number, inode->i_gen,
+		     copy->host))) {
+			copyp = &copy->host_next;
+			continue;
+		}
+		/*
+		 * else: a replica being created, or a replica of
+		 * the previous generation which was being removed
+		 * before the generation update
+		 */
+		*copyp = copy->host_next;
+		free(copy);
+	}
+}
+
+/*
+ * the replica of the new generation does not exist (or cannot be used
+ * any more): go back to the previous generation, and make the replicas
+ * which have been held valid again.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: dbq.mutex, dfc_allq.mutex
+ * SLEEPS: yes (dbq.mutex)
+ */
+static void
+inode_generation_held_revert(struct inode *inode, const char *diag)
+{
+	gfarm_error_t e;
+	struct file_copy *copy, **copyp;
+
+	--inode->i_gen;
+	e = db_inode_gen_modify(inode->i_number, inode->i_gen);
+	if (e != GFARM_ERR_NO_ERROR)
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "%s: db_inode_gen_modify(%lld, %lld): %s", diag,
+		    (long long)inode->i_number, (long long)inode->i_gen,
+		    gfarm_error_string(e));
+	inode_cksum_invalidate_all(inode);
+	inode_cksum_remove(inode);
+	for (copyp = &inode->u.c.s.f.copies; (copy = *copyp) != NULL; ) {
+		if (FILE_COPY_IS_HELD(copy)) {
+			copy->flags = FILE_COPY_VALID;
+		} else if (FILE_COPY_IS_BEING_REMOVED(copy) &&
+		    !dead_file_copy_existing(inode->i_number, inode->i_gen,
+		    copy->host) &&
+		    !dead_file_copy_existing(inode->i_number, inode->i_gen + 1,
+		    copy->host)) {
+			/*
+			 * the removal which was started before the generation
+			 * update was completed while the replicas were held,
+			 * see inode_remove_replica_completed()
+			 */
+			*copyp = copy->host_next;
+			free(copy);
+			continue;
+		}
+		copyp = &copy->host_next;
+	}
+}
+
+/*
+ * are the replicas of `gen' held, i.e. is `gen' the previous generation
+ * of a file whose generation update failed?
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+static int
+inode_generation_is_holding(struct inode *inode, gfarm_int64_t gen)
+{
+	struct inode_generation_uncertain *u;
+
+	for (u = generation_uncertain_list; u != NULL; u = u->next) {
+		if (u->inum == inode->i_number && u->holding &&
+		    u->gen == inode->i_gen && gen == u->gen - 1)
+			return (1);
+	}
+	return (0);
+}
+
+/*
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_generation_held_release()
+ * SLEEPS: yes (dbq.mutex)
+ */
+static void
+inode_generation_uncertain_free(struct inode_generation_uncertain *u)
+{
+	struct inode *inode;
+
+	if (u->holding && (inode = inode_lookup(u->inum)) != NULL &&
+	    inode_is_file(inode))
+		inode_generation_held_release(inode, u->gen - 1);
+	free(u);
+}
+
+/*
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_generation_held_release()
+ * SLEEPS: yes (dbq.mutex)
+ */
+static void
+inode_generation_uncertain_forget(struct inode *inode)
+{
+	struct inode_generation_uncertain *u, **up;
+
+	for (up = &generation_uncertain_list; (u = *up) != NULL; ) {
+		if (u->inum == inode->i_number) {
+			*up = u->next;
+			inode_generation_uncertain_free(u);
+		} else {
+			up = &u->next;
+		}
+	}
+}
+
+/*
+ * returns the entry of (inum, host), NULL if there is no entry.
+ * the entry is forgotten, if the file was changed after that.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+static struct inode_generation_uncertain *
+inode_generation_uncertain_lookup(gfarm_ino_t inum, struct host *host,
+	int remove)
+{
+	struct inode_generation_uncertain *u, **up;
+	struct inode *inode;
+	struct file_copy *copy;
+
+	for (up = &generation_uncertain_list; (u = *up) != NULL; ) {
+		if (u->inum != inum || u->host != host) {
+			up = &u->next;
+			continue;
+		}
+		inode = inode_lookup(inum);
+		if (!remove && inode != NULL && inode_is_file(inode) &&
+		    inode->i_gen == u->gen &&
+		    (copy = inode_get_file_copy(inode, host)) != NULL &&
+		    FILE_COPY_IS_VALID(copy))
+			return (u);
+		*up = u->next;
+		inode_generation_uncertain_free(u);
+	}
+	return (NULL);
+}
+
+/*
+ * ask the gfsd about the replica, if it is possible now.
+ * otherwise this is called again when the last writer closes the file,
+ * or when the host is connected.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of async_back_channel_fhstat_request()
+ * SLEEPS: maybe, see async_back_channel_fhstat_request()
+ */
+static void
+inode_generation_uncertain_ask(struct inode_generation_uncertain *u)
+{
+	struct inode *inode = inode_lookup(u->inum);
+	struct inode_activity *ia;
+
+	if (inode == NULL || !inode_is_file(inode))
+		return;
+	ia = inode->u.c.activity;
+	if (ia != NULL && (ia->u.f.writers > 0 || ia->u.f.spool_writers > 0 ||
+	    ia->u.f.event_type != EVENT_NONE))
+		return;
+	if (!host_is_up(u->host) || !host_supports_async_protocols(u->host))
+		return;
+	async_back_channel_fhstat_request(u->host, u->inum, u->gen);
+}
+
+/*
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_generation_uncertain_ask()
+ * SLEEPS: maybe, see async_back_channel_fhstat_request()
+ */
+static void
+inode_generation_uncertain_check(gfarm_ino_t inum)
+{
+	struct inode_generation_uncertain *u, *next;
+
+	for (u = generation_uncertain_list; u != NULL; u = next) {
+		next = u->next;
+		if (u->inum == inum &&
+		    (u = inode_generation_uncertain_lookup(inum, u->host, 0))
+		    != NULL) {
+			next = u->next;
+			inode_generation_uncertain_ask(u);
+		}
+	}
+}
+
+/*
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_generation_uncertain_ask()
+ * SLEEPS: maybe, see async_back_channel_fhstat_request()
+ */
+void
+inode_generation_uncertain_host_connected(struct host *host)
+{
+	struct inode_generation_uncertain *u, *next;
+
+	for (u = generation_uncertain_list; u != NULL; u = next) {
+		next = u->next;
+		if (u->host == host &&
+		    (u = inode_generation_uncertain_lookup(u->inum, host, 0))
+		    != NULL) {
+			next = u->next;
+			inode_generation_uncertain_ask(u);
+		}
+	}
+}
+
+static void inode_generation_uncertain_watch_schedule(void);
+
+/*
+ * warn about the entries which are not settled for a long time, since
+ * the file cannot be read until then, and ask the gfsd again.
+ * the period of the warning about an entry is doubled every time.
+ *
+ * PREREQUISITE: nothing
+ * LOCKS: giant_lock -> the locks of inode_generation_uncertain_ask(),
+ *	callout_module.mutex
+ * SLEEPS: yes (giant_lock)
+ *
+ * this function is called via callout
+ */
+static void *
+inode_generation_uncertain_watch(void *arg)
+{
+	struct inode_generation_uncertain *u, *next;
+	time_t now, period;
+
+	giant_lock();
+	generation_uncertain_callout_pending = 0;
+	now = time(NULL);
+	for (u = generation_uncertain_list; u != NULL; u = next) {
+		next = u->next;
+		u = inode_generation_uncertain_lookup(u->inum, u->host, 0);
+		if (u == NULL)
+			continue;
+		next = u->next;
+		if (now >= u->next_warning) {
+			gflog_warning(GFARM_MSG_UNFIXED,
+			    "inode %lld:%lld: the replica on %s has not "
+			    "been confirmed for %lld seconds%s: %s",
+			    (long long)u->inum, (long long)u->gen,
+			    host_name(u->host), (long long)(now - u->since),
+			    u->holding ? ", the file cannot be read" : "",
+			    !host_is_up(u->host) ?
+			    "the gfsd is not connected" :
+			    "the file is opened for writing, or the removal "
+			    "of a replica of the previous generation is "
+			    "pending on another host");
+			period = u->next_warning - u->since;
+			if (period < GENERATION_UNCERTAIN_WARNING_MAX)
+				period *= 2;
+			u->next_warning = now + period;
+		}
+		inode_generation_uncertain_ask(u);
+	}
+	if (generation_uncertain_list != NULL)
+		inode_generation_uncertain_watch_schedule();
+	giant_unlock();
+
+	/* this return value won't be used, because this thread is detached */
+	return (NULL);
+}
+
+/*
+ * PREREQUISITE: giant_lock
+ * LOCKS: callout_module.mutex
+ * SLEEPS: no
+ */
+static void
+inode_generation_uncertain_watch_schedule(void)
+{
+	if (generation_uncertain_callout_pending)
+		return;
+	if (generation_uncertain_callout == NULL &&
+	    (generation_uncertain_callout = callout_new()) == NULL)
+		return;
+	generation_uncertain_callout_pending = 1;
+	/* see the comment in host_busyq_scanner_schedule() */
+	callout_reset(generation_uncertain_callout,
+	    gfarm_metadb_heartbeat_interval * 1000000,
+	    sync_protocol_get_thrpool(),
+	    inode_generation_uncertain_watch, NULL);
+}
+
+/*
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_generation_held_revert() and
+ *	inode_generation_uncertain_free(), replica_check_mutex
+ * SLEEPS: yes (dbq.mutex)
+ */
+void
+inode_generation_uncertain_host_removed(struct host *host)
+{
+	struct inode_generation_uncertain *u, **up;
+	struct inode *inode;
+	static const char diag[] = "inode_generation_uncertain_host_removed";
+
+	for (up = &generation_uncertain_list; (u = *up) != NULL; ) {
+		if (u->host == host) {
+			*up = u->next;
+			/*
+			 * the gfsd cannot be asked any more.
+			 * do not remove the replicas which are held,
+			 * they are the only replicas of the file.
+			 */
+			if (u->holding && !gfarm_read_only_mode() &&
+			    (inode = inode_lookup(u->inum)) != NULL &&
+			    inode_is_file(inode) && inode->i_gen == u->gen) {
+				inode_generation_held_revert(inode, diag);
+				u->holding = 0;
+				gflog_notice(GFARM_MSG_UNFIXED,
+				    "%s: inode %lld: %s was removed before "
+				    "the gfsd reported whether the replica of "
+				    "generation %lld exists, reverted to "
+				    "%lld: the file keeps the previous "
+				    "content", diag, (long long)u->inum,
+				    host_name(host), (long long)u->gen,
+				    (long long)inode->i_gen);
+				replica_check_start_rep_request_failed();
+			}
+			inode_generation_uncertain_free(u);
+		} else {
+			up = &u->next;
+		}
+	}
+}
+
+/*
+ * for the spool check of gfsd: is this replica waiting for
+ * inode_generation_fhstat_result()?  it must not be treated as
+ * an invalid replica.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+int
+inode_generation_uncertain_is_pending(gfarm_ino_t inum, gfarm_int64_t gen,
+	struct host *host)
+{
+	struct inode_generation_uncertain *u =
+	    inode_generation_uncertain_lookup(inum, host, 0);
+	struct inode *inode;
+	struct file_copy *copy;
+
+	if (u != NULL &&
+	    (gen == u->gen || (u->try_previous && gen == u->gen - 1)))
+		return (1);
+	/* a replica of the previous generation which is held */
+	for (u = generation_uncertain_list; u != NULL; u = u->next) {
+		if (u->inum == inum && u->holding && gen == u->gen - 1 &&
+		    (inode = inode_lookup(inum)) != NULL &&
+		    inode_is_file(inode) && inode->i_gen == u->gen &&
+		    (copy = inode_get_file_copy(inode, host)) != NULL &&
+		    FILE_COPY_IS_HELD(copy))
+			return (1);
+	}
+	return (0);
+}
+
+/*
+ * a replica of the file is waiting for inode_generation_fhstat_result():
+ * it must not be replicated until then, since the gfsd treats it as
+ * a corrupted one, if the size differs from the metadata.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+int
+inode_generation_is_uncertain(struct inode *inode)
+{
+	struct inode_generation_uncertain *u, *next;
+
+	for (u = generation_uncertain_list; u != NULL; u = next) {
+		next = u->next;
+		if (u->inum == inode->i_number &&
+		    inode_generation_uncertain_lookup(u->inum, u->host, 0)
+		    != NULL)
+			return (1);
+	}
+	return (0);
+}
+
+/* for the log messages of the callers of the generation update */
+int
+inode_generation_is_uncertain_by_number(gfarm_ino_t inum)
+{
+	struct inode *inode = inode_lookup(inum);
+
+	return (inode != NULL && inode_is_file(inode) &&
+	    inode_generation_is_uncertain(inode));
+}
+
+/*
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_generation_uncertain_ask()
+ * SLEEPS: maybe, see async_back_channel_fhstat_request()
+ */
+static void
+inode_generation_uncertain_add(struct inode *inode, struct host *host,
+	int try_previous, int holding, const char *diag)
+{
+	struct inode_generation_uncertain *u;
+
+	if (host == NULL || gfarm_read_only_mode() || gfmd_is_terminating()) {
+		if (holding)
+			inode_generation_held_release(inode, inode->i_gen - 1);
+		return;
+	}
+	(void)inode_generation_uncertain_lookup(inode->i_number, host, 1);
+	GFARM_MALLOC(u);
+	if (u == NULL) {
+		if (holding)
+			inode_generation_held_release(inode, inode->i_gen - 1);
+		gflog_error(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: "
+		    "no memory to remember the replica on %s", diag,
+		    (long long)inode->i_number, (long long)inode->i_gen,
+		    host_name(host));
+		return;
+	}
+	u->inum = inode->i_number;
+	u->gen = inode->i_gen;
+	u->host = host;
+	u->try_previous = try_previous;
+	u->holding = holding;
+	u->since = time(NULL);
+	u->next_warning = u->since + GENERATION_UNCERTAIN_WARNING_INITIAL;
+	u->next = generation_uncertain_list;
+	generation_uncertain_list = u;
+	inode_generation_uncertain_watch_schedule();
+	if (inode_generation_uncertain_lookup(u->inum, host, 0) != u)
+		return; /* the host does not have a valid replica */
+	gflog_notice(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: the replica on "
+	    "%s %s, the gfsd will be asked what it has", diag,
+	    (long long)inode->i_number, (long long)inode->i_gen,
+	    host_name(host), holding ? "may not exist, the replicas of the "
+	    "previous generation are kept" : "is the only one");
+	inode_generation_uncertain_ask(u);
+}
+
+/*
+ * make the metadata follow the replica which the gfsd reported
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_metadata_update(), replica_check_mutex
+ * SLEEPS: yes (dbq.mutex)
+ */
+static void
+inode_generation_uncertain_fix(struct inode *inode, gfarm_off_t size,
+	struct gfarm_timespec *atime, struct gfarm_timespec *mtime)
+{
+	inode_metadata_update(inode, size, atime, mtime);
+	/* the checksum of the previous content must not be used */
+	inode_cksum_invalidate_all(inode);
+	inode_cksum_remove(inode);
+	/* the replicas may be fewer than required */
+	replica_check_start_rep_request_failed();
+}
+
+/*
+ * the reply of GFS_PROTO_FHSTAT about the replica of `gen' on `host'.
+ * `result' is GFARM_ERR_NO_ERROR if the replica exists.
+ *
+ * if the replica is waited by inode_generation_uncertain_add():
+ * - the replica of the generation in the metadata exists:
+ *   it was renamed (or it did not have to be).  set the size and the time.
+ * - otherwise, if the replica of the previous generation exists:
+ *   it was not renamed.  go back to the previous generation, and
+ *   set the size and the time.
+ * - otherwise the file has no replica, as it is.
+ * if the replicas of the previous generation on the other hosts are held
+ * (see inode_generation_update_hold()):
+ * - the replica of the generation in the metadata exists:
+ *   it was renamed.  set the size and the time, and remove the replicas
+ *   of the previous generation.
+ * - otherwise: go back to the previous generation, make the held replicas
+ *   valid again, and abandon the replica on `host' as both generations.
+ *   the generation number which is abandoned here will be used again, and
+ *   a replica left as that generation would be taken as a valid one, if
+ *   a replica of that generation is created on the host without truncation
+ *   (see `to_create' of inode_schedule_confirm_for_write()).
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_generation_uncertain_fix(),
+ *	inode_replica_abandon(), remove_replica_entity() and
+ *	async_back_channel_fhstat_request(), dfc_allq.mutex
+ * SLEEPS: yes (dbq.mutex)
+ */
+void
+inode_generation_fhstat_result(gfarm_ino_t inum, gfarm_int64_t gen,
+	struct host *host, gfarm_error_t result, gfarm_off_t size,
+	struct gfarm_timespec *atime, struct gfarm_timespec *mtime)
+{
+	struct inode_generation_uncertain *u =
+	    inode_generation_uncertain_lookup(inum, host, 0);
+	struct inode *inode;
+	struct inode_activity *ia;
+	struct file_copy *copy;
+	gfarm_error_t e;
+	static const char diag[] = "inode_generation_fhstat_result";
+
+	if (u == NULL || gfarm_read_only_mode())
+		return;
+	inode = inode_lookup(inum);
+	ia = inode->u.c.activity;
+	/* asked again when the file is closed */
+	if (ia != NULL && (ia->u.f.writers > 0 || ia->u.f.spool_writers > 0 ||
+	    ia->u.f.event_type != EVENT_NONE))
+		return;
+	/* other than these: asked again when the host is connected */
+	if (result != GFARM_ERR_NO_ERROR &&
+	    result != GFARM_ERR_NO_SUCH_FILE_OR_DIRECTORY)
+		return;
+
+	if (gen == u->gen && result == GFARM_ERR_NO_ERROR) {
+		/*
+		 * the replicas of the previous generation are removed.
+		 * this has to be done before the size is changed, since
+		 * the quota of the replicas is released with the size
+		 * of the inode.  `u' is freed by this.
+		 */
+		inode_generation_uncertain_forget(inode);
+		inode_generation_uncertain_fix(inode, size, atime, mtime);
+		gflog_notice(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: "
+		    "the gfsd on %s reported that the replica exists, "
+		    "the file has what was written (size:%lld)", diag,
+		    (long long)inum, (long long)gen, host_name(host),
+		    (long long)size);
+	} else if (gen == u->gen && u->try_previous) {
+		async_back_channel_fhstat_request(host, inum, gen - 1);
+		return;
+	} else if (gen == u->gen - 1 && u->try_previous && u->holding) {
+		/*
+		 * the replica of the new generation does not exist.
+		 * go back to the previous generation, whose replicas on
+		 * the other hosts are held.
+		 */
+		struct dirset *tdirset = inode_get_tdirset(inode);
+		struct dead_file_copy *dfc = NULL;
+
+		/* see the comment in the next case */
+		for (copy = inode->u.c.s.f.copies; copy != NULL;
+		    copy = copy->host_next) {
+			if (!FILE_COPY_IS_VALID(copy) &&
+			    !FILE_COPY_IS_BEING_REMOVED(copy))
+				return; /* asked again later */
+		}
+		if (dead_file_copy_existing_on_any_host(inum, gen))
+			return;
+		inode_generation_held_revert(inode, diag);
+		u->holding = 0;
+		/* what was written, if it exists, has the previous name */
+		e = inode_replica_abandon(inode, host, tdirset, &dfc);
+		if (dfc != NULL) {
+			if (result == GFARM_ERR_NO_ERROR)
+				dead_file_copy_mark_held(dfc);
+			else
+				removal_pendingq_enqueue(dfc);
+		}
+		/* in case that the gfsd renames the replica after this */
+		(void)remove_replica_entity(inode, u->gen, host, 0,
+		    tdirset, NULL);
+		gflog_warning(GFARM_MSG_UNFIXED, "%s: inode %lld: "
+		    "the gfsd on %s reported that the replica of generation "
+		    "%lld does not exist, reverted to %lld: "
+		    "the file keeps the previous content%s", diag,
+		    (long long)inum, host_name(host), (long long)u->gen,
+		    (long long)gen, result == GFARM_ERR_NO_ERROR ?
+		    ", what was written is kept on the host until the gfsd "
+		    "is restarted" : "");
+		if (e != GFARM_ERR_NO_ERROR)
+			gflog_warning(GFARM_MSG_UNFIXED,
+			    "%s: inode %lld:%lld: removing the replica on "
+			    "%s: %s", diag, (long long)inum, (long long)gen,
+			    host_name(host), gfarm_error_string(e));
+		replica_check_start_rep_request_failed();
+	} else if (gen == u->gen - 1 && u->try_previous &&
+	    result == GFARM_ERR_NO_ERROR) {
+		/*
+		 * do not go back while a replica is being created (it has
+		 * the generation in the metadata), or while a replica of
+		 * the previous generation is being removed from another
+		 * host (the removal would remove a replica which is created
+		 * after this).  asked again when they are done.
+		 */
+		for (copy = inode->u.c.s.f.copies; copy != NULL;
+		    copy = copy->host_next) {
+			if (!FILE_COPY_IS_VALID(copy) &&
+			    !FILE_COPY_IS_BEING_REMOVED(copy))
+				return;
+		}
+		if (dead_file_copy_existing_on_any_host(inum, gen))
+			return;
+		--inode->i_gen;
+		e = db_inode_gen_modify(inum, inode->i_gen);
+		if (e != GFARM_ERR_NO_ERROR)
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "%s: db_inode_gen_modify(%lld, %lld): %s", diag,
+			    (long long)inum, (long long)inode->i_gen,
+			    gfarm_error_string(e));
+		inode_generation_uncertain_fix(inode, size, atime, mtime);
+		gflog_notice(GFARM_MSG_UNFIXED, "%s: inode %lld: "
+		    "the gfsd on %s reported that the replica was not "
+		    "renamed to generation %lld, reverted to %lld: "
+		    "the file has what was written (size:%lld)", diag,
+		    (long long)inum, host_name(host), (long long)u->gen,
+		    (long long)gen, (long long)size);
+	} else if (result == GFARM_ERR_NO_ERROR ||
+	    (gen != u->gen && gen != u->gen - 1)) {
+		return; /* not asked by this entry */
+	} else {
+		gflog_error(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: "
+		    "the gfsd on %s reported that the replica does not "
+		    "exist, the file has no replica", diag,
+		    (long long)inum, (long long)u->gen, host_name(host));
+	}
+	(void)inode_generation_uncertain_lookup(inum, host, 1);
+}
 
 gfarm_error_t
 inode_new_generation_by_fd_finish(struct inode *inode, struct peer *peer,
@@ -2887,6 +3995,7 @@ inode_new_generation_by_fd_finish(struct inode *inode, struct peer *peer,
 {
 	gfarm_error_t e;
 	struct inode_activity *ia;
+	int held, uncertain;
 
 	if ((e = inode_new_generation_finish_precondition(inode, diag)) !=
 	    GFARM_ERR_NO_ERROR)
@@ -2907,7 +4016,17 @@ inode_new_generation_by_fd_finish(struct inode *inode, struct peer *peer,
 		return (GFARM_ERR_OPERATION_NOT_PERMITTED);
 	}
 
-	if (close_mode == INODE_CLOSE_V2_8) {
+	/*
+	 * GFARM_ERR_CONFLICT_DETECTED means that the replica was renamed
+	 * to the new generation.
+	 */
+	held = result != GFARM_ERR_NO_ERROR &&
+	    result != GFARM_ERR_CONFLICT_DETECTED &&
+	    inode_generation_update_hold(inode, peer_get_host(peer), 1);
+
+	if (held) {
+		/* the metadata of the previous generation is kept */
+	} else if (close_mode == INODE_CLOSE_V2_8) {
 		if (gfarm_read_only_mode()) {
 			gflog_error(GFARM_MSG_1005469,
 			    "inode %llu:%llu host %s user %s "
@@ -2923,11 +4042,29 @@ inode_new_generation_by_fd_finish(struct inode *inode, struct peer *peer,
 	}
 	inode_del_ref_spool_writers(inode);
 	/*
+	 * the replica may or may not be renamed, and the size is unknown,
+	 * see inode_generation_uncertain_add() below.
+	 * the checksum of the previous content must not be used, and
+	 * the replica must not be replicated: the gfsd would treat it as
+	 * a corrupted one, since the size (and the checksum) differs.
+	 */
+	uncertain = held || (result != GFARM_ERR_NO_ERROR &&
+	    result != GFARM_ERR_CONFLICT_DETECTED &&
+	    ia->u.f.event_close_mode == INODE_CLOSE_V2_8 &&
+	    !gfarm_read_only_mode());
+	if (uncertain) {
+		inode_cksum_invalidate_all(inode);
+		inode_cksum_remove(inode);
+	}
+	/*
 	 * XXX
 	 * if result != GFARM_ERR_NO_ERROR,
 	 * maybe it's better to keep old replica in update_replicas()?
+	 * that is done by inode_generation_update_hold() if possible.
 	 */
-	if (gfarm_read_only_mode()) {
+	if (held) {
+		/* the replicas of the previous generation are kept */
+	} else if (gfarm_read_only_mode()) {
 		gflog_error(GFARM_MSG_1005470,
 		    "inode %llu:%llu host %s user %s "
 		    "gfmd became read_only during generation update, "
@@ -2936,6 +4073,10 @@ inode_new_generation_by_fd_finish(struct inode *inode, struct peer *peer,
 		    (long long)inode_get_gen(inode),
 		    peer_get_hostname(peer),
 		    username);
+	} else if (uncertain) {
+		/* do not replicate the replica until the gfsd is asked */
+		update_replicas(inode, peer_get_host(peer), inode->i_gen - 1,
+		    0, desired_replica_number, repattr, diag);
 	} else {
 		inode_generation_updated(inode, peer_get_host(peer),
 		    desired_replica_number, repattr, diag);
@@ -2943,6 +4084,10 @@ inode_new_generation_by_fd_finish(struct inode *inode, struct peer *peer,
 
 	inode_new_generation_finish_event_post(inode);
 	assert(ia->openings.opening_next != &ia->openings);
+
+	if (uncertain)
+		inode_generation_uncertain_add(inode, peer_get_host(peer), 1,
+		    held, diag);
 
 	return (GFARM_ERR_NO_ERROR);
 }
@@ -2964,6 +4109,7 @@ inode_new_generation_by_cookie_finish(struct inode *inode,
 	struct inode_activity *ia;
 	struct dirset *tdirset;
 	gfarm_ino_t inum;
+	int held, uncertain;
 	static const char diag[] = "inode_new_generation_by_cookie_finish";
 
 	if ((e = inode_new_generation_finish_precondition(inode, diag)) !=
@@ -2994,7 +4140,14 @@ inode_new_generation_by_cookie_finish(struct inode *inode,
 		dirset_add_ref(tdirset);
 	inum = inode_get_number(inode);
 
-	if (close_mode == INODE_CLOSE_V2_4) {
+	/* see the same code in inode_new_generation_by_fd_finish() */
+	held = result != GFARM_ERR_NO_ERROR &&
+	    result != GFARM_ERR_CONFLICT_DETECTED &&
+	    inode_generation_update_hold(inode, peer_get_host(peer), 0);
+
+	if (held) {
+		/* the metadata of the previous generation is kept */
+	} else if (close_mode == INODE_CLOSE_V2_4) {
 		if (size != inode_get_size(inode)) {
 			if (gfarm_read_only_mode()) {
 				gflog_warning(GFARM_MSG_1005165,
@@ -3028,12 +4181,24 @@ inode_new_generation_by_cookie_finish(struct inode *inode,
 		gflog_fatal(GFARM_MSG_1005472,
 		    "invalid close_mode %d", close_mode);
 	}
+	/* see the same code in inode_new_generation_by_fd_finish() */
+	uncertain = held || (result != GFARM_ERR_NO_ERROR &&
+	    result != GFARM_ERR_CONFLICT_DETECTED &&
+	    ia->u.f.event_close_mode == INODE_CLOSE_V2_8 &&
+	    !gfarm_read_only_mode());
+	if (uncertain) {
+		inode_cksum_invalidate_all(inode);
+		inode_cksum_remove(inode);
+	}
 	/*
 	 * XXX
 	 * if result != GFARM_ERR_NO_ERROR,
 	 * maybe it's better to keep old replica in update_replicas()?
+	 * that is done by inode_generation_update_hold() if possible.
 	 */
-	if (gfarm_read_only_mode()) {
+	if (held) {
+		/* the replicas of the previous generation are kept */
+	} else if (gfarm_read_only_mode()) {
 		gflog_error(GFARM_MSG_1005473,
 		    "inode %llu:%llu host %s user %s: "
 		    "gfmd became read_only during generation update, "
@@ -3041,11 +4206,20 @@ inode_new_generation_by_cookie_finish(struct inode *inode,
 		    (long long)inode_get_number(inode),
 		    (long long)inode_get_gen(inode),
 		    peer_get_hostname(peer), username);
+	} else if (uncertain) {
+		/* do not replicate the replica until the gfsd is asked */
+		update_replicas(inode, peer_get_host(peer), inode->i_gen - 1,
+		    0, /* desired_file_number is unknown */ 1,
+		    /* repattr is unknown */ NULL, diag);
 	} else {
 		inode_generation_updated(inode, peer_get_host(peer),
 		    /* desired_file_number is unknown */ 1,
 		    /* repattr is unknown */ NULL, diag);
 	}
+
+	if (uncertain)
+		inode_generation_uncertain_add(inode, peer_get_host(peer), 1,
+		    held, diag);
 
 	if (inode_activity_free_try(inode))
 		inode_remove_try(inode, tdirset);
@@ -5348,6 +6522,15 @@ inode_close_read(struct file_opening *fo, struct gfarm_timespec *atime,
 
 	if ((accmode_to_op(fo->flag) & GFS_W_OK) != 0) {
 		inode_del_ref_writers(inode);
+		if (ia->u.f.writers == 0) {
+			/*
+			 * no gfsd process closes the file by
+			 * GFM_PROTO_FHCLOSE_WRITE any more
+			 */
+			dead_file_copy_release_held_at_close(inode->i_number);
+			/* see inode_generation_fhstat_result() */
+			inode_generation_uncertain_check(inode->i_number);
+		}
 	}
 	if ((fo->flag & GFARM_FILE_TRUNC_PENDING) != 0 &&
 	    ia->u.f.writers == 0) {
@@ -5653,7 +6836,8 @@ inode_file_handle_update(struct inode *inode, enum inode_close_mode close_mode,
 {
 	struct host *writing_spool_host;
 
-	if (!inode_has_replica(inode, spool_host)) {
+	if (!inode_has_replica(inode, spool_host) &&
+	    inode_replica_abandoned_modified(inode, spool_host) == NULL) {
 		/* this replica became obsolete during gfmd failover */
 		gflog_error(GFARM_MSG_1004023,
 		    "inode_file_handle_update: "
@@ -5677,6 +6861,10 @@ inode_file_handle_update(struct inode *inode, enum inode_close_mode close_mode,
 		return (GFARM_ERR_STALE_FILE_HANDLE);
 	}
 
+	/* after the checks above, not to make the replica valid in vain */
+	if (!inode_has_replica(inode, spool_host))
+		inode_replica_unabandon_modified(inode, spool_host, diag);
+
 	inode_cksum_invalidate_all(inode);
 	inode_cksum_remove(inode);
 
@@ -5695,6 +6883,16 @@ inode_is_opened_for_writing(struct inode *inode)
 	struct inode_activity *ia = inode->u.c.activity;
 
 	return (ia != NULL && ia->u.f.writers > 0);
+}
+
+/* for dead_file_copy_host_connected() */
+int
+inode_is_opened_for_writing_by_number(gfarm_ino_t inum)
+{
+	struct inode *inode = inode_lookup(inum);
+
+	return (inode != NULL && inode_is_file(inode) &&
+	    inode_is_opened_for_writing(inode));
 }
 
 int
@@ -5772,6 +6970,24 @@ int
 inode_has_file_copy(struct inode *inode, struct host *spool_host)
 {
 	if (inode_get_file_copy(inode, spool_host) == NULL)
+		return (0);
+	return (1); /* include !FILE_COPY_VALID and FILE_COPY_BEING_REMOVED */
+}
+
+/*
+ * for the spool check of gfsd.
+ * a replica which is held to be moved to /lost+found is not reported,
+ * otherwise gfsd regards that as a correct one if the size is same.
+ */
+int
+inode_has_file_copy_to_check(struct inode *inode, struct host *spool_host)
+{
+	struct file_copy *copy = inode_get_file_copy(inode, spool_host);
+
+	if (copy == NULL)
+		return (0);
+	if (FILE_COPY_IS_BEING_REMOVED(copy) &&
+	    dead_file_copy_is_held(inode->i_number, inode->i_gen, spool_host))
 		return (0);
 	return (1); /* include !FILE_COPY_VALID and FILE_COPY_BEING_REMOVED */
 }
@@ -6395,6 +7611,7 @@ file_replicating_new(struct inode *inode, struct host *dst, struct host *src,
 	fr->src = src;
 	fr->inode = inode;
 	fr->igen = inode_get_gen(inode);
+	fr->invalidated = 0;
 	fr->cleanup = deferred_cleanup;
 
 	/* record this always, because gfarm_ctxp->profile may be changed */
@@ -6565,7 +7782,8 @@ inode_replicated(struct file_replicating *fr,
 	    dst_errcode == GFARM_ERR_NO_ERROR &&
 	    inode_is_file(inode) &&
 	    size == inode_get_size(inode) &&
-	    fr->igen == inode_get_gen(inode);
+	    fr->igen == inode_get_gen(inode) &&
+	    !fr->invalidated;
 
 	if (completed && read_only) {
 		/* neither the cksum nor the replica can be recorded */
@@ -6620,7 +7838,7 @@ inode_replicated(struct file_replicating *fr,
 		}
 	} else {
 		if (inode->i_mode == INODE_MODE_FREE ||
-		    fr->igen != inode_get_gen(inode) ||
+		    fr->igen != inode_get_gen(inode) || fr->invalidated ||
 		    inode_is_opened_for_writing(inode)) {
 			/* gflog_debug() should be enough, but to be sure */
 			gflog_info(GFARM_MSG_1004736,
@@ -6812,11 +8030,19 @@ inode_dead_file_copy_added(gfarm_ino_t inum, gfarm_int64_t igen,
 	struct host *host)
 {
 	struct inode *inode = inode_lookup(inum);
+	struct file_copy *copy;
 
 	if (inode == NULL || !inode_is_file(inode))
 		return;
-	if (igen != inode->i_gen)
+	/*
+	 * the next generation: see inode_generation_fhstat_result() and
+	 * inode_remove_replica_completed()
+	 */
+	if (igen != inode->i_gen && igen != inode->i_gen + 1)
 		return;
+	copy = inode_get_file_copy(inode, host);
+	if (copy != NULL && FILE_COPY_IS_BEING_REMOVED(copy))
+		return; /* both generations are being removed */
 
 	inode_add_replica_internal(inode, host, FILE_COPY_BEING_REMOVED, 0, 0);
 }
@@ -6932,11 +8158,38 @@ inode_remove_replica_completed(gfarm_ino_t inum, gfarm_int64_t igen,
 	struct host *host)
 {
 	struct inode *inode = inode_lookup(inum);
+	struct file_copy *copy;
 
 	if (inode == NULL || !inode_is_file(inode))
 		return;
-	if (igen != inode->i_gen)
+	/* see inode_generation_fhstat_result() */
+	inode_generation_uncertain_check(inum);
+	/*
+	 * inode_generation_fhstat_result() removes (or holds) a replica as
+	 * both the current generation and the next generation.
+	 * the host has to be kept as being removed until both are removed,
+	 * otherwise a replica of the next generation which is created on
+	 * the host after that may be removed.
+	 *
+	 * the replica may be valid again without being removed,
+	 * see inode_replica_revalidate().
+	 */
+	if (igen != inode->i_gen && igen != inode->i_gen + 1)
 		return;
+	copy = inode_get_file_copy(inode, host);
+	if (copy == NULL)
+		return;
+	if (FILE_COPY_IS_BEING_REMOVED(copy)) {
+		if (dead_file_copy_existing(inum,
+		    igen == inode->i_gen ? igen + 1 : inode->i_gen, host))
+			return;
+	} else if (FILE_COPY_IS_VALID(copy) || igen != inode->i_gen) {
+		return;
+	}
+	/*
+	 * else: an incomplete replica of this generation,
+	 * see file_replicating_free_by_error_before_request()
+	 */
 
 	(void)inode_remove_file_copy(inode, host);
 	/* abandon error */
@@ -7213,6 +8466,7 @@ inode_remove_replica_incomplete(struct inode *inode, struct host *spool_host,
 	gfarm_int64_t gen)
 {
 	gfarm_error_t e;
+	struct file_copy *copy, **copyp;
 
 	/*
 	 * no need to pass tdirset, because this is only called at
@@ -7220,6 +8474,25 @@ inode_remove_replica_incomplete(struct inode *inode, struct host *spool_host,
 	 */
 	e = inode_remove_replica_internal(inode, spool_host, gen,
 	    NULL, NULL, 1, 0, 0, NULL);
+	if (inode_is_file(inode) && inode_generation_is_holding(inode, gen)) {
+		/*
+		 * update_replicas() was not called at the generation update,
+		 * forget the replica which was being created here.
+		 */
+		for (copyp = &inode->u.c.s.f.copies; (copy = *copyp) != NULL;
+		    copyp = &copy->host_next) {
+			if (copy->host == spool_host) {
+				if (!FILE_COPY_IS_VALID(copy) &&
+				    !FILE_COPY_IS_BEING_REMOVED(copy)) {
+					*copyp = copy->host_next;
+					free(copy);
+				}
+				break;
+			}
+		}
+	}
+	if (inode_is_file(inode))
+		inode_generation_uncertain_check(inode->i_number);
 	if (e == GFARM_ERR_NO_SUCH_OBJECT) {
 		gflog_info(GFARM_MSG_1002433,
 		    "cannot remove an incomplete replica (%s, %lld:%lld): "
@@ -7271,7 +8544,14 @@ inode_prepare_to_replicate(struct inode *inode, struct process *process,
 	if ((flags & GFS_REPLICATE_FILE_FORCE) == 0 &&
 	    inode_is_opened_for_writing(inode))
 		return (GFARM_ERR_FILE_BUSY); /* src is busy */
-	else if ((e = file_replicating_new(inode, dst, src, NULL,
+	/*
+	 * the replica may not exist, and the generation may be reverted,
+	 * see inode_generation_fhstat_result()
+	 */
+	if (inode_new_generation_is_pending(inode) ||
+	    inode_generation_is_uncertain(inode))
+		return (GFARM_ERR_RESOURCE_TEMPORARILY_UNAVAILABLE);
+	if ((e = file_replicating_new(inode, dst, src, NULL,
 	    inode_get_tdirset(inode), frp)) != GFARM_ERR_NO_ERROR)
 		return (e);
 

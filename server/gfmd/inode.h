@@ -90,9 +90,10 @@ struct inode *inode_alloc_num(gfarm_ino_t);
 
 struct peer;
 int inode_new_generation_is_pending(struct inode *);
-void inode_new_generation_by_fd_start(struct inode *, struct peer *);
+void inode_new_generation_by_fd_start(struct inode *, struct peer *,
+	enum inode_close_mode);
 gfarm_error_t inode_new_generation_by_cookie_start(
-	struct inode *, struct peer *, gfarm_uint64_t);
+	struct inode *, struct peer *, gfarm_uint64_t, enum inode_close_mode);
 gfarm_error_t inode_new_generation_by_fd_finish(
 	struct inode *, struct peer *, enum inode_close_mode, gfarm_error_t,
 	int, char *,
@@ -208,11 +209,24 @@ gfarm_error_t inode_cksum_get_on_host(struct inode *, struct host *,
 	char **, size_t *, char **, gfarm_int32_t *);
 
 int inode_is_opened_for_writing(struct inode *);
+int inode_is_opened_for_writing_by_number(gfarm_ino_t);
 int inode_is_opened_for_spool_writing(struct inode *);
 int inode_is_opened_on(struct inode *, struct host *);
 gfarm_uint64_t inode_get_open_status_by_host(struct inode *, struct host *);
 struct file_copy * inode_get_file_copy(struct inode *, struct host *);
 int inode_has_file_copy(struct inode *, struct host *);
+int inode_has_file_copy_to_check(struct inode *, struct host *);
+int inode_replica_abandon_modified(struct inode *, struct host *, int, char *,
+	const char *);
+void inode_generation_fhstat_result(gfarm_ino_t, gfarm_int64_t, struct host *,
+	gfarm_error_t, gfarm_off_t,
+	struct gfarm_timespec *, struct gfarm_timespec *);
+void inode_generation_uncertain_host_connected(struct host *);
+void inode_generation_uncertain_host_removed(struct host *);
+int inode_generation_is_uncertain(struct inode *);
+int inode_generation_is_uncertain_by_number(gfarm_ino_t);
+int inode_generation_uncertain_is_pending(gfarm_ino_t, gfarm_int64_t,
+	struct host *);
 int inode_has_replica(struct inode *, struct host *);
 int inode_has_writable_replica(struct inode *);
 gfarm_error_t inode_getdirpath(struct inode *, struct process *, char **);

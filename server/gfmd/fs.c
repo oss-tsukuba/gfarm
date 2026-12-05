@@ -3717,7 +3717,7 @@ fhclose_write(struct peer *peer, struct host *spool_host,
 		    != GFARM_ERR_NO_ERROR) {
 			;
 		} else if ((e = inode_new_generation_by_cookie_start(
-		    inode, peer, cookie)) != GFARM_ERR_NO_ERROR) {
+		    inode, peer, cookie, close_mode)) != GFARM_ERR_NO_ERROR) {
 			peer_remove_pending_new_generation_by_cookie(
 			    peer, cookie, NULL, NULL);
 		}
@@ -5404,6 +5404,17 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 		 */
 		gflog_debug(GFARM_MSG_1003554, "%s: writing", diag);
 		e = GFARM_ERR_FILE_BUSY;
+	} else if (inode_generation_uncertain_is_pending(inum, gen,
+	    spool_host)) {
+		/*
+		 * the replica may have the name of the previous generation,
+		 * see inode_generation_fhstat_result()
+		 */
+		gflog_notice(GFARM_MSG_UNFIXED, "%s: %lld:%lld on %s: "
+		    "the gfsd will be asked about this replica, ignored",
+		    diag, (long long)inum, (long long)gen,
+		    host_name(spool_host));
+		e = GFARM_ERR_FILE_BUSY;
 	} else if (gfarm_read_only_mode()) {
 		gflog_debug(GFARM_MSG_1005210, "%s (%s@%s) for "
 		    "inode %llu:%llu during read_only",
@@ -5471,6 +5482,29 @@ gfm_server_replica_add(struct peer *peer, int from_client, int skip)
 		gflog_debug(GFARM_MSG_1001976,
 			"operation is not permitted: peer_get_host() failed");
 		e = GFARM_ERR_OPERATION_NOT_PERMITTED; /* error */
+	} else if (inode_generation_uncertain_is_pending(inum, gen,
+	    spool_host)) {
+		/*
+		 * the generation or the size of this replica may differ from
+		 * the metadata, see inode_generation_fhstat_result()
+		 */
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "%lld:%lld on %s: the gfsd will be asked about "
+		    "this replica, leave it as it is",
+		    (long long)inum, (long long)gen, host_name(spool_host));
+		e = GFARM_ERR_FILE_BUSY; /* busy file */
+	} else if (dead_file_copy_is_held(inum, gen, spool_host)) {
+		/*
+		 * this replica was abandoned, but is not removed yet.
+		 * let gfsd move this to /lost+found.
+		 * see inode_replica_abandon_modified() and
+		 * inode_generation_fhstat_result()
+		 */
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "%lld:%lld on %s: abandoned replica, "
+		    "let the gfsd move it to /lost+found",
+		    (long long)inum, (long long)gen, host_name(spool_host));
+		e = GFARM_ERR_NO_SUCH_OBJECT; /* invalid file */
 	} else if ((inode = inode_lookup(inum)) == NULL) {
 		gflog_debug(GFARM_MSG_1001977, "inode_lookup() failed");
 		e = dead_file_copy_check(inum, gen, spool_host);
@@ -5611,7 +5645,7 @@ gfm_server_replica_get_my_entries_common(
 		    inum++) {
 			inode = inode_lookup(inum);
 			if (inode && inode_is_file(inode) &&
-			    inode_has_file_copy(inode, spool_host)) {
+			    inode_has_file_copy_to_check(inode, spool_host)) {
 				ents[n_ret].inum = inode_get_number(inode);
 				ents[n_ret].gen = inode_get_gen(inode);
 				ents[n_ret].size = inode_get_size(inode);
