@@ -30,7 +30,7 @@ MINICA="docker run --rm -u $(id -u):$(id -g) -w /minica -v .:/minica gfarm-minic
 create_key() {
 	HOST=$1
 	$MINICA -domains "$HOST"
-	chmod go+r *.pem
+	chmod go+r ./*.pem
 	chmod go+rx "$HOST"
 	chmod go+r "$HOST"/*.pem
 }
