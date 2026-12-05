@@ -718,7 +718,7 @@ gfarm_pgsql_commit_sn(gfarm_uint64_t seqnum, const char *diag)
 		 * the operations retried after that were committed
 		 * by themselves.  see pgsql_should_retry().
 		 */
-		gflog_info(GFARM_MSG_UNFIXED,
+		gflog_info(GFARM_MSG_1005902,
 		    "%s: no transaction to end, since the connection "
 		    "to PostgreSQL was recovered", diag);
 		return (GFARM_ERR_NO_ERROR);

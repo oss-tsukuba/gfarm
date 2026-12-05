@@ -311,7 +311,7 @@ reset_and_reopen(GFS_File gf, void *closure)
 		 * descriptors of the gfsd.
 		 */
 		gfm_client_connection_free(gfm_server1);
-		gflog_debug(GFARM_MSG_UNFIXED,
+		gflog_debug(GFARM_MSG_1005898,
 		    "%s: fd %d is already reopened",
 		    gf->url != NULL ? gf->url : "(fhopen)", gf->fd);
 		return (1);

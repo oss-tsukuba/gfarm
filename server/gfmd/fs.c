@@ -4796,7 +4796,7 @@ gfm_server_replica_remove_by_file(struct peer *peer, int from_client, int skip)
 	} else if (!inode_is_file(inode)) {
 		e = inode_is_dir(inode) ? GFARM_ERR_IS_A_DIRECTORY :
 		    GFARM_ERR_OPERATION_NOT_SUPPORTED;
-		gflog_debug(GFARM_MSG_UNFIXED, "%s: inode %llu: %s", diag,
+		gflog_debug(GFARM_MSG_1005905, "%s: inode %llu: %s", diag,
 		    (long long)inode_get_number(inode),
 		    gfarm_error_string(e));
 	} else if ((host = host_lookup(hostname)) == NULL) {
@@ -5410,7 +5410,7 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 		 * the replica may have the name of the previous generation,
 		 * see inode_generation_fhstat_result()
 		 */
-		gflog_notice(GFARM_MSG_UNFIXED, "%s: %lld:%lld on %s: "
+		gflog_notice(GFARM_MSG_1005906, "%s: %lld:%lld on %s: "
 		    "the gfsd will be asked about this replica, ignored",
 		    diag, (long long)inum, (long long)gen,
 		    host_name(spool_host));
@@ -5488,7 +5488,7 @@ gfm_server_replica_add(struct peer *peer, int from_client, int skip)
 		 * the generation or the size of this replica may differ from
 		 * the metadata, see inode_generation_fhstat_result()
 		 */
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005907,
 		    "%lld:%lld on %s: the gfsd will be asked about "
 		    "this replica, leave it as it is",
 		    (long long)inum, (long long)gen, host_name(spool_host));
@@ -5500,7 +5500,7 @@ gfm_server_replica_add(struct peer *peer, int from_client, int skip)
 		 * see inode_replica_abandon_modified() and
 		 * inode_generation_fhstat_result()
 		 */
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005908,
 		    "%lld:%lld on %s: abandoned replica, "
 		    "let the gfsd move it to /lost+found",
 		    (long long)inum, (long long)gen, host_name(spool_host));

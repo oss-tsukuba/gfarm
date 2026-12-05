@@ -2125,7 +2125,7 @@ quota_set_common(struct peer *peer, int from_client, int skip, int is_group)
 		    gfarm_error_string(e));
 	} else if (!user_is_tenant_admin(peer_user, tenant)) {
 		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
-		gflog_debug(GFARM_MSG_UNFIXED, "%s (%s@%s): %s",
+		gflog_debug(GFARM_MSG_1005935, "%s (%s@%s): %s",
 		    diag, peer_get_username(peer), peer_get_hostname(peer),
 		    gfarm_error_string(e));
 	} else if (!(is_super_admin = user_is_super_admin(peer_user)) &&

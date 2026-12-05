@@ -54,12 +54,12 @@ static gfarm_ino_t inum_step_per_process, inum_step;
 static void
 reconnect_gfm_server(const char *diag, gfarm_error_t e)
 {
-	gflog_notice(GFARM_MSG_UNFIXED,
+	gflog_notice(GFARM_MSG_1005941,
 	    "spool_check: %s: %s, reconnecting to gfmd",
 	    diag, gfarm_error_string(e));
 	free_gfm_server();
 	if ((e = connect_gfm_server(diag)) != GFARM_ERR_NO_ERROR)
-		fatal(GFARM_MSG_UNFIXED,
+		fatal(GFARM_MSG_1005942,
 		    "spool_check: %s: cannot reconnect to gfmd: %s",
 		    diag, gfarm_error_string(e));
 }

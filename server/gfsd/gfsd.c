@@ -2550,7 +2550,7 @@ gfs_server_open_common(struct gfp_xdr *client, const char *diag,
 		 * it makes the client fail over the connection to gfmd.
 		 */
 		e = GFARM_ERR_TOO_MANY_OPEN_FILES;
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005937,
 		    "%s: fd %d exceeds the limit of gfsd (%d): %s",
 		    diag, (int)net_fd, file_table_size,
 		    gfarm_error_string(e));
@@ -2572,7 +2572,7 @@ gfs_server_open_common(struct gfp_xdr *client, const char *diag,
 
 			if ((e = reset_close_failure_take(ino)) !=
 			    GFARM_ERR_NO_ERROR) {
-				gflog_notice(GFARM_MSG_UNFIXED,
+				gflog_notice(GFARM_MSG_1005938,
 				    "%s: inode %lld:%lld: the close of this "
 				    "file at the reset of the process failed, "
 				    "what was written is not reflected: %s",
@@ -2781,7 +2781,7 @@ rename_opened_replica(struct file_entry *fe, gfarm_int64_t old_gen,
 		rv = rename(path, new);
 		save_errno = errno;
 		if (rv == 0)
-			gflog_notice(GFARM_MSG_UNFIXED,
+			gflog_notice(GFARM_MSG_1005939,
 			    "inode %llu:%llu: new generation %llu -> %llu: "
 			    "the replica was not renamed to generation %llu, "
 			    "renamed from generation %llu",
@@ -3180,7 +3180,7 @@ abandoned_to_lost_found(struct file_entry *fe)
 	    == GFARM_ERR_NO_ERROR ||
 	    register_to_lost_found(1, fd, fe->ino, fe->new_gen)
 	    == GFARM_ERR_NO_ERROR)
-		gflog_notice(GFARM_MSG_UNFIXED, "file which failed in "
+		gflog_notice(GFARM_MSG_1005940, "file which failed in "
 		    "the generation update is moved to "
 		    "/lost+found/%016llX%016llX-%s",
 		    (unsigned long long)fe->ino,
