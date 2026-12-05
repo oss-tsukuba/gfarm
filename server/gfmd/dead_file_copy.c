@@ -1503,7 +1503,7 @@ dead_file_copy_mark_held(struct dead_file_copy *dfc)
 	state = dfc->state;
 	gfarm_mutex_unlock(&dfc->mutex, diag, "dfc state");
 	if (state != dfcstate_deferred && state != dfcstate_kept) {
-		gflog_fatal(GFARM_MSG_UNFIXED, "%s(%lld, %lld, %s): "
+		gflog_fatal(GFARM_MSG_1005903, "%s(%lld, %lld, %s): "
 		    "insane state %d", diag,
 		    (unsigned long long)dfc->inum,
 		    (unsigned long long)dfc->igen,

@@ -516,7 +516,7 @@ gfm_close_fd(struct gfm_connection *gfm_server, int fd,
 		 * not closed yet, since the compound request was aborted
 		 * at the checksum.  close it without the checksum.
 		 */
-		gflog_info(GFARM_MSG_UNFIXED,
+		gflog_info(GFARM_MSG_1005897,
 		    "gfm_close_fd fd=%d: the checksum is not accepted (%s), "
 		    "closing without the checksum",
 		    fd, gfarm_error_string(e));

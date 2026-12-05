@@ -1803,6 +1803,8 @@ The default is 30 seconds.
 Gfarm client library starts an authentication procedure,
 but gives up the procedure, if this timeout period is passed
 without any response from the metadata server.
+This timeout also limits the time to wait for the connection
+to the metadata servers specified by metadb_server_list.
 This unit of this directive is second, and the default value is 35.
 </p>
 <p>For example,</p>
@@ -1854,8 +1856,20 @@ This parameter is only available in gfmd.conf.
 <dt><span class="term"><span class="token">max_open_files</span> <em class="parameter"><code>num-of-files</code></em></span></dt>
 <dd>
 <p>
-This directive specifies the maximum number of open files.  The
-default is 1024.
+This directive specifies the maximum number of files which a client
+process can open at the same time.  The default is 1024.
+</p>
+<p>
+Note that gfsd has its own limit, which cannot be changed by
+this directive.  A gfsd can handle a file only if the descriptor
+number assigned by gfmd is less than 2048, and the number is assigned
+per client process regardless of the gfsd which stores the file.
+Thus, even if a value larger than 2048 is specified, a client process
+cannot access the files beyond the 2048th, and the access fails with
+"too many open files".
+A gfsd also uses two local descriptors for a file opened for writing,
+thus a client process can open about 1020 files for writing on one
+gfsd at most.
 </p>
 <p>
 This parameter is only available in gfmd.conf.
@@ -2544,6 +2558,8 @@ it takes precedence over this directive.
 This directive can be omitted on the server side,
 in which case the mechanism is selected
 according to the Cyrus SASL configuration.
+On the client side, a mechanism is selected among the mechanisms
+which are specified by this directive and also offered by the server.
 </p>
 <p>For example,</p>
 <div class="literallayout"><p><br>
@@ -2580,6 +2596,9 @@ If this directive is not specified, the file pointed to by the
 JWT_USER_PATH environment variable, or if the environment is not set either,
 the contents of the file /tmp/jwt_user_u&lt;USER_ID&gt;/token.jwt is
 used as the password.
+The latter file is ignored with a warning,
+unless the directory /tmp/jwt_user_u&lt;USER_ID&gt; is owned by
+the user or root, and is not writable by group or others.
 Note that reading from the file is a function intended for
 use with the XOAUTH2 mechanism,
 but the password may be read from this file even when non-XOAUTH2 mechanisms

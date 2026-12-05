@@ -229,6 +229,11 @@ or in the file /tmp/jwt_user_u&lt;YOUR-UNIX-UID&gt;/token.jwt
 if the environment variable is not set.
 To prevent other users from reading this file,
 set the mode of the JWT file to 0600 or 0400 using the chmod(1) command.
+The file /tmp/jwt_user_u&lt;YOUR-UNIX-UID&gt;/token.jwt is ignored,
+unless its directory is owned by you or root,
+and is not writable by group or others.
+If the directory is created by mkdir(1) with umask 002,
+remove the write permission by "chmod go-w".
 <P>
 The <A HREF="https://github.com/oss-tsukuba/jwt-logon">jwt-logon</A> and <A HREF="https://github.com/oss-tsukuba/jwt-agent">jwt-agent</A> commands can be used
 to obtain a token and store the JWT in this file with the appropriate mode.

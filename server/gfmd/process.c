@@ -808,7 +808,7 @@ process_new_generation_by_fd_abort(struct process *process, struct peer *peer,
 		    gfarm_error_string(e));
 	else if (inode_generation_is_uncertain_by_number(inum))
 		/* see inode_generation_fhstat_result() */
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005931,
 		    "%s: gfsd connection to %s is lost (%s) "
 		    "during GFM_PROTO_CLOSE_WRITE: "
 		    "inode %lld:%lld: whether what was written is in "
@@ -817,7 +817,7 @@ process_new_generation_by_fd_abort(struct process *process, struct peer *peer,
 		    diag, peer_get_hostname(peer), gfarm_error_string(reason),
 		    (long long)inum, (long long)igen, (long long)isz);
 	else
-		gflog_warning(GFARM_MSG_UNFIXED,
+		gflog_warning(GFARM_MSG_1005932,
 		    "%s: gfsd connection to %s is lost (%s) "
 		    "during GFM_PROTO_CLOSE_WRITE: "
 		    "inode %lld:%lld may be lost. (size:%lld)",
@@ -1160,7 +1160,7 @@ process_close_or_abort_file(struct process *process, struct peer *peer, int fd,
 					 * do not replicate the replica which
 					 * may be modified
 					 */
-					gflog_warning(GFARM_MSG_UNFIXED,
+					gflog_warning(GFARM_MSG_1005933,
 					    "gfsd on %s@%s exited"
 					    " without closing write-opened file"
 					    " (pid:%lld fd:%d). inode %llu:%llu"
@@ -1184,7 +1184,7 @@ process_close_or_abort_file(struct process *process, struct peer *peer, int fd,
 				    inode_generation_is_uncertain_by_number(
 				    inum)) {
 					/* the only replica, see above */
-					gflog_notice(GFARM_MSG_UNFIXED,
+					gflog_notice(GFARM_MSG_1005934,
 					    "gfsd on %s@%s exited"
 					    " without closing write-opened file"
 					    " (pid:%lld fd:%d). inode %llu:%llu"
