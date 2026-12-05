@@ -2518,6 +2518,8 @@ close_on_metadb_server(struct gfp_xdr *client, gfarm_int32_t fd,
 	return (e);
 }
 
+static gfarm_error_t reset_close_failure_take(gfarm_ino_t);
+
 gfarm_error_t
 gfs_server_open_common(struct gfp_xdr *client, const char *diag,
 	gfarm_int32_t *net_fdp, int *local_fdp)
@@ -2568,6 +2570,19 @@ gfs_server_open_common(struct gfp_xdr *client, const char *diag,
 				break;
 			}
 
+			if ((e = reset_close_failure_take(ino)) !=
+			    GFARM_ERR_NO_ERROR) {
+				gflog_notice(GFARM_MSG_UNFIXED,
+				    "%s: inode %lld:%lld: the close of this "
+				    "file at the reset of the process failed, "
+				    "what was written is not reflected: %s",
+				    diag, (long long)ino, (long long)gen,
+				    gfarm_error_string(e));
+				free(cksum_type);
+				(void)close_on_metadb_server(client, net_fd,
+				    diag);
+				break;
+			}
 			if ((local_flags = gfs_open_flags_localize(net_flags))
 			    == -1) {
 				/* this shouldn't happen */
@@ -2726,19 +2741,85 @@ fhclose_request(struct file_entry *fe)
 	}
 }
 
+/*
+ * the replica of `old_gen', which gfmd told, does not exist.
+ * this happens, if another gfsd process which was writing this replica
+ * died after gfmd incremented the generation at its close and before
+ * it renamed the replica: the replica has the name of an older generation.
+ * look for the replica which this process is opening, and rename it to
+ * `new_gen'.  `*newp' is replaced, since the spool directory may differ.
+ *
+ * returns 0 if the replica is renamed, otherwise -1 with errno.
+ */
+#define GENERATION_SEARCH_MAX	100
+
+static int
+rename_opened_replica(struct file_entry *fe, gfarm_int64_t old_gen,
+	gfarm_int64_t new_gen, char **newp)
+{
+	static const char diag[] = "rename_opened_replica";
+	struct stat fd_st, st;
+	gfarm_int64_t gen;
+	char *path, *new;
+	int n, rv, save_errno;
+
+	if (fstat(fe->local_fd, &fd_st) == -1) {
+		errno = ENOENT;
+		return (-1);
+	}
+	for (gen = old_gen - 1, n = 0;
+	    gen >= (gfarm_int64_t)fe->gen && n < GENERATION_SEARCH_MAX;
+	    --gen, ++n) {
+		gfsd_local_path2(fe->ino, gen, diag, &path,
+		    fe->ino, new_gen, diag, &new);
+		if (stat(path, &st) == -1 ||
+		    st.st_dev != fd_st.st_dev || st.st_ino != fd_st.st_ino) {
+			free(path);
+			free(new);
+			continue;
+		}
+		rv = rename(path, new);
+		save_errno = errno;
+		if (rv == 0)
+			gflog_notice(GFARM_MSG_UNFIXED,
+			    "inode %llu:%llu: new generation %llu -> %llu: "
+			    "the replica was not renamed to generation %llu, "
+			    "renamed from generation %llu",
+			    (unsigned long long)fe->ino,
+			    (unsigned long long)fe->gen,
+			    (unsigned long long)old_gen,
+			    (unsigned long long)new_gen,
+			    (unsigned long long)old_gen,
+			    (unsigned long long)gen);
+		free(path);
+		if (rv == 0) {
+			free(*newp);
+			*newp = new;
+		} else
+			free(new);
+		errno = save_errno;
+		return (rv);
+	}
+	errno = ENOENT;
+	return (-1);
+}
+
 gfarm_error_t
 update_local_file_generation(struct file_entry *fe, gfarm_int64_t old_gen,
     gfarm_int64_t new_gen, const char *conflict_message)
 {
 	gfarm_error_t e = GFARM_ERR_INTERNAL_ERROR;
-	int save_errno;
+	int save_errno, rv;
 	char *old, *new;
 	struct stat old_st, new_st, *st;
 	int old_avail = 0, new_avail = 0;
 
 	gfsd_local_path2(fe->ino, old_gen, "close_write: old", &old,
 	    fe->ino, new_gen, "close_write: new", &new);
-	if (rename(old, new) == -1) {
+	rv = rename(old, new);
+	if (rv == -1 && errno == ENOENT)
+		rv = rename_opened_replica(fe, old_gen, new_gen, &new);
+	if (rv == -1) {
 		save_errno = errno;
 		gflog_error(GFARM_MSG_1004130,
 		    "inode %llu:%llu: new generation %llu -> %llu: %s",
@@ -3268,9 +3349,15 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 			    diag, gfarm_error_string(e2));
 		if (e == GFARM_ERR_NO_ERROR)
 			e = e2;
-		if (gen_update_result == GFARM_ERR_CONFLICT_DETECTED)
+		if (gen_update_result == GFARM_ERR_CONFLICT_DETECTED) {
+			/*
+			 * what was written is not reflected to the file,
+			 * let the client know.
+			 */
 			copy_to_lost_found(fe);
-		else if (gen_update_result != GFARM_ERR_NO_ERROR) {
+			if (e == GFARM_ERR_NO_ERROR)
+				e = gen_update_result;
+		} else if (gen_update_result != GFARM_ERR_NO_ERROR) {
 			/*
 			 * the replica could not be renamed to the new
 			 * generation, i.e. what was written is not reflected
@@ -3346,9 +3433,12 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 			    diag, gfarm_error_string(e2));
 		if (e == GFARM_ERR_NO_ERROR)
 			e = e2;
-		if (gen_update_result == GFARM_ERR_CONFLICT_DETECTED)
+		if (gen_update_result == GFARM_ERR_CONFLICT_DETECTED) {
+			/* see the same code in close_fd() */
 			copy_to_lost_found(fe);
-		else if (gen_update_result != GFARM_ERR_NO_ERROR) {
+			if (e == GFARM_ERR_NO_ERROR)
+				e = gen_update_result;
+		} else if (gen_update_result != GFARM_ERR_NO_ERROR) {
 			/* see the same code in close_fd() */
 			abandoned_to_lost_found(fe);
 			if (e == GFARM_ERR_NO_ERROR)
@@ -3477,19 +3567,82 @@ close_all_fd(struct gfp_xdr *client)
 	    client, "closing all descriptor");
 }
 
+/*
+ * the files which this client was writing, and whose close by
+ * GFS_PROTO_PROCESS_RESET failed, i.e. what was written is not reflected.
+ * the client does not see the result of that close, so the error is
+ * returned when the client reopens the file after that.
+ */
+struct reset_close_failure {
+	struct reset_close_failure *next;
+	gfarm_ino_t ino;
+	gfarm_error_t error;
+};
+static struct reset_close_failure *reset_close_failures = NULL;
+
+static void
+reset_close_failure_clear(void)
+{
+	struct reset_close_failure *f, *next;
+
+	for (f = reset_close_failures; f != NULL; f = next) {
+		next = f->next;
+		free(f);
+	}
+	reset_close_failures = NULL;
+}
+
+static void
+reset_close_failure_add(gfarm_ino_t ino, gfarm_error_t error)
+{
+	struct reset_close_failure *f;
+
+	GFARM_MALLOC(f);
+	if (f == NULL) /* the error is already logged */
+		return;
+	f->ino = ino;
+	f->error = error;
+	f->next = reset_close_failures;
+	reset_close_failures = f;
+}
+
+/* returns the error and forgets it, GFARM_ERR_NO_ERROR if none */
+static gfarm_error_t
+reset_close_failure_take(gfarm_ino_t ino)
+{
+	struct reset_close_failure *f, **fp;
+	gfarm_error_t e;
+
+	for (fp = &reset_close_failures; (f = *fp) != NULL; fp = &f->next) {
+		if (f->ino == ino) {
+			e = f->error;
+			*fp = f->next;
+			free(f);
+			return (e);
+		}
+	}
+	return (GFARM_ERR_NO_ERROR);
+}
+
 static void
 close_fd_adapter_for_process_reset(struct gfp_xdr *client,
 	void *closure, gfarm_int32_t fd)
 {
 	int *failedoverp = closure;
+	struct file_entry *fe = file_table_entry(fd);
+	gfarm_ino_t ino = fe != NULL ? fe->ino : 0;
+	int written = fe != NULL && (fe->flags & FILE_FLAG_WRITTEN) != 0;
 	gfarm_error_t e = close_fd_somehow(client, fd, 0,
 	    "close_all_fd_for_process_reset");
 
 	if (e == GFARM_ERR_GFMD_FAILED_OVER)
 		*failedoverp = 1;
-	else if (e != GFARM_ERR_NO_ERROR)
+	else if (e != GFARM_ERR_NO_ERROR) {
 		gflog_error(GFARM_MSG_1004137,
 		    "close_fd_somehow: fd=%d: %s", fd, gfarm_error_string(e));
+		if (written && !IS_CONNECTION_ERROR(e))
+			reset_close_failure_add(ino, e);
+	}
 }
 
 static int
@@ -3497,6 +3650,7 @@ close_all_fd_for_process_reset(struct gfp_xdr *client)
 {
 	int failedover = 0;
 
+	reset_close_failure_clear();
 	file_table_for_each(close_fd_adapter_for_process_reset,
 	    client, &failedover);
 	return (failedover);
