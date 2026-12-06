@@ -195,8 +195,11 @@ static void
 timeout(int sig)
 {
 	static const char msg[] = "timeout, maybe deadlock\n";
+	ssize_t rv;
 
-	write(2, msg, sizeof(msg) - 1);
+	/* ignore return value, since there is no other way here */
+	rv = write(2, msg, sizeof(msg) - 1);
+	(void)rv;
 	_exit(1);
 }
 
