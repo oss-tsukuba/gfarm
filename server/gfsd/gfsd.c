@@ -1539,7 +1539,7 @@ replica_lock_for_writing(int local_fd, gfarm_ino_t ino, gfarm_uint64_t gen,
 		if (errno == EINTR)
 			continue;
 		/* not fatal, e.g. a file system which does not support it */
-		gflog_debug(GFARM_MSG_UNFIXED, "%s: %lld:%lld: flock: %s",
+		gflog_debug(GFARM_MSG_1005944, "%s: %lld:%lld: flock: %s",
 		    diag, (long long)ino, (long long)gen, strerror(errno));
 		break;
 	}
@@ -3261,7 +3261,7 @@ replica_lost_move_to_lost_found(gfarm_ino_t ino, gfarm_uint64_t gen,
 		return;
 	} else if (e == GFARM_ERR_FILE_BUSY) {
 		/* being written, or modified during the replication */
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005945,
 		    "%lld:%lld: the replica is different from the metadata, "
 		    "but the file is being written or was modified, "
 		    "not regarded as corrupted",
@@ -4719,7 +4719,7 @@ replication_src_cksum_error(gfarm_ino_t ino, gfarm_uint64_t gen,
 	 * but it is not corrupted.  gfmd may not know the writer.
 	 */
 	if (replica_is_being_written(local_fd)) {
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005946,
 		    "%lld:%lld: the replica is different from the checksum, "
 		    "but it is being written, not regarded as corrupted",
 		    (long long)ino, (long long)gen);

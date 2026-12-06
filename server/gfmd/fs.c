@@ -5422,7 +5422,7 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 		 * in inode.c), and the gfsd compared the replica with the size
 		 * and the checksum of the previous content.
 		 */
-		gflog_notice(GFARM_MSG_UNFIXED, "%s: %lld:%lld on %s: "
+		gflog_notice(GFARM_MSG_1005943, "%s: %lld:%lld on %s: "
 		    "the file was modified during the replication, "
 		    "not regarded as corrupted",
 		    diag, (long long)inum, (long long)gen,
