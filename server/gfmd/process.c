@@ -1747,7 +1747,8 @@ process_replica_added(struct process *process,
 			    (long long)fo->u.f.replica_source->gen,
 			    (long long)inode_get_gen(fo->inode),
 			    fo->u.f.replica_source->invalidated ?
-			    ", a replica which may be read was abandoned" :
+			    ", the replica which may be read was abandoned "
+			    "or modified" :
 			    "");
 			e = GFARM_ERR_INVALID_FILE_REPLICA;
 		}

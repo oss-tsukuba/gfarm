@@ -121,10 +121,10 @@ gfmd <warning> [1004354] gfsd on USER@HOST exited without closing write-opened f
 gfmd <notice> GFM_PROTO_REPLICA_LOST: I:G on HOST: the gfsd will be asked about this replica, ignored
 gfmd <notice> I:G on HOST: the gfsd will be asked about this replica, leave it as it is
 gfmd <notice> I:G on HOST: abandoned replica, let the gfsd move it to /lost+found
-gfmd <notice> [1002244] inode(I) updated during replication: ..., a replica which may be read was abandoned
+gfmd <notice> [1002244] inode(I) updated during replication: ..., the replica which may be read was abandoned or modified
 ```
 
-最後の行は、失敗の時点で進行中だった複製作成の結果を捨てたことを示します。書き込み途中の内容を読んだ可能性があるためで、複製はあとで作り直されます。
+最後の行は、失敗の時点で進行中だった複製作成の結果を捨てたことを示します。書き込み途中の内容を読んだ可能性があるため（または、gfsd への問い合わせで内容を書き込んだものに確定したため）で、複製はあとで作り直されます。
 
 ### 保留が長く続いている場合の警告
 
@@ -136,6 +136,16 @@ gfmd <warning> inode I:G: the replica on HOST has not been confirmed for T secon
 ```
 
 1 つ目は書き込みホストの gfsd が接続していない場合で、gfsd を起動すれば解決します。2 つ目は gfsd は接続しているが解決できない場合です。そのファイルを書き込みで開いたままのクライアントがいるか、前の世代の複製の削除が停止中の別ホストで残っています。
+
+### 書き込み中の複製からの複製作成
+
+複製作成の複製元の gfsd は、送った内容がメタデータのチェックサムや大きさと合わないと、その複製を壊れたものとして `/lost+found` に移します。ただし、その複製を書き込み中の gfsd プロセスがある場合（gfmd がその書き込みを知らない場合を含む）や、複製作成の途中で gfmd が内容を書き込んだものに確定した場合（ケース 4、5）は、壊れていないので移しません。その複製作成は失敗し、あとで作り直されます。どれも対応不要です。
+
+```
+gfsd <notice> I:G: the replica is different from the checksum, but it is being written, not regarded as corrupted
+gfmd <notice> GFM_PROTO_REPLICA_LOST: I:G on HOST: the file was modified during the replication, not regarded as corrupted
+gfsd <notice> I:G: the replica is different from the metadata, but the file is being written or was modified, not regarded as corrupted
+```
 
 ### 7. 保留中に書き込みホストを削除した
 
@@ -184,6 +194,9 @@ gfmd <err> [1003624] replica_check: I:G:USER: lost all replicas
 | gfmd notice | `GFM_PROTO_REPLICA_LOST: I:G on HOST: the gfsd will be asked about this replica, ignored` | 保留中。複製が見つからないという報告を無視した | 不要 |
 | gfmd notice | `I:G on HOST: the gfsd will be asked about this replica, leave it as it is` | 保留中。スプールチェックが見つけた複製をそのままにした | 不要 |
 | gfmd notice | `I:G on HOST: abandoned replica, let the gfsd move it to /lost+found` | 無効にした複製をスプールチェックが見つけた。`/lost+found` に移させる | 不要 |
+| gfsd notice | `I:G: the replica is different from the checksum, but it is being written, not regarded as corrupted` | 複製作成の複製元で、書き込み中の複製がチェックサムと合わなかった。壊れていないので `/lost+found` に移さない | 不要 |
+| gfmd notice | `GFM_PROTO_REPLICA_LOST: I:G on HOST: the file was modified during the replication, not regarded as corrupted` | 複製作成の途中で内容を確定した複製について、壊れているという報告を断った | 不要 |
+| gfsd notice | `I:G: the replica is different from the metadata, but the file is being written or was modified, not regarded as corrupted` | gfmd が `/lost+found` への移動を断った（書き込み中、または上の場合） | 不要 |
 | gfmd info | `GFS_PROTO_FHSTAT(I, G, HOST): ...` | gfsd への問い合わせが失敗した。gfsd が再接続したときにやり直す | 不要 |
 | gfsd notice | `file which failed in the generation update is moved to /lost+found/X-HOST` | 名前の変更に失敗した。書き込んだ内容を `/lost+found` に登録した | 書き込んだ内容が必要ならそこから取り出す |
 
