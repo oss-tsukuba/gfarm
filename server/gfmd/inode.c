@@ -4189,7 +4189,7 @@ inode_new_generation_by_cookie_finish(struct inode *inode,
 	if (peer == NULL) {
 		peer = ia->u.f.event_source;
 	} else if (peer != ia->u.f.event_source) {
-		gflog_warning(GFARM_MSG_UNFIXED, "%s: different peer", diag);
+		gflog_warning(GFARM_MSG_1005961, "%s: different peer", diag);
 		return (GFARM_ERR_OPERATION_NOT_PERMITTED);
 	}
 
@@ -9469,7 +9469,7 @@ symlink_add(gfarm_ino_t inum, char *source_path)
 		symlink_defer_db_removal(inum, source_path);
 		e = GFARM_ERR_INVALID_ARGUMENT;
 	} else if ((s = strdup(source_path)) == NULL) {
-		gflog_error(GFARM_MSG_UNFIXED,
+		gflog_error(GFARM_MSG_1005962,
 		    "symlink_add_one: no memory %lld -> \"%s\"",
 		    (unsigned long long)inum, source_path);
 		e = GFARM_ERR_NO_MEMORY;

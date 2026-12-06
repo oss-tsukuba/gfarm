@@ -370,7 +370,7 @@ gfarm_auth_uid_to_global_username_by_auth_id(void *closure,
 	global_username = strdup(ui.username);
 	gfarm_user_info_free(&ui);
 	if (global_username == NULL) {
-		gflog_debug(GFARM_MSG_UNFIXED,
+		gflog_debug(GFARM_MSG_1005947,
 			"allocation of 'global_username' failed: %s",
 			gfarm_error_string(GFARM_ERR_NO_MEMORY));
 		return (GFARM_ERR_NO_MEMORY);

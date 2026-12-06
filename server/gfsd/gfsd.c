@@ -5508,7 +5508,7 @@ try_replication(struct gfp_xdr *conn, struct gfarm_hash_entry *q)
 #endif
 		} else if (pipe(p2c) == -1) {
 			dst_err = gfarm_errno_to_error(errno);
-			gflog_error(GFARM_MSG_UNFIXED,
+			gflog_error(GFARM_MSG_1005963,
 				"%s: cannot create pipe: %s",
 				diag, strerror(errno));
 			close(c2p[0]);
@@ -6944,7 +6944,7 @@ replicator_stop(struct replication_queue_data *qd)
 	}
 
 	if (waitpid(qd->replicator->pid, &status, 0) == -1) {
-		gflog_warning(GFARM_MSG_UNFIXED,
+		gflog_warning(GFARM_MSG_1005964,
 		    "replication: child %d: %s",
 		    (int)qd->replicator->pid,
 		    strerror(errno));

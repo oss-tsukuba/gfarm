@@ -3075,7 +3075,7 @@ gfm_client_getdirentsplusxattr_result(struct gfm_connection *gfm_server,
 
 	e = gfm_client_rpc_result(gfm_server, 0, "i", &n);
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_debug(GFARM_MSG_UNFIXED,
+		gflog_debug(GFARM_MSG_1005948,
 			"gfm_client_rpc_result() failed: %s",
 			gfarm_error_string(e));
 		return (e);
