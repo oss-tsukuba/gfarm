@@ -127,6 +127,28 @@ This document only describes some important problems.
   Plans for fixes:
 	Not determined yet.
 
+- If gfmd is switched to the read-only mode (gfstatus -Mm "read_only
+  enable") while the close of a written file is in progress, and the
+  close fails, e.g. the gfsd process for the file dies, the result
+  cannot be recorded in the metadata.  The file may lose all replicas,
+  and the following message is logged:
+	gfmd <err> [1005470] inode I:G host HOST user USER gfmd became read_only during generation update, replica status update is lost
+  Both what was written and the previous content are moved to
+  /lost+found by the spool check when the gfsd is restarted.
+
+  Also, if a gfsd process writing a file dies in the read-only mode,
+  the replica which may be modified is not invalidated.  The file may
+  return what was written or the previous content, depending on the
+  replica, until the gfsd is restarted.
+
+  Countermeasure:
+	Enable the read-only mode when no file is being written.  If a
+	file has lost all replicas, recover it from /lost+found (see
+	doc/write-close-failure.ja.md, in Japanese).
+
+  Plans for fixes:
+	Not determined yet.
+
 
 *** Problems with gfarm commands
 
