@@ -3243,6 +3243,14 @@ replica_lost_move_to_lost_found(gfarm_ino_t ino, gfarm_uint64_t gen,
 		    "%lld:%lld: possible race to move lost+found",
 		    (long long)ino, (long long)gen);
 		return;
+	} else if (e == GFARM_ERR_FILE_BUSY) {
+		/* being written, or modified during the replication */
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "%lld:%lld: the replica is different from the metadata, "
+		    "but the file is being written or was modified, "
+		    "not regarded as corrupted",
+		    (long long)ino, (long long)gen);
+		return;
 	} else if (e != GFARM_ERR_NO_ERROR) {
 		gflog_warning(GFARM_MSG_1004217,
 		    "%lld:%lld: corrupted replica remains: %s",

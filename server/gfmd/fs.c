@@ -5415,6 +5415,19 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 		    diag, (long long)inum, (long long)gen,
 		    host_name(spool_host));
 		e = GFARM_ERR_FILE_BUSY;
+	} else if (inode_replicating_from_is_invalidated(inode, spool_host)) {
+		/*
+		 * the content was modified during the replication without
+		 * updating the generation (see inode_generation_uncertain_fix()
+		 * in inode.c), and the gfsd compared the replica with the size
+		 * and the checksum of the previous content.
+		 */
+		gflog_notice(GFARM_MSG_UNFIXED, "%s: %lld:%lld on %s: "
+		    "the file was modified during the replication, "
+		    "not regarded as corrupted",
+		    diag, (long long)inum, (long long)gen,
+		    host_name(spool_host));
+		e = GFARM_ERR_FILE_BUSY;
 	} else if (gfarm_read_only_mode()) {
 		gflog_debug(GFARM_MSG_1005210, "%s (%s@%s) for "
 		    "inode %llu:%llu during read_only",
