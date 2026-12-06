@@ -13,6 +13,11 @@ Update note
   be owned by the user or root, and must not be writable by group or
   others.  Otherwise the JWT file is ignored with a warning.  A
   directory with mode 0775 can be fixed by "chmod go-w"
+* cyrus-sasl-xoauth2-idp 1.2.0 - xoauth2_issuers and xoauth2_aud are
+  required in the SASL configuration of gfmd and gfsd (gfarm.conf in
+  the SASL plugin directory).  If either of them is not set, every
+  XOAUTH2 authentication is refused.  Set them before updating
+  cyrus-sasl-xoauth2-idp
 
 Documentation
 * doc/write-close-failure.ja.md - what happens when the close of a
