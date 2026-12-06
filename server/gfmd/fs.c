@@ -3760,7 +3760,7 @@ fhclose_write_resume(struct peer *peer, void *closure, int *suspendedp)
 	giant_lock();
 
 	if ((spool_host = peer_get_host(peer)) == NULL) {
-		gflog_debug(GFARM_MSG_1002263,
+		gflog_debug(GFARM_MSG_UNFIXED,
 		    "%s: peer_get_host() failed", diag);
 		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 	} else if (!inode_is_file(arg->inode)) {
@@ -4230,7 +4230,7 @@ gfm_server_generation_updated_by_cookie(struct peer *peer, int from_client,
 
 	e = gfm_server_get_request(peer, diag, "li", &cookie, &result);
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_debug(GFARM_MSG_1002265, "%s request failed: %s",
+		gflog_debug(GFARM_MSG_UNFIXED, "%s request failed: %s",
 		    diag, gfarm_error_string(e));
 		return (e);
 	}
@@ -4257,7 +4257,7 @@ gfm_server_generation_updated_by_cookie_v2_8(
 	    &size,
 	    &atime.tv_sec, &atime.tv_nsec, &mtime.tv_sec, &mtime.tv_nsec);
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_debug(GFARM_MSG_1002265, "%s request failed: %s",
+		gflog_debug(GFARM_MSG_UNFIXED, "%s request failed: %s",
 		    diag, gfarm_error_string(e));
 		return (e);
 	}
@@ -5394,7 +5394,7 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 		gflog_debug(GFARM_MSG_1001973, "inode_get_gen() failed");
 		e = GFARM_ERR_NO_SUCH_OBJECT;
 	} else if (!inode_is_file(inode)) {
-		gflog_debug(GFARM_MSG_1001973, "%s: not a file", diag);
+		gflog_debug(GFARM_MSG_UNFIXED, "%s: not a file", diag);
 		e = GFARM_ERR_OPERATION_NOT_SUPPORTED;
 	} else if (inode_is_opened_on(inode, spool_host)) {
 		/*

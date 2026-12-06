@@ -611,7 +611,7 @@ gfarm_get_ip_addresses(int *countp, struct in_addr **ip_addressesp)
 		;
 	GFARM_MALLOC_ARRAY(addresses,  n);
 	if (addresses == NULL) {
-		gflog_debug(GFARM_MSG_1002523,
+		gflog_debug(GFARM_MSG_UNFIXED,
 		    "gfarm_get_ip_addresses: no memory for %d IPs", n);
 		free_gethost_buff(ent);
 		return (GFARM_ERR_NO_MEMORY);

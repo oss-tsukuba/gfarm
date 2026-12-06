@@ -149,7 +149,7 @@ gfarm_path_dir(const char *pathname)
 		return (strdup(dot));
 	dir = strdup(pathname);
 	if (dir == NULL) {
-		gflog_debug(GFARM_MSG_1001463,
+		gflog_debug(GFARM_MSG_UNFIXED,
 			"allocation of dir failed: %s",
 			gfarm_error_string(GFARM_ERR_NO_MEMORY));
 		return (NULL);
