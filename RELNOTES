@@ -1,7 +1,7 @@
 Release note for Gfarm 2.8.13
 =============================
 
-[2026.12.5]
+[2026.12.6]
 
 Update note
 * log messages of gfmd when the connection to gfsd is lost during the
