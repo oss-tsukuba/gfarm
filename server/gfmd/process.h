@@ -95,6 +95,8 @@ struct file_opening *file_opening_alloc(struct inode *,
 void file_opening_free(struct file_opening *, gfarm_mode_t);
 struct host *file_opening_replicating_dst(struct file_opening *);
 void file_opening_replication_invalidate(struct file_opening *);
+int file_opening_replication_is_invalidated_from(struct file_opening *,
+	struct host *);
 
 /*
  * a client opened a file:

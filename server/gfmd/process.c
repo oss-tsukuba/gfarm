@@ -72,7 +72,7 @@ static struct gfarm_id_table_entry_ops process_id_table_ops = {
 
 struct client_initiated_replication {
 	gfarm_int64_t gen;
-	struct host *dst;
+	struct host *src, *dst;
 	gfarm_int32_t cksum_request_flags;
 	int invalidated;
 };
@@ -94,6 +94,16 @@ file_opening_replication_invalidate(struct file_opening *fo)
 {
 	if (fo->u.f.replica_source != NULL)
 		fo->u.f.replica_source->invalidated = 1;
+}
+
+/* is this a client-initiated replication from `src', which is discarded? */
+int
+file_opening_replication_is_invalidated_from(struct file_opening *fo,
+	struct host *src)
+{
+	return (fo->u.f.replica_source != NULL &&
+	    fo->u.f.replica_source->src == src &&
+	    fo->u.f.replica_source->invalidated);
 }
 
 struct file_opening *
@@ -1609,6 +1619,7 @@ process_replica_adding(struct process *process, struct peer *peer,
 			return (GFARM_ERR_NO_MEMORY);
 		}
 		fo->u.f.replica_source->gen = inode_get_gen(fo->inode);
+		fo->u.f.replica_source->src = src;
 		fo->u.f.replica_source->dst = dst;
 		fo->u.f.replica_source->invalidated = 0;
 		fo->u.f.replica_source->cksum_request_flags =
@@ -1736,7 +1747,8 @@ process_replica_added(struct process *process,
 			    (long long)fo->u.f.replica_source->gen,
 			    (long long)inode_get_gen(fo->inode),
 			    fo->u.f.replica_source->invalidated ?
-			    ", a replica which may be read was abandoned" :
+			    ", the replica which may be read was abandoned "
+			    "or modified" :
 			    "");
 			e = GFARM_ERR_INVALID_FILE_REPLICA;
 		}

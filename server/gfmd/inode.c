@@ -2920,6 +2920,65 @@ static struct inode_generation_uncertain *inode_generation_uncertain_lookup(
 static void inode_generation_uncertain_check(gfarm_ino_t);
 
 /*
+ * discard the results of all the replications of the file in flight.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+static void
+inode_replicating_invalidate(struct inode *inode)
+{
+	struct inode_activity *ia = inode->u.c.activity;
+	struct file_replicating *fr;
+	struct file_opening *fo;
+
+	if (ia == NULL)
+		return;
+	if (ia->u.f.rstate != NULL) {
+		for (fr = ia->u.f.rstate->replicating_hosts.next_host;
+		    fr != &ia->u.f.rstate->replicating_hosts;
+		    fr = fr->next_host)
+			fr->invalidated = 1;
+	}
+	for (fo = ia->openings.opening_next; fo != &ia->openings;
+	    fo = fo->opening_next)
+		file_opening_replication_invalidate(fo);
+}
+
+/*
+ * is there a replication in flight from `src', whose result is discarded?
+ * such a replication may have compared the replica on `src' with the
+ * size and the checksum of the content before the modification.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+int
+inode_replicating_from_is_invalidated(struct inode *inode, struct host *src)
+{
+	struct inode_activity *ia;
+	struct file_replicating *fr;
+	struct file_opening *fo;
+
+	if (!inode_is_file(inode) || (ia = inode->u.c.activity) == NULL)
+		return (0);
+	if (ia->u.f.rstate != NULL) {
+		for (fr = ia->u.f.rstate->replicating_hosts.next_host;
+		    fr != &ia->u.f.rstate->replicating_hosts;
+		    fr = fr->next_host)
+			if (fr->src == src && fr->invalidated)
+				return (1);
+	}
+	for (fo = ia->openings.opening_next; fo != &ia->openings;
+	    fo = fo->opening_next)
+		if (file_opening_replication_is_invalidated_from(fo, src))
+			return (1);
+	return (0);
+}
+
+/*
  * discard the results of the replications of the file in flight,
  * because they may have read a replica which is abandoned.
  * both the replications initiated by gfmd (file_replicating) and
@@ -2972,14 +3031,7 @@ inode_replicating_invalidate_all(struct inode *inode, int replicating)
 		if (fo == &ia->openings)
 			return (0);
 	}
-	if (irs != NULL) {
-		for (fr = irs->replicating_hosts.next_host;
-		    fr != &irs->replicating_hosts; fr = fr->next_host)
-			fr->invalidated = 1;
-	}
-	for (fo = ia->openings.opening_next; fo != &ia->openings;
-	    fo = fo->opening_next)
-		file_opening_replication_invalidate(fo);
+	inode_replicating_invalidate(inode);
 	return (1);
 }
 
@@ -3821,6 +3873,13 @@ inode_generation_uncertain_fix(struct inode *inode, gfarm_off_t size,
 	/* the checksum of the previous content must not be used */
 	inode_cksum_invalidate_all(inode);
 	inode_cksum_remove(inode);
+	/*
+	 * the content is modified without updating the generation.
+	 * the replications in flight may have read the replica before
+	 * the modification, or compare it with the checksum of the
+	 * previous content (see gfm_server_replica_lost()).
+	 */
+	inode_replicating_invalidate(inode);
 	/* the replicas may be fewer than required */
 	replica_check_start_rep_request_failed();
 }
