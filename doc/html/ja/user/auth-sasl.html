@@ -114,7 +114,9 @@ key名はissuer毎に設定することが可能です。
 xoauth2_group_userはissuerとscopeを指定してグループユーザーIDを指定します。
 issuerとscopeにはワイルドカードも利用可能です。
 xoauth2_issuersには信頼できるissuerのリストを指定します。
-xoauth2_issuersの設定をしないと全てのissuerを信頼してしまうためセキュリティ的な問題が生じます。
+xoauth2_issuersとxoauth2_audは必須です。
+cyrus-sasl-xoauth2-idp 1.2.0 以降では、どちらかが設定されていないと全ての認証を拒否します。
+それより前の版では、xoauth2_issuersを設定しないと全てのissuerを信頼してしまうため、セキュリティ上の問題がありました。
 </P>
 
 <P>
