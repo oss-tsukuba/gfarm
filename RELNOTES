@@ -63,6 +63,10 @@ Bug fix
 * gfsd - the close of a written file fails with "no such file or
   directory" and the file loses the replica, when another gfsd process
   writing the same replica dies before the rename [#1369]
+* gfsd, gfmd - a replica being written is moved to /lost+found as a
+  corrupted file by a replication from the host, and the file may lose
+  all replicas, when gfmd does not know the writer, or when the gfsd
+  process writing it exits during the replication [#1375]
 * gfmd - a write open fails with "no space" when all the hosts having
   the replicas are down.  Now it fails with "no filesystem node"
   [#1381]
