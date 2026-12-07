@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import os
 import sys
 import json
 import time
@@ -20,12 +21,41 @@ class KeycloakConfig(msgspec.Struct):
     client_secret: str
     jwt_server_urls: list[str]
     verify_cert: bool
-    gateway_urls: list[str] = msgspec.field(default_factory=list)
+    pub_client_urls: list[str] = msgspec.field(default_factory=list)
 
 
-with open(sys.argv[1], 'rb') as f:
-    yaml_str = f.read()
-config = msgspec.yaml.decode(yaml_str, type=KeycloakConfig)
+def _merge_config(base, override):
+    for raw_k, v in override.items():
+        if isinstance(raw_k, str) and raw_k.endswith("+"):
+            k = raw_k[:-1]
+            if isinstance(v, list) and isinstance(base.get(k), list):
+                base[k] = base[k] + [x for x in v if x not in base[k]]
+            else:
+                base[k] = v
+            continue
+        k = raw_k
+        if isinstance(v, dict) and isinstance(base.get(k), dict):
+            _merge_config(base[k], v)
+        else:
+            base[k] = v
+    return base
+
+
+config_files = list(sys.argv[1:])
+extra_env = os.environ.get("KEYCLOAK_EXTRA_CONFIG_FILE", "").strip()
+if extra_env:
+    config_files.extend([p for p in extra_env.split(":") if p])
+
+merged_data = {}
+for path in config_files:
+    if not os.path.exists(path):
+        continue
+    with open(path, "rb") as f:
+        data = msgspec.yaml.decode(f.read())
+    if isinstance(data, dict):
+        _merge_config(merged_data, data)
+
+config = msgspec.convert(merged_data, type=KeycloakConfig)
 
 # print(pf(config))
 
@@ -36,7 +66,7 @@ REALM_MASTER = config.realm_master
 REALM = config.realm
 CLIENT_SECRET = config.client_secret
 JWT_SERVER_URLS = config.jwt_server_urls
-GATEWAY_URLS = config.gateway_urls
+PUB_CLIENT_URLS = config.pub_client_urls
 VERIFY_CERT = config.verify_cert
 
 # (Keycloak 25 or later): "basic" scope has "sub" and "auth_time" claims
@@ -348,7 +378,7 @@ client_public = {
     "clientId": "hpci-pub",
     "directAccessGrantsEnabled": True,
     "publicClient": True,
-    "redirectUris": ["http://localhost:8080/"] + GATEWAY_URLS,
+    "redirectUris": ["http://localhost:8080/"] + PUB_CLIENT_URLS,
     "attributes": {
         "oauth2.device.authorization.grant.enabled": True,
         "client.offline.session.idle.timeout": 604800,

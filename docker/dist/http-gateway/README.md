@@ -2,7 +2,11 @@
 
 This runbook covers the Docker Compose setup and `make test-e2e` entry point for `gfarm-http-gateway` in the Gfarm `docker/dist` environment. See `DEVELOPMENT.md` in the `gfarm-http-gateway` checkout for c2 development, authentication, CLI usage, and E2E tests.
 
-Set up the Gfarm virtual cluster by following [Explore on virtual clusters](../README.md#explore-on-virtual-clusters). Start and configure `docker/dist/jwt-server` and Keycloak by following [For OAuth authentication](../README.md#for-oauth-authentication).
+Set up the Gfarm virtual cluster by following [Explore on virtual clusters](../README.md#explore-on-virtual-clusters). Start and configure `docker/dist/jwt-server` and Keycloak by following [For OAuth authentication](../README.md#for-oauth-authentication), then register the `gfarm-http-gateway` redirect URIs in Keycloak:
+
+```bash
+make -C docker/dist/http-gateway update-keycloak-config
+```
 
 ## Prerequisites
 
@@ -13,7 +17,7 @@ Set up the Gfarm virtual cluster by following [Explore on virtual clusters](../R
 
 Use this setup to verify `gfarm-http-gateway` against the docker/dist Gfarm environment. The Compose file and http-gw image build definition are maintained in `gfarm-http-gateway/server/e2e-test/docker-dist/`; this directory supplies the Gfarm network and host paths.
 
-Run this directory's Make targets on the Docker host. `.env` contains the Redis password for this isolated test. The Makefile sets the external Gfarm network name and passes the checkout and certificate paths to Compose. Redis is authenticated, private to its Compose network, and has no published host port. These targets do not modify `jwt-server`.
+Run this directory's Make targets on the Docker host. `.env` contains the Redis password for this isolated test. The Makefile sets the external Gfarm network name and passes the checkout and certificate paths to Compose. Redis is authenticated, private to its Compose network, and has no published host port. Except for `update-keycloak-config`, these targets do not modify `jwt-server`.
 
 After `docker/dist/all.sh` has initialized Gfarm in c1, `make setup` copies its CA certificates to `config/certs/` for `http-gw`. If this Compose project is running, stop it first with `make down`:
 

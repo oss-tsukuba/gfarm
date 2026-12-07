@@ -47,9 +47,12 @@ services:
     image: gfarm-setup-keycloak
     hostname: setup-keycloak
     container_name: gfarm-setup-keycloak
+    environment:
+      - KEYCLOAK_EXTRA_CONFIG_FILE=/keycloak-config-extra.yaml
     volumes:
       - ../minica/minica.pem:/myca.pem:ro
       - ./setup-keycloak:/setup-keycloak:ro
+      - ${KEYCLOAK_EXTRA_CONFIG_FILE:-/dev/null}:/keycloak-config-extra.yaml:ro
     networks:
       gfarm_net:
   jwt-server-front:

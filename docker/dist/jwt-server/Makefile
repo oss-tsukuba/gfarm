@@ -64,7 +64,7 @@ init-jwt-server1: check-init-db-services
 
 setup-keycloak:
 	docker compose run --remove-orphans --rm setup-keycloak \
-    python3 /setup-keycloak/keycloak-config.py /setup-keycloak/keycloak-config.yaml
+		python3 /setup-keycloak/keycloak-config.py /setup-keycloak/keycloak-config.yaml
 
 setup-jwt-server: setup-jwt-server1 setup-jwt-server2
 

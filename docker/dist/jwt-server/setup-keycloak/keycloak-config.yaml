@@ -1,3 +1,6 @@
+# Extra YAML files can be merged via CLI args or KEYCLOAK_EXTRA_CONFIG_FILE (colon-separated):
+# - Normal keys (including lists) override base values (dicts are merged recursively).
+# - Append `+` to a list key (e.g., pub_client_urls+) to append unique items instead of replacing.
 keycloak_url: https://keycloak:8443/auth/
 admin_username: admin
 admin_password: admin
@@ -11,9 +14,5 @@ jwt_server_urls:
   - http://jwt-server/*
   - https://jwt-server2/*
   - http://jwt-server2/*
-gateway_urls:
-  - http://http-gw:8000/*
-  - http://http-gw-python3-11:8000/*
-  - http://http-gw-python3-15:8000/*
-  - https://http-gw-https/*
+pub_client_urls: []
 verify_cert: true
