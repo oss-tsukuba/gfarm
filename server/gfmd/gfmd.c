@@ -1319,6 +1319,8 @@ dynamic_config_include_file(char *rest_of_line, const char *file, int lineno)
 			gflog_error(GFARM_MSG_1005221,
 			    "file %s, line %d: no memory to include %s",
 			    file, lineno, s);
+			--gfarm_ctxp->include_nesting_level;
+			return;
 		}
 		s = malloced_filename;
 	}

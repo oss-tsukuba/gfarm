@@ -3262,8 +3262,9 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 	e = inode_replica_abandon(inode, spool_host, tdirset, &dfc);
 	if (e != GFARM_ERR_NO_ERROR)
 		gflog_warning(GFARM_MSG_UNFIXED,
-		    "%s: inode %lld:%lld: removing the replica on %s which "
-		    "may be modified: %s", diag,
+		    "%s: inode %lld:%lld: the replica on %s which may be "
+		    "modified is removed from the metadata, but is left on "
+		    "the host: %s", diag,
 		    (long long)inode->i_number, (long long)inode->i_gen,
 		    host_name(spool_host), gfarm_error_string(e));
 	if (dfc != NULL)
@@ -3997,8 +3998,10 @@ inode_generation_fhstat_result(gfarm_ino_t inum, gfarm_int64_t gen,
 		    "is restarted" : "");
 		if (e != GFARM_ERR_NO_ERROR)
 			gflog_warning(GFARM_MSG_UNFIXED,
-			    "%s: inode %lld:%lld: removing the replica on "
-			    "%s: %s", diag, (long long)inum, (long long)gen,
+			    "%s: inode %lld:%lld: the replica on %s is removed "
+			    "from the metadata, but is left on the host: %s",
+			    diag,
+			    (long long)inum, (long long)gen,
 			    host_name(host), gfarm_error_string(e));
 		replica_check_start_rep_request_failed();
 	} else if (gen == u->gen - 1 && u->try_previous &&
@@ -7874,10 +7877,12 @@ inode_replicated(struct file_replicating *fr,
 
 	if (completed && read_only) {
 		/* neither the cksum nor the replica can be recorded */
-		gflog_error(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_UNFIXED,
 		    "inode %lld:%lld: replication to %s completed, "
 		    "but gfmd became read_only during the replication, "
-		    "the replica is lost",
+		    "the replica is not recorded, the replica check will "
+		    "create it again if needed after read_only mode is "
+		    "disabled",
 		    (long long)inode_get_number(inode), (long long)fr->igen,
 		    host_name(fr->dst));
 		e = GFARM_ERR_READ_ONLY_FILE_SYSTEM;
@@ -9528,7 +9533,7 @@ dir_entry_add(gfarm_ino_t dir_inum, char *entry_name, int entry_len,
 	} else if (!created) {
 		e = GFARM_ERR_ALREADY_EXISTS;
 		gflog_error(GFARM_MSG_1000354,
-		    "%s: directory inode %lld entry name \'%*s\': %s", diag,
+		    "%s: directory inode %lld entry name \'%.*s\': %s", diag,
 		    (long long)dir_inum, entry_len, entry_name,
 		    gfarm_error_string(e));
 	} else {
@@ -9644,7 +9649,7 @@ inode_dir_check_and_repair_dot(struct inode *dir_inode)
 		    DOT, DOT_LEN, NULL);
 		if (entry == NULL) {
 			gflog_error(GFARM_MSG_1002833,
-			    "repair_dot: dir_enter(%llu, %*.s, %llu): "
+			    "repair_dot: dir_enter(%llu, %.*s, %llu): "
 			    "no memory",
 			    (unsigned long long)inode_get_number(dir_inode),
 			    (int)DOT_LEN, DOT,
@@ -9656,7 +9661,7 @@ inode_dir_check_and_repair_dot(struct inode *dir_inode)
 		    inode_get_number(dir_inode));
 		if (e != GFARM_ERR_NO_ERROR)
 			gflog_error(GFARM_MSG_1002834,
-			    "repair_dot: db_direntry_add(%llu, %*.s, %llu): %s",
+			    "repair_dot: db_direntry_add(%llu, %.*s, %llu): %s",
 			    (unsigned long long)inode_get_number(dir_inode),
 			    (int)DOT_LEN, DOT,
 			    (unsigned long long)inode_get_number(dir_inode),

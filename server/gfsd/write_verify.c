@@ -1348,11 +1348,12 @@ write_verify_request_abandon(const char *diag)
 	struct write_verify_entry entry;
 
 	got = write_verify_request_recv(&entry.req, diag);
-	gflog_error(GFARM_MSG_1004485,
-	    "please run gfspooldigest: inode %lld:%lld is written at %lld, "
-	    "but not write_verified due to memory shortage",
-	    (long long)entry.req.ino, (long long)entry.req.gen,
-	    (long long)entry.req.mtime);
+	if (got)
+		gflog_error(GFARM_MSG_1004485,
+		    "please run gfspooldigest: inode %lld:%lld is written "
+		    "at %lld, but not write_verified due to memory shortage",
+		    (long long)entry.req.ino, (long long)entry.req.gen,
+		    (long long)entry.req.mtime);
 	return (got);
 }
 
