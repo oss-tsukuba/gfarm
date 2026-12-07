@@ -122,10 +122,7 @@ reconnect_to_ldap_server()
 		error = gfarm_ldap_initialize();
 		if (error == GFARM_ERR_NO_ERROR)
 			return (error);
-		if ((i & (i - 1)) == 0) /* do not flood the log */
-			gflog_warning(GFARM_MSG_1000727,
-			    "reconnect [%d] failed: %s", i,
-			    gfarm_error_string(error));
+		gflog_warning(GFARM_MSG_1000727, "reconnect [%d] failed", i);
 		/* try again and again */
 	}
 }

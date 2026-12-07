@@ -3263,8 +3263,8 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 	if (e != GFARM_ERR_NO_ERROR)
 		gflog_warning(GFARM_MSG_UNFIXED,
 		    "%s: inode %lld:%lld: the replica on %s which may be "
-		    "modified is removed from the metadata, but cannot be "
-		    "deleted on the host: %s", diag,
+		    "modified is removed from the metadata, but is left on "
+		    "the host: %s", diag,
 		    (long long)inode->i_number, (long long)inode->i_gen,
 		    host_name(spool_host), gfarm_error_string(e));
 	if (dfc != NULL)
@@ -3999,8 +3999,8 @@ inode_generation_fhstat_result(gfarm_ino_t inum, gfarm_int64_t gen,
 		if (e != GFARM_ERR_NO_ERROR)
 			gflog_warning(GFARM_MSG_UNFIXED,
 			    "%s: inode %lld:%lld: the replica on %s is removed "
-			    "from the metadata, but cannot be deleted on "
-			    "the host: %s", diag,
+			    "from the metadata, but is left on the host: %s",
+			    diag,
 			    (long long)inum, (long long)gen,
 			    host_name(host), gfarm_error_string(e));
 		replica_check_start_rep_request_failed();
@@ -7880,8 +7880,9 @@ inode_replicated(struct file_replicating *fr,
 		gflog_notice(GFARM_MSG_UNFIXED,
 		    "inode %lld:%lld: replication to %s completed, "
 		    "but gfmd became read_only during the replication, "
-		    "the result is discarded and the replica will be created "
-		    "again after read_only mode is disabled",
+		    "the replica is not recorded, the replica check will "
+		    "create it again if needed after read_only mode is "
+		    "disabled",
 		    (long long)inode_get_number(inode), (long long)fr->igen,
 		    host_name(fr->dst));
 		e = GFARM_ERR_READ_ONLY_FILE_SYSTEM;

@@ -631,6 +631,10 @@ gfm_server_setxattr(struct peer *peer, int from_client, int skip, int xmlMode)
 			inode_xattr_remove(inode, xmlMode, attrname);
 			giant_unlock();
 		}
+	} else if (addattr) { /* db_xattr_add() failed */
+		giant_lock();
+		inode_xattr_remove(inode, xmlMode, attrname);
+		giant_unlock();
 	}
 	db_waitctx_fini(waitctx);
 quit:
