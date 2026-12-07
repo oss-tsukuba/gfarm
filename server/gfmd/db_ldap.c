@@ -85,13 +85,16 @@ LDAP *gfarm_ldap_server = NULL;
 static gfarm_error_t gfarm_ldap_initialize(void);
 static gfarm_error_t gfarm_ldap_terminate(void);
 
+#define LDAP_RECONNECT_WAIT_MIN_MSEC	10
+#define LDAP_RECONNECT_WAIT_MAX_MSEC	10000
+
 static int
-just_a_minute()
+reconnect_wait(int msec)
 {
 	struct timespec t;
-	/* wait 10 msec */
-	t.tv_sec = 0;
-	t.tv_nsec = 10000000;
+
+	t.tv_sec = msec / 1000;
+	t.tv_nsec = (long)(msec % 1000) * 1000000;
 	return (nanosleep(&t, NULL));
 }
 
@@ -99,7 +102,7 @@ static int
 reconnect_to_ldap_server()
 {
 	gfarm_error_t error;
-	int i;
+	int i, wait_msec = LDAP_RECONNECT_WAIT_MIN_MSEC;
 
 	gflog_warning(GFARM_MSG_1000726, "reconnect");
 	error = gfarm_ldap_terminate();
@@ -115,14 +118,22 @@ reconnect_to_ldap_server()
 		 * When OpenLDAP server is heavily loaded,
 		 * it returns LDAP_SERVER_DOWN.  The first
 		 * attempt to reconnect tends to fail.
-		 * As a workaround, wait a minute and try
+		 * As a workaround, wait a moment and try
 		 * to reconnect several times.
+		 * The wait is doubled up to 10 seconds, not to flood
+		 * the log while the LDAP server is down.
 		 */
-		just_a_minute();
+		reconnect_wait(wait_msec);
 		error = gfarm_ldap_initialize();
 		if (error == GFARM_ERR_NO_ERROR)
 			return (error);
-		gflog_warning(GFARM_MSG_1000727, "reconnect [%d] failed", i);
+		if ((i & (i - 1)) == 0) /* at the powers of 2 */
+			gflog_warning(GFARM_MSG_1000727,
+			    "reconnect [%d] failed: %s", i,
+			    gfarm_error_string(error));
+		wait_msec *= 2;
+		if (wait_msec > LDAP_RECONNECT_WAIT_MAX_MSEC)
+			wait_msec = LDAP_RECONNECT_WAIT_MAX_MSEC;
 		/* try again and again */
 	}
 }
@@ -1036,10 +1047,10 @@ gfarm_ldap_generic_info_get_foreach_withattrs(
 	const struct gfarm_ldap_generic_info_ops *ops,
 	char *attrs[])
 {
-	gfarm_error_t error = GFARM_ERR_NO_ERROR, err;
+	gfarm_error_t error = GFARM_ERR_NO_ERROR, entry_error, err;
 	LDAPMessage *res, *e;
 	int i, msgid, rv;
-	char *a;
+	char *a, *entry_dn;
 	BerElement *ber;
 	char **vals;
 	struct berval **bervals;
@@ -1063,6 +1074,7 @@ gfarm_ldap_generic_info_get_foreach_withattrs(
 		for (; e != NULL; e = ldap_next_entry(gfarm_ldap_server, e)) {
 
 			ops->gen_ops->clear(tmp_info);
+			entry_error = GFARM_ERR_NO_ERROR;
 
 			ber = NULL;
 			for (a = ldap_first_attribute(gfarm_ldap_server, e,
@@ -1079,7 +1091,8 @@ gfarm_ldap_generic_info_get_foreach_withattrs(
 						gflog_error(GFARM_MSG_1002511,
 						    "ldap_get_values_len: %s",
 						    gfarm_ldap_session_error());
-						error = GFARM_ERR_UNKNOWN;
+						entry_error =
+						    GFARM_ERR_UNKNOWN;
 					} else {
 						if (bervals[0] != NULL) {
 							err = ops->set_field(
@@ -1087,7 +1100,8 @@ gfarm_ldap_generic_info_get_foreach_withattrs(
 							    (char **)bervals);
 							if (err !=
 							    GFARM_ERR_NO_ERROR)
-								error = err;
+								entry_error =
+								    err;
 						}
 						ldap_value_free_len(bervals);
 					}
@@ -1100,13 +1114,13 @@ gfarm_ldap_generic_info_get_foreach_withattrs(
 					gflog_error(GFARM_MSG_1002368,
 					    "ldap_get_values: %s",
 					    gfarm_ldap_session_error());
-					error = GFARM_ERR_UNKNOWN;
+					entry_error = GFARM_ERR_UNKNOWN;
 				} else {
 					if (vals[0] != NULL) {
 						err = ops->set_field(tmp_info,
 						    a, vals);
 						if (err != GFARM_ERR_NO_ERROR)
-							error = err;
+							entry_error = err;
 					}
 					ldap_value_free(vals);
 				}
@@ -1116,9 +1130,21 @@ gfarm_ldap_generic_info_get_foreach_withattrs(
 				ber_free(ber, 0);
 
 			/* should check all fields are filled */
-			if (error != GFARM_ERR_NO_ERROR ||
+			if (entry_error != GFARM_ERR_NO_ERROR ||
 			    !ops->gen_ops->validate(tmp_info)) {
 				/* invalid record */
+				entry_dn = ldap_get_dn(gfarm_ldap_server, e);
+				gflog_warning(GFARM_MSG_UNFIXED,
+				    "ldap_search(%s): %s: invalid entry, "
+				    "ignored: %s", dn,
+				    entry_dn != NULL ? entry_dn : "(unknown)",
+				    entry_error != GFARM_ERR_NO_ERROR ?
+				    gfarm_error_string(entry_error) :
+				    "missing attributes");
+				if (entry_dn != NULL)
+					ldap_memfree(entry_dn);
+				if (entry_error != GFARM_ERR_NO_ERROR)
+					error = entry_error;
 				ops->gen_ops->free(tmp_info);
 				continue;
 			}
