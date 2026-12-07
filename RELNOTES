@@ -18,6 +18,12 @@ Update note
   the SASL plugin directory).  If either of them is not set, every
   XOAUTH2 authentication is refused.  Set them before updating
   cyrus-sasl-xoauth2-idp
+* the error [1003715] of gfsd for a spool which cannot be written is
+  changed to "cannot write, regarded as read only: <reason>", where
+  the reason is "Read-only file system" or "No space left on device",
+  and it is not repeated at every status request from gfmd.  A notice
+  [1005965] is logged when the spool can be written again.  Please
+  update a log monitor which watches it [#1386]
 
 Documentation
 * doc/write-close-failure.ja.md - what happens when the close of a
@@ -75,6 +81,15 @@ Bug fix
 * gfmd - a write open fails with "no space" when all the hosts having
   the replicas are down.  Now it fails with "no filesystem node"
   [#1381]
+* gfmd - getxattr and setxattr of an XML extended attribute and
+  gffindxmlattr do not respond when gfmd runs out of memory.  Also an
+  extended attribute may not be stored in the backend DB in that case
+  [#1386]
+* gfmd - may crash when there is no memory to read a file included in
+  the failover configuration [#1386]
+* gfmd, gfsd - some log messages show "no error" or an uninitialized
+  value instead of the actual error, or a wrong configuration
+  directive name [#1386]
 * libgfarm - the close of a written file fails with "expired" or
   "checksum mismatch" after gfsd reconnects to gfmd or after a gfmd
   failover, although the file is updated correctly [#1362] [#1371]
