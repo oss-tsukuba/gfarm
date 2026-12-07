@@ -275,7 +275,7 @@ gfsd_statfs_readonly(int i, gfarm_int32_t *bsizep,
 		if (unwritable != NULL)
 			unwritable[i] = 1;
 	} else if (unwritable != NULL && unwritable[i]) {
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005965,
 		    "%s: can write again", spool);
 		unwritable[i] = 0;
 	}
