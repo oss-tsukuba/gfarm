@@ -1397,14 +1397,48 @@ gfm_server_group_info_remove(struct peer *peer, int from_client, int skip)
 	return (gfm_server_put_reply(peer, diag, e, ""));
 }
 
-gfarm_error_t
-gfm_server_group_info_add_users(struct peer *peer, int from_client, int skip)
+/* receive the usernames of a request, and discard them */
+static gfarm_error_t
+discard_usernames(struct peer *peer, const char *diag, gfarm_int32_t nusers)
 {
 	gfarm_error_t e;
-	static const char diag[] = "GFM_PROTO_GROUP_INFO_ADD_USERS";
+	char *username;
+	int i, eof;
 
-	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000259, "%s: not implemented", diag);
+	for (i = 0; i < nusers; i++) {
+		e = gfp_xdr_recv(peer_get_conn(peer), 0, &eof, "s",
+		    &username);
+		if (e == GFARM_ERR_NO_ERROR && eof)
+			e = GFARM_ERR_PROTOCOL;
+		if (e != GFARM_ERR_NO_ERROR) {
+			gflog_debug(GFARM_MSG_UNFIXED,
+			    "%s: receiving usernames: %s",
+			    diag, gfarm_error_string(e));
+			peer_record_protocol_error(peer);
+			return (e);
+		}
+		free(username);
+	}
+	return (GFARM_ERR_NO_ERROR);
+}
+
+static gfarm_error_t
+group_info_users_op_not_implemented(struct peer *peer, int skip,
+	const char *diag)
+{
+	gfarm_error_t e;
+	char *groupname;
+	gfarm_int32_t nusers;
+
+	e = gfm_server_get_request(peer, diag, "si", &groupname, &nusers);
+	if (e != GFARM_ERR_NO_ERROR)
+		return (e);
+	free(groupname);
+	e = discard_usernames(peer, diag, nusers);
+	if (e != GFARM_ERR_NO_ERROR)
+		return (e);
+	if (skip)
+		return (GFARM_ERR_NO_ERROR);
 
 	e = gfm_server_put_reply(peer, diag,
 	    GFARM_ERR_FUNCTION_NOT_IMPLEMENTED, "");
@@ -1413,19 +1447,26 @@ gfm_server_group_info_add_users(struct peer *peer, int from_client, int skip)
 }
 
 gfarm_error_t
+gfm_server_group_info_add_users(struct peer *peer, int from_client, int skip)
+{
+	static const char diag[] = "GFM_PROTO_GROUP_INFO_ADD_USERS";
+
+	/* XXX - NOT IMPLEMENTED */
+	gflog_error(GFARM_MSG_1000259, "%s: not implemented", diag);
+
+	return (group_info_users_op_not_implemented(peer, skip, diag));
+}
+
+gfarm_error_t
 gfm_server_group_info_remove_users(struct peer *peer,
 	int from_client, int skip)
 {
-	gfarm_error_t e;
 	static const char diag[] = "GFM_PROTO_GROUP_INFO_REMOVE_USERS";
 
 	/* XXX - NOT IMPLEMENTED */
 	gflog_error(GFARM_MSG_1000260, "%s: not implemented", diag);
 
-	e = gfm_server_put_reply(peer, diag,
-	    GFARM_ERR_FUNCTION_NOT_IMPLEMENTED, "");
-	return (e != GFARM_ERR_NO_ERROR ? e :
-	    GFARM_ERR_FUNCTION_NOT_IMPLEMENTED);
+	return (group_info_users_op_not_implemented(peer, skip, diag));
 }
 
 gfarm_error_t
@@ -1433,10 +1474,20 @@ gfm_server_group_names_get_by_users(struct peer *peer,
 	int from_client, int skip)
 {
 	gfarm_error_t e;
+	gfarm_int32_t nusers;
 	static const char diag[] = "GFM_PROTO_GROUP_NAMES_GET_BY_USERS";
 
 	/* XXX - NOT IMPLEMENTED */
 	gflog_error(GFARM_MSG_1000261, "%s: not implemented", diag);
+
+	e = gfm_server_get_request(peer, diag, "i", &nusers);
+	if (e != GFARM_ERR_NO_ERROR)
+		return (e);
+	e = discard_usernames(peer, diag, nusers);
+	if (e != GFARM_ERR_NO_ERROR)
+		return (e);
+	if (skip)
+		return (GFARM_ERR_NO_ERROR);
 
 	e = gfm_server_put_reply(peer, diag,
 	    GFARM_ERR_FUNCTION_NOT_IMPLEMENTED, "");

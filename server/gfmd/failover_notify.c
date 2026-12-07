@@ -365,6 +365,7 @@ udp_connect_to(const char *hostname, int port)
 		gflog_warning(GFARM_MSG_1004079,
 		    "failover_notify: getaddrinfo(%s): %s",
 		    hostname, gai_strerror(error));
+		close(sock);
 		return (-1);
 	}
 

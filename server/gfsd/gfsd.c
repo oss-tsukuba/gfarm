@@ -2236,6 +2236,16 @@ gfsd_local_path(gfarm_ino_t inum, gfarm_uint64_t gen, const char *diag,
 	gfsd_local_path2(inum, gen, diag, pathp, 0, 0, NULL, NULL);
 }
 
+/* restore the '/' characters which were replaced by '\0' */
+static void
+restore_slashes(char *path, const int *slashpos, int n)
+{
+	int i;
+
+	for (i = 0; i < n; i++)
+		path[slashpos[i]] = '/';
+}
+
 /* with errno */
 int
 gfsd_create_ancestor_dir(char *path)
@@ -2249,6 +2259,7 @@ gfsd_create_ancestor_dir(char *path)
 		for (--tail; tail > 0 && path[tail] != '/'; --tail)
 			;
 		if (tail <= 0) {
+			restore_slashes(path, slashpos, i);
 			gflog_warning(GFARM_MSG_1000465,
 			    "something wrong in local_path(): %s", path);
 			errno = ENOENT;
@@ -2261,9 +2272,11 @@ gfsd_create_ancestor_dir(char *path)
 		if (stat(path, &st) == 0) {
 			/* maybe race? */
 		} else if (errno != ENOENT) {
+			save_errno = errno;
 			gflog_warning(GFARM_MSG_1000466,
 			    "stat(`%s') failed: %s", path, strerror(errno));
-			errno = ENOENT;
+			restore_slashes(path, slashpos, i + 1);
+			errno = save_errno;
 			return (-1);
 		} else if (mkdir(path, DATA_DIR_MASK) < 0) {
 			save_errno = errno;
@@ -2275,6 +2288,7 @@ gfsd_create_ancestor_dir(char *path)
 				gflog_error(GFARM_MSG_1000467,
 				    "mkdir(`%s') failed: %s", path,
 				    strerror(errno));
+				restore_slashes(path, slashpos, i + 1);
 				errno = save_errno;
 				return (-1);
 			}
@@ -2291,12 +2305,14 @@ gfsd_create_ancestor_dir(char *path)
 				gflog_warning(GFARM_MSG_1000468,
 				    "unexpected mkdir(`%s') failure: %s",
 				    path, strerror(errno));
+				restore_slashes(path, slashpos, j);
 				errno = save_errno;
 				return (-1);
 			}
 		}
 		return (0);
 	}
+	restore_slashes(path, slashpos, DIRLEVEL);
 	gflog_warning(GFARM_MSG_1000469,
 	    "gfsd spool_root doesn't exist?: %s", path);
 	errno = ENOENT;
