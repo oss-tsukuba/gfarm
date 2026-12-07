@@ -1612,7 +1612,7 @@ gfarm_ldap_user_auth_make_dn(void *vkey)
 		strlen(key->username) + strlen(key->auth_id_type) +
 		strlen(gfarm_ldap_base_dn) + 1);
 	if (dn == NULL) {
-		gflog_debug(GFARM_MSG_UNFIXED,
+		gflog_debug(GFARM_MSG_1005969,
 			"allocation of string 'dn' failed");
 		return (NULL);
 	}
