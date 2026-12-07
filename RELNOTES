@@ -90,6 +90,18 @@ Bug fix
 * gfmd, gfsd - some log messages show "no error" or an uninitialized
   value instead of the actual error, or a wrong configuration
   directive name [#1386]
+* gfmd - the connection is out of sync after
+  GFM_PROTO_GROUP_INFO_ADD_USERS, GFM_PROTO_GROUP_INFO_REMOVE_USERS or
+  GFM_PROTO_GROUP_NAMES_GET_BY_USERS, which are not implemented [#1388]
+* gfmd - LDAP backend - a warning and an error are logged every 10
+  milliseconds while the LDAP server is down.  Also an invalid entry
+  makes the following entries ignored at startup [#1388]
+* gfsd - a failure to create a directory in the spool may be reported
+  as "no such file or directory", and the path in the log may be
+  truncated [#1388]
+* gfmd - a descriptor leaks when the host name of a filesystem node
+  cannot be resolved at the notification of a gfmd failover to gfsd
+  [#1388]
 * libgfarm - the close of a written file fails with "expired" or
   "checksum mismatch" after gfsd reconnects to gfmd or after a gfmd
   failover, although the file is updated correctly [#1362] [#1371]
