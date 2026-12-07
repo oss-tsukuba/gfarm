@@ -1134,7 +1134,7 @@ gfarm_ldap_generic_info_get_foreach_withattrs(
 			    !ops->gen_ops->validate(tmp_info)) {
 				/* invalid record */
 				entry_dn = ldap_get_dn(gfarm_ldap_server, e);
-				gflog_warning(GFARM_MSG_UNFIXED,
+				gflog_warning(GFARM_MSG_1005968,
 				    "ldap_search(%s): %s: invalid entry, "
 				    "ignored: %s", dn,
 				    entry_dn != NULL ? entry_dn : "(unknown)",

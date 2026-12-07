@@ -585,7 +585,7 @@ user_auth_add_one(void *closure, struct db_user_auth_arg *p)
 
 	if (u == NULL) {
 		e = GFARM_ERR_NO_SUCH_USER;
-		gflog_warning(GFARM_MSG_UNFIXED,
+		gflog_warning(GFARM_MSG_1005967,
 		    "user_auth_add_one: user %s: %s, "
 		    "auth_id_type %s is ignored",
 		    p->username, gfarm_error_string(e), p->auth_id_type);

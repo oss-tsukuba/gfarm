@@ -1411,7 +1411,7 @@ discard_usernames(struct peer *peer, const char *diag, gfarm_int32_t nusers)
 		if (e == GFARM_ERR_NO_ERROR && eof)
 			e = GFARM_ERR_PROTOCOL;
 		if (e != GFARM_ERR_NO_ERROR) {
-			gflog_debug(GFARM_MSG_UNFIXED,
+			gflog_debug(GFARM_MSG_1005966,
 			    "%s: receiving usernames: %s",
 			    diag, gfarm_error_string(e));
 			peer_record_protocol_error(peer);
