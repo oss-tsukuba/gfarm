@@ -164,7 +164,7 @@ static inline void gfsk_iflag_set(struct inode *inode, int flag)
 {
 	struct gfarm_inode *gi = get_gfarm_inode(inode);
 	if (!(gi->i_iflag & flag))
-		gflog_info(GFARM_MSG_UNFIXED, "staled. "
+		gflog_info(GFARM_MSG_1005970, "staled. "
 		"ino=%lu, gen=%lu", inode->i_ino, (long unsigned)gi->i_gen);
 	gi->i_iflag |= flag;
 }

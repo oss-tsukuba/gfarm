@@ -446,7 +446,7 @@ do_write_read(struct tls_session_ctx_struct *tls_ctx)
 			if (gerr == GFARM_ERR_NO_ERROR) {
 				total_w_size += w_size;
 			} else {
-				gflog_tls_error(GFARM_MSG_UNFIXED,
+				gflog_tls_error(GFARM_MSG_1005973,
 					"SSL write failure: %s",
 						gfarm_error_string(gerr));
 				goto teardown;
@@ -459,7 +459,7 @@ do_write_read(struct tls_session_ctx_struct *tls_ctx)
 			if (gerr == GFARM_ERR_NO_ERROR && w_size == r_size) {
 				total_r_size += r_size;
 			} else {
-				gflog_tls_error(GFARM_MSG_UNFIXED,
+				gflog_tls_error(GFARM_MSG_1005974,
 					"SSL read failure: %s",
 						gfarm_error_string(gerr));
 				goto teardown;
@@ -496,7 +496,7 @@ do_write_read(struct tls_session_ctx_struct *tls_ctx)
 			if (gerr == GFARM_ERR_NO_ERROR) {
 				total_w_size += w_size;
 			} else {
-				gflog_tls_error(GFARM_MSG_UNFIXED,
+				gflog_tls_error(GFARM_MSG_1005975,
 					"SSL write failure: %s",
 						gfarm_error_string(gerr));
 				goto teardown;
@@ -520,7 +520,7 @@ do_write_read(struct tls_session_ctx_struct *tls_ctx)
 					}
 				}
 			} else {
-				gflog_tls_error(GFARM_MSG_UNFIXED,
+				gflog_tls_error(GFARM_MSG_1005976,
 					"SSL read failure: %s",
 						gfarm_error_string(gerr));
 				goto teardown;
@@ -542,7 +542,7 @@ do_write_read(struct tls_session_ctx_struct *tls_ctx)
 teardown:
 		gerr = tls_session_clear(tls_ctx);
 		if (gerr != GFARM_ERR_NO_ERROR) {
-			gflog_tls_error(GFARM_MSG_UNFIXED,
+			gflog_tls_error(GFARM_MSG_1005977,
 				"SSL reset failure: %s",
 				gfarm_error_string(gerr));
 		}
@@ -574,7 +574,7 @@ run_server_process(struct tls_session_ctx_struct *tls_ctx, int socketfd)
 			if ((gerr = tls_session_establish(tls_ctx,
 					acceptfd)) != GFARM_ERR_NO_ERROR) {
 				close(acceptfd);
-				gflog_tls_error(GFARM_MSG_UNFIXED,
+				gflog_tls_error(GFARM_MSG_1005978,
 					"Can't establish an SSL "
 					"connection: %s",
 					gfarm_error_string(gerr));
@@ -616,7 +616,7 @@ run_server_process(struct tls_session_ctx_struct *tls_ctx, int socketfd)
 						goto teardown;
 					}
 				} else {
-					gflog_tls_error(GFARM_MSG_UNFIXED,
+					gflog_tls_error(GFARM_MSG_1005979,
 						"SSL read failure: %s",
 						gfarm_error_string(gerr));
 teardown:
@@ -626,7 +626,7 @@ teardown:
 						goto loopend;
 					} else {
 						gflog_tls_error(
-						GFARM_MSG_UNFIXED,
+						GFARM_MSG_1005980,
 						"SSL reset failure: %s",
 						gfarm_error_string(gerr));
 						break;
@@ -641,7 +641,7 @@ teardown:
 					ret = 0;
 					goto teardown2;
 				} else {
-					gflog_tls_error(GFARM_MSG_UNFIXED,
+					gflog_tls_error(GFARM_MSG_1005981,
 						"SSL write failure: %s",
 						gfarm_error_string(gerr));
 teardown2:
@@ -650,7 +650,7 @@ teardown2:
 						goto loopend;
 					} else {
 						gflog_tls_error(
-						GFARM_MSG_UNFIXED,
+						GFARM_MSG_1005982,
 						"SSL reset failure: %s",
 						gfarm_error_string(gerr));
 						break;
@@ -713,7 +713,7 @@ run_client_process(struct tls_session_ctx_struct *tls_ctx, int socketfd)
 
 	if ((gerr = tls_session_establish(tls_ctx, socketfd)) !=
 		GFARM_ERR_NO_ERROR) {
-		gflog_tls_error(GFARM_MSG_UNFIXED,
+		gflog_tls_error(GFARM_MSG_1005983,
 				"Can't establish an SSL "
 				"connection: %s",
 				gfarm_error_string(gerr));
@@ -744,12 +744,12 @@ run_client_process(struct tls_session_ctx_struct *tls_ctx, int socketfd)
 			gerr = tls_session_write(tls_ctx, buf, r_size,
 								&w_size);
 			if (gerr != GFARM_ERR_NO_ERROR || w_size != r_size) {
-				gflog_tls_error(GFARM_MSG_UNFIXED,
+				gflog_tls_error(GFARM_MSG_1005984,
 					"SSL write failure: %s",
 					gfarm_error_string(gerr));
 				gerr = tls_session_clear(tls_ctx);
 				if (gerr != GFARM_ERR_NO_ERROR) {
-					gflog_tls_error(GFARM_MSG_UNFIXED,
+					gflog_tls_error(GFARM_MSG_1005985,
 						"SSL reset failure: %s",
 						gfarm_error_string(gerr));
 				}
@@ -765,13 +765,13 @@ run_client_process(struct tls_session_ctx_struct *tls_ctx, int socketfd)
 				ret = 0;
 				goto teardown;
 			} else {
-				gflog_tls_error(GFARM_MSG_UNFIXED,
+				gflog_tls_error(GFARM_MSG_1005986,
 					"SSL read failure: %s",
 						gfarm_error_string(gerr));
 teardown:
 				gerr = tls_session_clear(tls_ctx);
 				if (gerr != GFARM_ERR_NO_ERROR) {
-					gflog_tls_error(GFARM_MSG_UNFIXED,
+					gflog_tls_error(GFARM_MSG_1005987,
 						"SSL reset failure: %s",
 						gfarm_error_string(gerr));
 				}
@@ -826,7 +826,7 @@ main(int argc, char **argv)
 				run_server(tls_ctx, a_info)
 				: run_client(tls_ctx, a_info);
 		} else {
-			gflog_error(GFARM_MSG_UNFIXED,
+			gflog_error(GFARM_MSG_1005988,
 				"Can't create a tls session context: %s",
 				gfarm_error_string(gerr));
 			ret = 2;

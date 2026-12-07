@@ -17,7 +17,7 @@
 #define GFCC_COND_DESTROY(x)
 #define GFCC_ALLOC(ptr, num, err)	\
 if (!(ptr = kmalloc(sizeof(*ptr) * (num), GFP_KERNEL))) { \
-	gflog_error(GFARM_MSG_UNFIXED, "alloc %ld", sizeof(*ptr) * (num)); \
+	gflog_error(GFARM_MSG_1005971, "alloc %ld", sizeof(*ptr) * (num)); \
 	err; }
 #define	GFREE(ptr)	kfree(ptr)
 
