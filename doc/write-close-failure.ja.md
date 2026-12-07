@@ -65,7 +65,7 @@ gfsd 側は `[1003528]` か `[1003529]` のどちらかが出ます。
 
 ```
 gfmd <warning> [1003484] GFM_PROTO_GENERATION_UPDATED_V2_8: inode I:G on host HOST, fd N: new generation rename: no such file or directory
-gfsd <notice> file which failed in the generation update is moved to /lost+found/X-HOST
+gfsd <warning> file which failed in the generation update is moved to /lost+found/X-HOST
 gfmd <warning> inode_generation_fhstat_result: inode I: the gfsd on HOST reported that the replica of generation G does not exist, reverted to G-1: the file keeps the previous content
 ```
 
@@ -198,7 +198,7 @@ gfmd <err> [1003624] replica_check: I:G:USER: lost all replicas
 | gfmd notice | `GFM_PROTO_REPLICA_LOST: I:G on HOST: the file was modified during the replication, not regarded as corrupted` | 複製作成の途中で内容を確定した複製について、壊れているという報告を断った | 不要 |
 | gfsd notice | `I:G: the replica is different from the metadata, but the file is being written or was modified, not regarded as corrupted` | gfmd が `/lost+found` への移動を断った（書き込み中、または上の場合） | 不要 |
 | gfmd info | `GFS_PROTO_FHSTAT(I, G, HOST): ...` | gfsd への問い合わせが失敗した。gfsd が再接続したときにやり直す | 不要 |
-| gfsd notice | `file which failed in the generation update is moved to /lost+found/X-HOST` | 名前の変更に失敗した。書き込んだ内容を `/lost+found` に登録した | 書き込んだ内容が必要ならそこから取り出す |
+| gfsd warning | `file which failed in the generation update is moved to /lost+found/X-HOST` | 名前の変更に失敗した。書き込んだ内容を `/lost+found` に登録した | 書き込んだ内容が必要ならそこから取り出す |
 
 ### 関連するメッセージ
 

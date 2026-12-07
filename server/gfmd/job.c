@@ -339,9 +339,12 @@ gfarm_error_t
 gfj_server_register_node(struct peer *peer, int from_client, int skip)
 {
 	static const char diag[] = "GFJ_PROTO_REGISTER_NODE";
+	const char *user = peer_get_username(peer);
+	const char *host = peer_get_hostname(peer);
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_warning(GFARM_MSG_UNFIXED, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_UNFIXED, "%s: %s@%s: not implemented", diag,
+	    user == NULL ? "(null)" : user, host == NULL ? "(null)" : host);
 	peer_record_protocol_error(peer);
 	return (GFARM_ERR_PROTOCOL);
 }
@@ -546,9 +549,12 @@ gfarm_error_t
 gfj_server_hostinfo(struct peer *peer, int from_client, int skip)
 {
 	static const char diag[] = "GFJ_PROTO_HOSTINFO";
+	const char *user = peer_get_username(peer);
+	const char *host = peer_get_hostname(peer);
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_warning(GFARM_MSG_UNFIXED, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_UNFIXED, "%s: %s@%s: not implemented", diag,
+	    user == NULL ? "(null)" : user, host == NULL ? "(null)" : host);
 	peer_record_protocol_error(peer);
 	return (GFARM_ERR_PROTOCOL);
 }

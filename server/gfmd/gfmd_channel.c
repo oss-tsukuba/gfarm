@@ -843,7 +843,7 @@ gfmdc_server_journal_send(struct mdhost *mh, struct peer *peer,
 	if (er != GFARM_ERR_NO_ERROR) { /* probably GFARM_ERR_NO_MEMORY */
 		gflog_error(GFARM_MSG_1004764,
 		    "from %s : %s: db_journal_recvq_enter(): %s",
-		    mdhost_get_name(mh), diag, gfarm_error_string(e));
+		    mdhost_get_name(mh), diag, gfarm_error_string(er));
 	} else {
 #ifdef DEBUG_JOURNAL
 		gflog_debug(GFARM_MSG_1002979,
@@ -1693,10 +1693,9 @@ gfmdc_journal_syncsend_thread(void *closure)
 		}
 		if (to_sn == 0) {
 			gflog_warning(GFARM_MSG_1003004,
-			    "%s: no journal record to send (seqnum=%lld)"
-			    ": %s", mdhost_get_name(c->host),
-			    (unsigned long long)journal_sync_info.seqnum,
-			    gfarm_error_string(e));
+			    "%s: no journal record to send (seqnum=%llu)",
+			    mdhost_get_name(c->host),
+			    (unsigned long long)journal_sync_info.seqnum);
 			break;
 		}
 	} while (to_sn < journal_sync_info.seqnum);

@@ -3215,7 +3215,7 @@ abandoned_to_lost_found(struct file_entry *fe)
 	    == GFARM_ERR_NO_ERROR ||
 	    register_to_lost_found(1, fd, fe->ino, fe->new_gen)
 	    == GFARM_ERR_NO_ERROR)
-		gflog_notice(GFARM_MSG_UNFIXED, "file which failed in "
+		gflog_warning(GFARM_MSG_UNFIXED, "file which failed in "
 		    "the generation update is moved to "
 		    "/lost+found/%016llX%016llX-%s",
 		    (unsigned long long)fe->ino,
@@ -7418,7 +7418,7 @@ back_channel_server(void)
 				} else if (IS_CONNECTION_ERROR(rv)) {
 					gflog_error(GFARM_MSG_1002198,
 					    "back channel result: %s",
-					    gfarm_error_string(e));
+					    gfarm_error_string(rv));
 					break;
 				}
 				continue;

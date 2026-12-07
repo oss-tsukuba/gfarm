@@ -128,7 +128,7 @@ gfsd_is_readonly_mode(int i)
 	return (0);
 }
 
-/* 1: EROFS or ENOSPC */
+/* 1: EROFS or ENOSPC, errno is set */
 static int
 is_readonly(char *path)
 {
@@ -146,16 +146,17 @@ is_readonly(char *path)
 	if ((fd = creat(testfile, 0600)) != -1) {
 		close(fd);
 		unlink(testfile);
-	} else if (errno == EROFS || errno == ENOSPC)
-		ret = 1;
-	else {
+	} else if (errno == EROFS || errno == ENOSPC) {
 		save_errno = errno;
-		gflog_warning(GFARM_MSG_1003718, "is_readonly: %s",
-		    strerror(errno));
+		ret = 1;
+	} else {
+		save_errno = errno;
+		gflog_warning(GFARM_MSG_1003718, "is_readonly: %s: %s",
+		    testfile, strerror(errno));
 		ret = -1;
 	}
 	free(testfile);
-	if (ret == -1)
+	if (ret != 0)
 		errno = save_errno;
 	return (ret);
 }
@@ -234,6 +235,7 @@ gfsd_statfs_readonly(int i, gfarm_int32_t *bsizep,
 {
 	int err, readonly;
 	char *spool = gfarm_spool_root[i];
+	static int *unwritable = NULL; /* to log only when it changes */
 
 	assert(spool != NULL);
 	err = gfsd_statfs(spool, bsizep, blocksp, bfreep, bavailp,
@@ -259,13 +261,23 @@ gfsd_statfs_readonly(int i, gfarm_int32_t *bsizep,
 	 * Do not write to TEST_FILE (Do not call is_readonly())
 	 * when readonly_config_*_file_exists() is True.
 	 */
+	if (unwritable == NULL)
+		GFARM_CALLOC_ARRAY(unwritable, gfarm_spool_root_num);
 	readonly = is_readonly(spool);
 	if (readonly == -1)
 		return (errno);
 	else if (readonly) {
 		*bavailp = *bfreep = 0;
-		gflog_error(GFARM_MSG_1003715,
-		    "%s: read only file system", spool);
+		if (unwritable == NULL || !unwritable[i])
+			gflog_error(GFARM_MSG_1003715,
+			    "%s: cannot write, regarded as read only: %s",
+			    spool, strerror(errno));
+		if (unwritable != NULL)
+			unwritable[i] = 1;
+	} else if (unwritable != NULL && unwritable[i]) {
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "%s: can write again", spool);
+		unwritable[i] = 0;
 	}
 end:
 	*readonlyp = readonly;

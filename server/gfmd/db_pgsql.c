@@ -223,7 +223,7 @@ gfarm_pgsql_initialize(void)
 		    port <= 0 || port >= 65536) {
 			gflog_error(GFARM_MSG_1000421,
 			    "gfmd.conf: illegal value in "
-			    "postgresql_serverport (%s)",
+			    "postgresql_server_port (%s)",
 			    gfarm_postgresql_server_port);
 			return (GFARM_ERR_INVALID_ARGUMENT);
 		}
@@ -3276,7 +3276,7 @@ gfarm_pgsql_xattr_add(gfarm_uint64_t seqnum, struct db_xattr_arg *arg)
 	if (gfarm_get_metadb_replication_enabled() &&
 	    arg->xmlMode && e != GFARM_ERR_NO_ERROR) {
 		gflog_notice(GFARM_MSG_1004094, "%s: inum %lld attr %s value "
-		    "\'%*s\': %s", diag, (long long)arg->inum,
+		    "\'%.*s\': %s", diag, (long long)arg->inum,
 		    (char *)arg->attrname, (int)arg->size, (char *)arg->value,
 		    gfarm_error_string(e));
 		invalid_XML_value = 1;
@@ -3333,7 +3333,7 @@ gfarm_pgsql_xattr_modify(gfarm_uint64_t seqnum, struct db_xattr_arg *arg)
 	if (gfarm_get_metadb_replication_enabled() &&
 	    arg->xmlMode && e != GFARM_ERR_NO_ERROR) {
 		gflog_notice(GFARM_MSG_1004095, "%s: inum %lld attr %s value "
-		    "\'%*s\': %s", diag, (long long)arg->inum,
+		    "\'%.*s\': %s", diag, (long long)arg->inum,
 		    (char *)arg->attrname, (int)arg->size, (char *)arg->value,
 		    gfarm_error_string(e));
 		invalid_XML_value = 1;

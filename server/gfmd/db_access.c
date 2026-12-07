@@ -1805,9 +1805,10 @@ db_xattr_add(int xmlMode, gfarm_ino_t inum, char *attrname,
 	    attrname, value, size);
 
 	if (arg == NULL) {
-		gflog_debug(GFARM_MSG_1002041,
-			"db_xattr_arg_alloc() failed");
-		return (GFARM_ERR_NO_ERROR);
+		gflog_error(GFARM_MSG_1002041,
+		    "db_xattr_add(%lld, %s): no memory",
+		    (long long)inum, attrname);
+		return (GFARM_ERR_NO_MEMORY);
 	}
 	if (waitctx != NULL) {
 		if (gfarm_get_metadb_replication_enabled()) {
@@ -1838,9 +1839,10 @@ db_xattr_modify(int xmlMode, gfarm_ino_t inum, char *attrname,
 	    attrname, value, size);
 
 	if (arg == NULL) {
-		gflog_debug(GFARM_MSG_1002042,
-			"db_xattr_arg_alloc() failed");
-		return (GFARM_ERR_NO_ERROR);
+		gflog_error(GFARM_MSG_1002042,
+		    "db_xattr_modify(%lld, %s): no memory",
+		    (long long)inum, attrname);
+		return (GFARM_ERR_NO_MEMORY);
 	}
 	if (waitctx != NULL) {
 		if (gfarm_get_metadb_replication_enabled()) {
@@ -1866,9 +1868,10 @@ db_xattr_remove(int xmlMode, gfarm_ino_t inum, const char *attrname)
 	    attrname, NULL, 0);
 
 	if (arg == NULL) {
-		gflog_debug(GFARM_MSG_1002043,
-			"db_xattr_arg_alloc() failed");
-		return (GFARM_ERR_NO_ERROR);
+		gflog_error(GFARM_MSG_1002043,
+		    "db_xattr_remove(%lld, %s): no memory",
+		    (long long)inum, attrname);
+		return (GFARM_ERR_NO_MEMORY);
 	}
 	return (db_enter_sn((dbq_entry_func_t)ops->xattr_remove, arg));
 }
@@ -1880,9 +1883,10 @@ db_xattr_removeall(int xmlMode, gfarm_ino_t inum)
 		struct db_xattr_arg *arg = db_xattr_arg_alloc(xmlMode, inum,
 		    NULL, NULL, 0);
 		if (arg == NULL) {
-			gflog_debug(GFARM_MSG_1002044,
-				"db_xattr_arg_alloc() failed");
-			return (GFARM_ERR_NO_ERROR);
+			gflog_error(GFARM_MSG_1002044,
+			    "db_xattr_removeall(%lld): no memory",
+			    (long long)inum);
+			return (GFARM_ERR_NO_MEMORY);
 		}
 		return (db_enter_sn(
 			(dbq_entry_func_t)ops->xattr_removeall, arg));
@@ -1897,9 +1901,10 @@ db_xattr_get(int xmlMode, gfarm_ino_t inum, char *attrname,
 	struct db_xattr_arg *arg = db_xattr_arg_alloc(xmlMode, inum,
 	    attrname, NULL, 0);
 	if (arg == NULL) {
-		gflog_debug(GFARM_MSG_1002045,
-			"db_xattr_arg_alloc() failed");
-		return (GFARM_ERR_NO_ERROR);
+		gflog_error(GFARM_MSG_1002045,
+		    "db_xattr_get(%lld, %s): no memory",
+		    (long long)inum, attrname);
+		return (GFARM_ERR_NO_MEMORY);
 	}
 	arg->valuep = valuep;
 	arg->sizep = sizep;
@@ -1929,9 +1934,9 @@ db_xmlattr_find(gfarm_ino_t inum, const char *expr,
 
 	GFARM_MALLOC(arg);
 	if (arg == NULL) {
-		gflog_debug(GFARM_MSG_1002046,
-			"allocation of 'db_xmlattr_find_arg' failed");
-		return (GFARM_ERR_NO_ERROR);
+		gflog_error(GFARM_MSG_1002046,
+		    "db_xmlattr_find(%lld): no memory", (long long)inum);
+		return (GFARM_ERR_NO_MEMORY);
 	}
 	arg->inum = inum;
 	arg->expr = expr;
