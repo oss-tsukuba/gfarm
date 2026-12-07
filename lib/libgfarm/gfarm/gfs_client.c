@@ -626,7 +626,7 @@ gfsk_client_connection_alloc_and_auth(struct gfarm_eventqueue *q,
 
 	GFARM_MALLOC(gfs_server);
 	if (gfs_server == NULL) {
-		gflog_debug(GFARM_MSG_1001179,
+		gflog_debug(GFARM_MSG_1005949,
 			"allocation of 'gfs_server' failed: %s",
 			gfarm_error_string(GFARM_ERR_NO_MEMORY));
 		return (GFARM_ERR_NO_MEMORY);
@@ -634,7 +634,7 @@ gfsk_client_connection_alloc_and_auth(struct gfarm_eventqueue *q,
 	gfs_server->hostname = strdup(canonical_hostname);
 	if (gfs_server->hostname == NULL) {
 		free(gfs_server);
-		gflog_debug(GFARM_MSG_1001181,
+		gflog_debug(GFARM_MSG_1005950,
 			"allocation of 'gfs_server->hostname' failed: %s",
 			gfarm_error_string(GFARM_ERR_NO_MEMORY));
 		return (GFARM_ERR_NO_MEMORY);
@@ -657,7 +657,7 @@ gfsk_client_connection_alloc_and_auth(struct gfarm_eventqueue *q,
 			free(gfs_server->hostname);
 			free(gfs_server);
 			close(sock);
-			gflog_debug(GFARM_MSG_1001180,
+			gflog_debug(GFARM_MSG_1005951,
 				"gfp_xdr_new_socket() failed: %s",
 				gfarm_error_string(e));
 			return (e);
@@ -1075,7 +1075,7 @@ gfs_client_connection_enter_cache_tail(struct gfs_connection *gfs_server)
 	gfarm_error_t e;
 
 	if (gfs_client_connection_is_cached(gfs_server)) {
-		gflog_fatal(GFARM_MSG_1000068,
+		gflog_fatal(GFARM_MSG_1005952,
 		    "gfs_client_connection_enter_cache_tail: "
 		    "programming error");
 	}

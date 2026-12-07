@@ -115,7 +115,9 @@ This key name can be set per issuer.
 xoauth2_group_user specifies a group user ID for a given issuer and scope.
 Wildcards can be used for both issuer and scope.
 xoauth2_issuers specifies a list of trusted issuers.
-Failing to configure xoauth2_issuers will result in trusting all issuers, creating a security risk.
+xoauth2_issuers and xoauth2_aud are required.
+Since cyrus-sasl-xoauth2-idp 1.2.0, every authentication is refused if either of them is not set.
+In the previous versions, all issuers were trusted if xoauth2_issuers was not set, which was a security risk.
 </P>
 
 <P>
@@ -229,6 +231,11 @@ or in the file /tmp/jwt_user_u&lt;YOUR-UNIX-UID&gt;/token.jwt
 if the environment variable is not set.
 To prevent other users from reading this file,
 set the mode of the JWT file to 0600 or 0400 using the chmod(1) command.
+The file /tmp/jwt_user_u&lt;YOUR-UNIX-UID&gt;/token.jwt is ignored,
+unless its directory is owned by you or root,
+and is not writable by group or others.
+If the directory is created by mkdir(1) with umask 002,
+remove the write permission by "chmod go-w".
 <P>
 The <A HREF="https://github.com/oss-tsukuba/jwt-logon">jwt-logon</A> and <A HREF="https://github.com/oss-tsukuba/jwt-agent">jwt-agent</A> commands can be used
 to obtain a token and store the JWT in this file with the appropriate mode.

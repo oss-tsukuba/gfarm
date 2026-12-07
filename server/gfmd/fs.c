@@ -3760,7 +3760,7 @@ fhclose_write_resume(struct peer *peer, void *closure, int *suspendedp)
 	giant_lock();
 
 	if ((spool_host = peer_get_host(peer)) == NULL) {
-		gflog_debug(GFARM_MSG_1002263,
+		gflog_debug(GFARM_MSG_1005957,
 		    "%s: peer_get_host() failed", diag);
 		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 	} else if (!inode_is_file(arg->inode)) {
@@ -4230,7 +4230,7 @@ gfm_server_generation_updated_by_cookie(struct peer *peer, int from_client,
 
 	e = gfm_server_get_request(peer, diag, "li", &cookie, &result);
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_debug(GFARM_MSG_1002265, "%s request failed: %s",
+		gflog_debug(GFARM_MSG_1005958, "%s request failed: %s",
 		    diag, gfarm_error_string(e));
 		return (e);
 	}
@@ -4257,7 +4257,7 @@ gfm_server_generation_updated_by_cookie_v2_8(
 	    &size,
 	    &atime.tv_sec, &atime.tv_nsec, &mtime.tv_sec, &mtime.tv_nsec);
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_debug(GFARM_MSG_1002265, "%s request failed: %s",
+		gflog_debug(GFARM_MSG_1005959, "%s request failed: %s",
 		    diag, gfarm_error_string(e));
 		return (e);
 	}
@@ -4796,7 +4796,7 @@ gfm_server_replica_remove_by_file(struct peer *peer, int from_client, int skip)
 	} else if (!inode_is_file(inode)) {
 		e = inode_is_dir(inode) ? GFARM_ERR_IS_A_DIRECTORY :
 		    GFARM_ERR_OPERATION_NOT_SUPPORTED;
-		gflog_debug(GFARM_MSG_UNFIXED, "%s: inode %llu: %s", diag,
+		gflog_debug(GFARM_MSG_1005905, "%s: inode %llu: %s", diag,
 		    (long long)inode_get_number(inode),
 		    gfarm_error_string(e));
 	} else if ((host = host_lookup(hostname)) == NULL) {
@@ -5394,7 +5394,7 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 		gflog_debug(GFARM_MSG_1001973, "inode_get_gen() failed");
 		e = GFARM_ERR_NO_SUCH_OBJECT;
 	} else if (!inode_is_file(inode)) {
-		gflog_debug(GFARM_MSG_1001973, "%s: not a file", diag);
+		gflog_debug(GFARM_MSG_1005960, "%s: not a file", diag);
 		e = GFARM_ERR_OPERATION_NOT_SUPPORTED;
 	} else if (inode_is_opened_on(inode, spool_host)) {
 		/*
@@ -5410,7 +5410,7 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 		 * the replica may have the name of the previous generation,
 		 * see inode_generation_fhstat_result()
 		 */
-		gflog_notice(GFARM_MSG_UNFIXED, "%s: %lld:%lld on %s: "
+		gflog_notice(GFARM_MSG_1005906, "%s: %lld:%lld on %s: "
 		    "the gfsd will be asked about this replica, ignored",
 		    diag, (long long)inum, (long long)gen,
 		    host_name(spool_host));
@@ -5422,7 +5422,7 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 		 * in inode.c), and the gfsd compared the replica with the size
 		 * and the checksum of the previous content.
 		 */
-		gflog_notice(GFARM_MSG_UNFIXED, "%s: %lld:%lld on %s: "
+		gflog_notice(GFARM_MSG_1005943, "%s: %lld:%lld on %s: "
 		    "the file was modified during the replication, "
 		    "not regarded as corrupted",
 		    diag, (long long)inum, (long long)gen,
@@ -5501,7 +5501,7 @@ gfm_server_replica_add(struct peer *peer, int from_client, int skip)
 		 * the generation or the size of this replica may differ from
 		 * the metadata, see inode_generation_fhstat_result()
 		 */
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005907,
 		    "%lld:%lld on %s: the gfsd will be asked about "
 		    "this replica, leave it as it is",
 		    (long long)inum, (long long)gen, host_name(spool_host));
@@ -5513,7 +5513,7 @@ gfm_server_replica_add(struct peer *peer, int from_client, int skip)
 		 * see inode_replica_abandon_modified() and
 		 * inode_generation_fhstat_result()
 		 */
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005908,
 		    "%lld:%lld on %s: abandoned replica, "
 		    "let the gfsd move it to /lost+found",
 		    (long long)inum, (long long)gen, host_name(spool_host));

@@ -134,7 +134,7 @@ main(int argc, char **argv)
 	}
 	e = gfarm_config_read();
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_info(GFARM_MSG_UNFIXED, "%s: %s", program_name,
+		gflog_info(GFARM_MSG_1005972, "%s: %s", program_name,
 		    gfarm_error_string(e));
 	}
 	home = gfarm_get_local_homedir();

@@ -1134,7 +1134,7 @@ gfarm_ldap_generic_info_get_foreach_withattrs(
 			    !ops->gen_ops->validate(tmp_info)) {
 				/* invalid record */
 				entry_dn = ldap_get_dn(gfarm_ldap_server, e);
-				gflog_warning(GFARM_MSG_UNFIXED,
+				gflog_warning(GFARM_MSG_1005968,
 				    "ldap_search(%s): %s: invalid entry, "
 				    "ignored: %s", dn,
 				    entry_dn != NULL ? entry_dn : "(unknown)",
@@ -1612,7 +1612,7 @@ gfarm_ldap_user_auth_make_dn(void *vkey)
 		strlen(key->username) + strlen(key->auth_id_type) +
 		strlen(gfarm_ldap_base_dn) + 1);
 	if (dn == NULL) {
-		gflog_debug(GFARM_MSG_UNFIXED,
+		gflog_debug(GFARM_MSG_1005969,
 			"allocation of string 'dn' failed");
 		return (NULL);
 	}

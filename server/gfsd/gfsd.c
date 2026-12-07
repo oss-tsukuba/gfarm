@@ -1539,7 +1539,7 @@ replica_lock_for_writing(int local_fd, gfarm_ino_t ino, gfarm_uint64_t gen,
 		if (errno == EINTR)
 			continue;
 		/* not fatal, e.g. a file system which does not support it */
-		gflog_debug(GFARM_MSG_UNFIXED, "%s: %lld:%lld: flock: %s",
+		gflog_debug(GFARM_MSG_1005944, "%s: %lld:%lld: flock: %s",
 		    diag, (long long)ino, (long long)gen, strerror(errno));
 		break;
 	}
@@ -2601,7 +2601,7 @@ gfs_server_open_common(struct gfp_xdr *client, const char *diag,
 		 * it makes the client fail over the connection to gfmd.
 		 */
 		e = GFARM_ERR_TOO_MANY_OPEN_FILES;
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005937,
 		    "%s: fd %d exceeds the limit of gfsd (%d): %s",
 		    diag, (int)net_fd, file_table_size,
 		    gfarm_error_string(e));
@@ -2623,7 +2623,7 @@ gfs_server_open_common(struct gfp_xdr *client, const char *diag,
 
 			if ((e = reset_close_failure_take(ino)) !=
 			    GFARM_ERR_NO_ERROR) {
-				gflog_notice(GFARM_MSG_UNFIXED,
+				gflog_notice(GFARM_MSG_1005938,
 				    "%s: inode %lld:%lld: the close of this "
 				    "file at the reset of the process failed, "
 				    "what was written is not reflected: %s",
@@ -2832,7 +2832,7 @@ rename_opened_replica(struct file_entry *fe, gfarm_int64_t old_gen,
 		rv = rename(path, new);
 		save_errno = errno;
 		if (rv == 0)
-			gflog_notice(GFARM_MSG_UNFIXED,
+			gflog_notice(GFARM_MSG_1005939,
 			    "inode %llu:%llu: new generation %llu -> %llu: "
 			    "the replica was not renamed to generation %llu, "
 			    "renamed from generation %llu",
@@ -3231,7 +3231,7 @@ abandoned_to_lost_found(struct file_entry *fe)
 	    == GFARM_ERR_NO_ERROR ||
 	    register_to_lost_found(1, fd, fe->ino, fe->new_gen)
 	    == GFARM_ERR_NO_ERROR)
-		gflog_warning(GFARM_MSG_UNFIXED, "file which failed in "
+		gflog_warning(GFARM_MSG_1005940, "file which failed in "
 		    "the generation update is moved to "
 		    "/lost+found/%016llX%016llX-%s",
 		    (unsigned long long)fe->ino,
@@ -3261,7 +3261,7 @@ replica_lost_move_to_lost_found(gfarm_ino_t ino, gfarm_uint64_t gen,
 		return;
 	} else if (e == GFARM_ERR_FILE_BUSY) {
 		/* being written, or modified during the replication */
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005945,
 		    "%lld:%lld: the replica is different from the metadata, "
 		    "but the file is being written or was modified, "
 		    "not regarded as corrupted",
@@ -4719,7 +4719,7 @@ replication_src_cksum_error(gfarm_ino_t ino, gfarm_uint64_t gen,
 	 * but it is not corrupted.  gfmd may not know the writer.
 	 */
 	if (replica_is_being_written(local_fd)) {
-		gflog_notice(GFARM_MSG_UNFIXED,
+		gflog_notice(GFARM_MSG_1005946,
 		    "%lld:%lld: the replica is different from the checksum, "
 		    "but it is being written, not regarded as corrupted",
 		    (long long)ino, (long long)gen);
@@ -5508,7 +5508,7 @@ try_replication(struct gfp_xdr *conn, struct gfarm_hash_entry *q)
 #endif
 		} else if (pipe(p2c) == -1) {
 			dst_err = gfarm_errno_to_error(errno);
-			gflog_error(GFARM_MSG_1002185,
+			gflog_error(GFARM_MSG_1005963,
 				"%s: cannot create pipe: %s",
 				diag, strerror(errno));
 			close(c2p[0]);
@@ -6944,7 +6944,7 @@ replicator_stop(struct replication_queue_data *qd)
 	}
 
 	if (waitpid(qd->replicator->pid, &status, 0) == -1) {
-		gflog_warning(GFARM_MSG_1002303,
+		gflog_warning(GFARM_MSG_1005964,
 		    "replication: child %d: %s",
 		    (int)qd->replicator->pid,
 		    strerror(errno));

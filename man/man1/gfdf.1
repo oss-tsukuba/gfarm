@@ -1,13 +1,13 @@
 '\" t
 .\"     Title: gfdf
-.\"    Author: [FIXME: author] [see http://docbook.sf.net/el/author]
-.\" Generator: DocBook XSL Stylesheets v1.78.1 <http://docbook.sf.net/>
-.\"      Date: 14 Mar 2019
+.\"    Author: [FIXME: author] [see http://www.docbook.org/tdg5/en/html/author]
+.\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
+.\"      Date: 15 Nov 2026
 .\"    Manual: Gfarm
 .\"    Source: Gfarm
 .\"  Language: English
 .\"
-.TH "GFDF" "1" "14 Mar 2019" "Gfarm" "Gfarm"
+.TH "GFDF" "1" "15 Nov 2026" "Gfarm" "Gfarm"
 .\" -----------------------------------------------------------------
 .\" * Define some portability stuff
 .\" -----------------------------------------------------------------
@@ -53,6 +53,18 @@ Displays numbers in human readable format by adding a prefix multiplier symbol l
 Displays numbers in human readable format by adding a prefix multiplier symbol like "M" (mega)\&. Since this option uses powers of 1000, "M" means 1,000,000\&.
 .RE
 .PP
+\fB\-i\fR
+.RS 4
+Displays the number of inodes as well\&. Since the metadata server does not have this information,
+\fBgfdf\fR
+asks each filesystem node\&.
+.RE
+.PP
+\fB\-j\fR \fIconcurrency\fR
+.RS 4
+Specifies the number of filesystem nodes to ask at once, when the \-i or \-u option is specified\&. The default is 10\&.
+.RE
+.PP
 \fB\-n\fR
 .RS 4
 Displays hostnames of available Gfarm file system nodes\&.
@@ -66,6 +78,11 @@ Sort output in the reverse order\&.
 \fB\-S\fR
 .RS 4
 Sort output in the increasing order of the available disk capacity\&.
+.RE
+.PP
+\fB\-u\fR
+.RS 4
+Displays the current information by asking each filesystem node, instead of the information that the metadata server keeps\&.
 .RE
 .PP
 \fB\-P\fR \fIpath\fR
@@ -96,6 +113,10 @@ command\&. The read\-only filesystem nodes are internally treated as disk full n
 shows these read\-only filesystem nodes have no available capacity\&. With the \-R option,
 \fBgfdf\fR
 shows the real disk usage\&. The \-a option is not affected by this behavior, which shows the real disk usage always\&.
+.PP
+With the \-i or \-u option, the 1K\-blocks column shows the total size of the file system of each filesystem node, including the space reserved for the super\-user, as
+\fBdf\fR
+does\&. Without these options, it shows the sum of the Used and Avail columns, which does not include the reserved space, because the metadata server keeps only these two values\&. That is why the 1K\-blocks column with the \-i or \-u option may be larger than that without these options\&. The Use% column is the ratio to the sum of the Used and Avail columns in both cases\&.
 .SH "SEE ALSO"
 .PP
 \fBgfhost\fR(1),

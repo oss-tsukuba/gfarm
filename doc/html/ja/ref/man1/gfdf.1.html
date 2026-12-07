@@ -2,7 +2,7 @@
 <head>
 <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
 <title>gfdf</title>
-<meta name="generator" content="DocBook XSL Stylesheets V1.78.1">
+<meta name="generator" content="DocBook XSL Stylesheets Vsnapshot">
 </head>
 <body bgcolor="white" text="black" link="#0000FF" vlink="#840084" alink="#0000FF"><div class="refentry">
 <a name="gfdf.1"></a><div class="titlepage"></div>
@@ -31,12 +31,24 @@
 <dt><span class="term"><code class="option">-H</code></span></dt>
 <dd><p>数字を「M(メガ)」のような単位つきで読みやすく表示します。
 単位には10の累乗を用いますので、「M」は 1,000,000 を意味します。</p></dd>
+<dt><span class="term"><code class="option">-i</code></span></dt>
+<dd><p>inode 数も表示します。
+メタデータサーバはこの情報を保持していないため、
+<span class="command"><strong>gfdf</strong></span> は各ファイルシステムノードに
+問い合わせます。</p></dd>
+<dt><span class="term"><code class="option">-j</code> <em class="parameter"><code>並列度</code></em></span></dt>
+<dd><p>-i または -u オプションを指定した場合に、
+同時に問い合わせるファイルシステムノードの数を指定します。
+デフォールトは 10 です。</p></dd>
 <dt><span class="term"><code class="option">-n</code></span></dt>
 <dd><p>利用可能なファイルシステムノードのホスト名を表示します。</p></dd>
 <dt><span class="term"><code class="option">-r</code></span></dt>
 <dd><p>逆順に整列して出力します。</p></dd>
 <dt><span class="term"><code class="option">-S</code></span></dt>
 <dd><p>空き容量の順に整列して出力します。</p></dd>
+<dt><span class="term"><code class="option">-u</code></span></dt>
+<dd><p>メタデータサーバが保持している情報ではなく、
+各ファイルシステムノードに問い合わせた現在の情報を表示します。</p></dd>
 <dt><span class="term"><code class="option">-P</code> <em class="parameter"><code>パス名</code></em></span></dt>
 <dd><p>
 指定したパス名により特定のメタデータサーバを指定します．
@@ -65,6 +77,18 @@ Gfarmファイルシステム内部ではそれらのノードはディスクフ
 -R オプションを用いることにより、実際の空き容量を表示することができます。
 また、-a オプションによるファイルシステム全体の空き容量は、
 -R オプションをつけたときと同様に実際の空き容量が表示されます。
+</p>
+<p>
+-i または -u オプションを指定した場合、1K-blocks の欄には
+<span class="command"><strong>df</strong></span> と同様に、
+スーパーユーザ用の予約領域を含む、
+各ファイルシステムノードのファイルシステム全体の大きさが表示されます。
+これらのオプションを指定しない場合は、
+メタデータサーバが Used と Avail の値だけを保持しているため、
+予約領域を含まない Used と Avail の合計が表示されます。
+このため、-i または -u オプションを指定したときの 1K-blocks の値は、
+指定しないときの値より大きくなることがあります。
+Use% の欄は、どちらの場合も Used と Avail の合計に対する割合です。
 </p>
 </div>
 <div class="refsect1">

@@ -368,7 +368,7 @@ gfarmWaitWritable(int fd, int timeoutMsec)
 	    if (errno == EINTR || errno == EAGAIN)
 		continue;
 	    save_errno = errno;
-	    gflog_error(GFARM_MSG_1000639, "select: %s", strerror(errno));
+	    gflog_error(GFARM_MSG_1005956, "select: %s", strerror(errno));
 	    errno = save_errno;
 	}
 	return sel;

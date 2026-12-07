@@ -766,7 +766,7 @@ gfarm_errno_to_error(int eno)
 		    "errno %d:\"%s\" is converted to \"%s\"",
 		    eno, strerror(eno), gfarm_error_string(GFARM_ERR_UNKNOWN));
 #else /* __KERNEL__ */
-		gflog_notice(GFARM_MSG_1003551,
+		gflog_notice(GFARM_MSG_1005954,
 		    "errno %d: is converted to \"%s\"",
 		    eno, gfarm_error_string(GFARM_ERR_UNKNOWN));
 #endif /* __KERNEL__ */

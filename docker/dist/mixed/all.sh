@@ -60,6 +60,7 @@ mech_list: XOAUTH2 ANONYMOUS PLAIN
 xoauth2_scope: hpci
 xoauth2_aud: hpci
 xoauth2_user_claim: hpci.id
+xoauth2_issuers: https://keycloak:8443/auth/realms/HPCI
 EOF
 cat <<EOF | sudo tee $sasl_libdir/sasl2/gfarm-client.conf > /dev/null
 xoauth2_user_claim: hpci.id
