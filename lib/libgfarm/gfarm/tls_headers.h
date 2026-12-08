@@ -141,7 +141,10 @@ extern struct tls_test_ctx_struct *gfarm_ctxp;
 #define TLS_VERIFY_SELF_CERTIFICATE \
 	(gfarm_ctxp->tls_verify_self_certificate)
 
-/* the context of libgfarm, declared in context.h, which is not included */
+/*
+ * the context of libgfarm, declared in context.h, which is not included
+ * since its gfarm_ctxp conflicts with the above
+ */
 gfarm_error_t gfarm_context_init(void);
 
 #else /* !TLS_TEST */

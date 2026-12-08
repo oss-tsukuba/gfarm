@@ -3,6 +3,8 @@ Requirements:
 - Gfarm installed (make install at the top directory).  The tests run
   .libs/tls-test, which uses the installed libgfarm.
 - netstat command (net-tools package)
+- pkill command (procps package)
+- timeout command (coreutils package)
 - sudo
 
 How to test:

@@ -10,6 +10,8 @@
 #include "tls_funcs.h"
 #include "io_fd.h"
 
+static void set_libgfarm_network_timeout(int, int);
+
 #define tls_session_clear(ctx) \
 	tls_session_clear_ctx_for_reestablish(ctx)
 
@@ -849,11 +851,7 @@ main(int argc, char **argv)
 	SSL_load_error_strings();
 	SSL_library_init();
 
-	/*
-	 * the context of libgfarm, which gfp_xdr and gflog_auth_* use.
-	 * network_receive_timeout and network_send_timeout of libgfarm are
-	 * not set, i.e. no timeout for the exchange before the handshake.
-	 */
+	/* the context of libgfarm, which gfp_xdr and gflog_auth_* use */
 	if (gfarm_context_init() != GFARM_ERR_NO_ERROR) {
 		fprintf(stderr, "gfarm_context_init: no memory\n");
 		return (1);
@@ -861,6 +859,11 @@ main(int argc, char **argv)
 
 	if (prologue(argc, argv, &a_info) == 0) {
 		gfarm_error_t gerr = GFARM_ERR_UNKNOWN;
+
+		/* for the exchange before the TLS handshake by gfp_xdr */
+		set_libgfarm_network_timeout(
+		    gfarm_ctxp->network_receive_timeout,
+		    gfarm_ctxp->network_send_timeout);
 
 		gerr = tls_session_create_ctx(&tls_ctx,
 				(is_server == true) ?
@@ -882,4 +885,18 @@ main(int argc, char **argv)
 	}
 
 	return (ret);
+}
+
+/*
+ * gfarm_ctxp above is that of tls-test (tls_test_ctxp, see tls_headers.h).
+ * the following sets the context of libgfarm.
+ */
+#undef gfarm_ctxp
+#include "context.h"
+
+static void
+set_libgfarm_network_timeout(int receive_timeout, int send_timeout)
+{
+	gfarm_ctxp->network_receive_timeout = receive_timeout;
+	gfarm_ctxp->network_send_timeout = send_timeout;
 }
