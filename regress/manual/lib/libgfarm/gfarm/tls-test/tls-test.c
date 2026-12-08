@@ -1,5 +1,6 @@
 #include <netdb.h>
 #include <getopt.h>
+#include <poll.h>
 #include <gfarm/gfarm_config.h>
 
 #define IN_TLS_CORE
@@ -9,8 +10,6 @@
 #include "tls_instances.h"
 #include "tls_funcs.h"
 #include "io_fd.h"
-
-static void set_libgfarm_network_timeout(int, int);
 
 #define tls_session_clear(ctx) \
 	tls_session_clear_ctx_for_reestablish(ctx)
@@ -572,22 +571,73 @@ done:
 
 /*
  * tls_session_establish() exchanges the result before the TLS handshake
- * over a gfp_xdr connection.  Make it on a duplicate of the socket,
- * since gfp_xdr_free() closes the descriptor.
+ * over a gfp_xdr connection.
+ *
+ * The connection is not made by gfp_xdr_new_socket(), since its
+ * operations take the timeout from the context of libgfarm, which
+ * tls-test does not use, and close the socket at gfp_xdr_free().
+ * The following waits for the peer with network_receive_timeout of
+ * tls-test (--network_receive_timeout), and leaves the socket opened.
  */
+static int
+negotiation_read_timeout_op(struct gfarm_iobuffer *b,
+	void *cookie, int fd, void *data, int length)
+{
+	struct pollfd fds[1];
+	int rv, timeout = gfarm_ctxp->network_receive_timeout;
+
+	while (timeout > 0) {
+		fds[0].fd = fd;
+		fds[0].events = POLLIN;
+		rv = poll(fds, 1, timeout * 1000);
+		if (rv > 0)
+			break;
+		if (rv == 0) {
+			gfarm_iobuffer_set_error(b,
+			    GFARM_ERR_OPERATION_TIMED_OUT);
+			return (-1);
+		}
+		if (errno != EINTR && errno != EAGAIN) {
+			gfarm_iobuffer_set_error(b,
+			    gfarm_errno_to_error(errno));
+			return (-1);
+		}
+	}
+	return (gfarm_iobuffer_blocking_read_notimeout_fd_op(
+	    b, cookie, fd, data, length));
+}
+
+static gfarm_error_t
+negotiation_nop_op(void *cookie, int fd)
+{
+	return (GFARM_ERR_NO_ERROR);
+}
+
+static int
+negotiation_recv_is_ready_op(void *cookie)
+{
+	return (0);
+}
+
+static struct gfp_iobuffer_ops negotiation_iobuffer_ops = {
+	negotiation_nop_op,	/* close: the socket is used after this */
+	negotiation_nop_op,	/* shutdown */
+	negotiation_recv_is_ready_op,
+	negotiation_read_timeout_op,
+	gfarm_iobuffer_blocking_read_notimeout_fd_op,
+	gfarm_iobuffer_blocking_write_notimeout_socket_op,
+	gfarm_iobuffer_blocking_write_notimeout_socket_op
+};
+
 static gfarm_error_t
 establish_session(struct tls_session_ctx_struct *tls_ctx, int fd)
 {
 	gfarm_error_t e;
 	struct gfp_xdr *conn;
-	int xfd;
 
-	if ((xfd = dup(fd)) == -1)
-		return (gfarm_errno_to_error(errno));
-	if ((e = gfp_xdr_new_socket(xfd, &conn)) != GFARM_ERR_NO_ERROR) {
-		close(xfd);
+	if ((e = gfp_xdr_new(&negotiation_iobuffer_ops, NULL, fd,
+	    GFP_XDR_NEW_RECV|GFP_XDR_NEW_SEND, &conn)) != GFARM_ERR_NO_ERROR)
 		return (e);
-	}
 	e = tls_session_establish(tls_ctx, fd, conn, GFARM_ERR_NO_ERROR);
 	(void)gfp_xdr_free(conn);
 	return (e);
@@ -851,19 +901,8 @@ main(int argc, char **argv)
 	SSL_load_error_strings();
 	SSL_library_init();
 
-	/* the context of libgfarm, which gfp_xdr and gflog_auth_* use */
-	if (gfarm_context_init() != GFARM_ERR_NO_ERROR) {
-		fprintf(stderr, "gfarm_context_init: no memory\n");
-		return (1);
-	}
-
 	if (prologue(argc, argv, &a_info) == 0) {
 		gfarm_error_t gerr = GFARM_ERR_UNKNOWN;
-
-		/* for the exchange before the TLS handshake by gfp_xdr */
-		set_libgfarm_network_timeout(
-		    gfarm_ctxp->network_receive_timeout,
-		    gfarm_ctxp->network_send_timeout);
 
 		gerr = tls_session_create_ctx(&tls_ctx,
 				(is_server == true) ?
@@ -885,18 +924,4 @@ main(int argc, char **argv)
 	}
 
 	return (ret);
-}
-
-/*
- * gfarm_ctxp above is that of tls-test (tls_test_ctxp, see tls_headers.h).
- * the following sets the context of libgfarm.
- */
-#undef gfarm_ctxp
-#include "context.h"
-
-static void
-set_libgfarm_network_timeout(int receive_timeout, int send_timeout)
-{
-	gfarm_ctxp->network_receive_timeout = receive_timeout;
-	gfarm_ctxp->network_send_timeout = send_timeout;
 }

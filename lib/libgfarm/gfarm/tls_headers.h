@@ -103,8 +103,8 @@
 /*
  * tls-test has its own configuration, which the TLS functions in this
  * file and tls_funcs.h access as gfarm_ctxp.  Rename it, so that it does
- * not override gfarm_ctxp of libgfarm, which the functions in libgfarm
- * (e.g. gfp_xdr) use.
+ * not override gfarm_ctxp of libgfarm.  tls-test does not use the context
+ * of libgfarm (context.h).
  */
 #define gfarm_ctxp	tls_test_ctxp
 
@@ -140,12 +140,6 @@ extern struct tls_test_ctx_struct *gfarm_ctxp;
  */
 #define TLS_VERIFY_SELF_CERTIFICATE \
 	(gfarm_ctxp->tls_verify_self_certificate)
-
-/*
- * the context of libgfarm, declared in context.h, which is not included
- * since its gfarm_ctxp conflicts with the above
- */
-gfarm_error_t gfarm_context_init(void);
 
 #else /* !TLS_TEST */
 
