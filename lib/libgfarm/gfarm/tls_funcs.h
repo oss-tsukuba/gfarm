@@ -2731,7 +2731,7 @@ runtime_init:
 			}
 		}
 
-		if (need_self_cert) {
+		if (need_self_cert && TLS_VERIFY_SELF_CERTIFICATE) {
 			ret = tls_verify_self_certificate(ssl_ctx);
 			if (ret != GFARM_ERR_NO_ERROR)
 				goto bailout;

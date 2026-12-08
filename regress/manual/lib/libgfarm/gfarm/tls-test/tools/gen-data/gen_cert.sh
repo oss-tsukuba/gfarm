@@ -55,7 +55,7 @@ puts_error() {
 
 gen_root() {
     openssl req -passout pass:${PASS} -new -keyout ca.key -newkey rsa:2048 -out ca.csr \
-        -extensions v3_ca -subj "${SUBJ}" -config ${CONF}
+        -subj "${SUBJ}" -config ${CONF}
     if [ $? -ne 0 ]; then
         puts_error "openssl req: $?"
         return 1
@@ -86,7 +86,7 @@ gen_root() {
 
 gen_inter() {
     openssl req -passout pass:${PASS} -new -keyout ca.key -newkey rsa:2048 -out ca.csr \
-        -extensions v3_ca -subj "${SUBJ}" -config ${CONF}
+        -subj "${SUBJ}" -config ${CONF}
 
     if [ $? -ne 0 ]; then
         puts_error "openssl req: $?"
@@ -131,7 +131,7 @@ gen_server() {
         return 1
     fi
 
-    openssl req -new -key server.key -out server.csr -extensions usr_cert \
+    openssl req -new -key server.key -out server.csr \
         -subj "${SUBJ}" -config ${CONF}
     if [ $? -ne 0 ]; then
         puts_error "openssl req: $?"
@@ -159,7 +159,7 @@ gen_client() {
         return 1
     fi
 
-    openssl req -new -key client.key -out client.csr -extensions usr_cert \
+    openssl req -new -key client.key -out client.csr \
         -subj "${SUBJ}" -config ${CONF}
     if [ $? -ne 0 ]; then
         puts_error "openssl req: $?"

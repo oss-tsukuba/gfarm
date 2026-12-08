@@ -100,6 +100,14 @@
 #define LOG_VERBOSE_FUNC	(1<<1)
 #define LOG_VERBOSE_LINENO_FUNC	(LOG_VERBOSE_LINENO|LOG_VERBOSE_FUNC)
 
+/*
+ * tls-test has its own configuration, which the TLS functions in this
+ * file and tls_funcs.h access as gfarm_ctxp.  Rename it, so that it does
+ * not override gfarm_ctxp of libgfarm, which the functions in libgfarm
+ * (e.g. gfp_xdr) use.
+ */
+#define gfarm_ctxp	tls_test_ctxp
+
 struct tls_test_ctx_struct {
 	char *tls_cipher_suite;
 	char *tls_ca_certificate_path;
@@ -114,12 +122,27 @@ struct tls_test_ctx_struct {
 	int tls_security_level;
 	int network_receive_timeout;
 	int network_send_timeout;
+	int tls_proxy_certificate;	/* bool */
+	int log_tls_verbose;		/* bool */
+	int tls_verify_self_certificate; /* bool */
 };
 
 extern struct tls_test_ctx_struct *gfarm_ctxp;
 
 /* allow this value to be changed in tls_test */
 #define TLS_KEY_UPDATE_THRESH	(gfarm_ctxp->tls_key_update)
+
+/*
+ * allow tls_test to skip the verification of its own certificate,
+ * since many of its tests use a certificate which cannot be verified
+ * with the CA path of the side itself, to test the verification of
+ * the peer.
+ */
+#define TLS_VERIFY_SELF_CERTIFICATE \
+	(gfarm_ctxp->tls_verify_self_certificate)
+
+/* the context of libgfarm, declared in context.h, which is not included */
+gfarm_error_t gfarm_context_init(void);
 
 #else /* !TLS_TEST */
 
@@ -130,6 +153,8 @@ extern struct tls_test_ctx_struct *gfarm_ctxp;
  * cryptographic calculations
  */
 #define TLS_KEY_UPDATE_THRESH	(512 * 1024 * 1024)
+
+#define TLS_VERIFY_SELF_CERTIFICATE	1
 
 #endif /* !TLS_TEST */
 

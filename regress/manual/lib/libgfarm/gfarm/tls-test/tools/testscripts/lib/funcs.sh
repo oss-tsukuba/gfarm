@@ -285,6 +285,10 @@ wait_server(){
 }
 
 shutdown_server(){
+        # $1 is "sh -c", kill the server (tls-test) run by it, too.
+        # otherwise the server keeps listening, and the loop below
+        # does not end.
+        pkill -9 -P $1
         kill -9 $1
         while :
         do
