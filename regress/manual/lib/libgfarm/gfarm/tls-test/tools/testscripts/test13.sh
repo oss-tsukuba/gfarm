@@ -187,6 +187,10 @@ test_13_5() {
     #   --proxy_cert opt: o
     #   proxy cert file:  o (env variable)
     #   user cert file:   o
+    #
+    # the client tries the proxy certificate first (since a0919fa01),
+    # and the server, which does not accept a proxy certificate,
+    # refuses it.
 
     X509_USER_PROXY=${ENV_DIR}/A/client_under_root/client_cat_all.crt
     export X509_USER_PROXY
@@ -212,8 +216,7 @@ test_13_5() {
         --proxy_cert \
         --debug_level 1 \
         --mutual_authentication" \
-        ${debug_flag} \
-        "a TLS session established with end-entity certificate"
+        ${debug_flag}
 
     if [ $? -ne 0 ]; then
 	    fail_num=`expr ${fail_num} + 1`
@@ -229,6 +232,8 @@ test_13_6() {
     #   --proxy_cert opt: o
     #   proxy cert file:  o (env variable)
     #   user cert file:   o
+    #
+    # the client tries the proxy certificate first (since a0919fa01).
     X509_USER_PROXY=${ENV_DIR}/A/client_under_root/client_cat_all.crt
     export X509_USER_PROXY
 
@@ -255,7 +260,7 @@ test_13_6() {
         --debug_level 1 \
         --mutual_authentication" \
         ${debug_flag} \
-        "a TLS session established with end-entity certificate"
+        "a TLS session established with proxy certificate"
 
     if [ $? -ne 0 ]; then
 	    fail_num=`expr ${fail_num} + 1`

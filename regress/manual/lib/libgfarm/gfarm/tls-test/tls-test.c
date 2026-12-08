@@ -8,6 +8,9 @@
 #include "tls_headers.h"
 #include "tls_instances.h"
 #include "tls_funcs.h"
+#include "io_fd.h"
+
+static void set_libgfarm_network_timeout(int, int);
 
 #define tls_session_clear(ctx) \
 	tls_session_clear_ctx_for_reestablish(ctx)
@@ -42,7 +45,10 @@ static struct tls_test_ctx_struct ttcs = {
 	0,	/* No domain check. Mandatory to initialize properly 0 or 1 */
 	0,	/* security level 0, because tls_test generates 1024bit cert */
 	60,
-	60
+	60,
+	0,	/* tls_proxy_certificate */
+	0,	/* log_tls_verbose */
+	0	/* tls_verify_self_certificate: --verify_self_certificate */
 };
 struct tls_test_ctx_struct *gfarm_ctxp = &ttcs;
 
@@ -71,6 +77,7 @@ usage()
 		"\t--buf_size\n"
 		"\t--allow_no_crl\n"
 		"\t--proxy_cert\n"
+		"\t--verify_self_certificate\n"
 		"\t--debug_level\n");
 	return;
 }
@@ -160,6 +167,8 @@ getopt_arg_dump()
 {
 	fprintf(stderr, "is_server: %d\n", is_server);
 	fprintf(stderr, "is_proxy: %d\n", is_proxy);
+	fprintf(stderr, "verify_self_certificate: %d\n",
+		gfarm_ctxp->tls_verify_self_certificate);
 	fprintf(stderr, "address: '%s'\n", ipaddr);
 	fprintf(stderr, "portnum: '%s'\n", portnum);
 	fprintf(stderr, "tls_cipher_suite: '%s'\n",
@@ -230,6 +239,7 @@ prologue(int argc, char **argv, struct addrinfo **a_info)
 		{"buf_size", 1, NULL, 15},
 		{"allow_no_crl", 0, NULL, 16},
 		{"proxy_cert", 0, NULL, 17},
+		{"verify_self_certificate", 0, NULL, 18},
 		{NULL, 0, NULL, 0}
 	};
 
@@ -319,6 +329,10 @@ prologue(int argc, char **argv, struct addrinfo **a_info)
 			break;
 		case 17:
 			is_proxy = true;
+			gfarm_ctxp->tls_proxy_certificate = 1;
+			break;
+		case 18:
+			gfarm_ctxp->tls_verify_self_certificate = 1;
 			break;
 		case 's':
 			is_server = true;
@@ -372,6 +386,7 @@ prologue(int argc, char **argv, struct addrinfo **a_info)
 	if (debug_level > 0) {
 		gflog_set_priority_level(LOG_DEBUG);
 		(void)gflog_auth_set_verbose(100);
+		gfarm_ctxp->log_tls_verbose = 1;
 		if (debug_level > 1) {
 			(void)gflog_set_message_verbose(
 				LOG_VERBOSE_LINENO_FUNC);
@@ -555,6 +570,29 @@ done:
 	return (ret);
 }
 
+/*
+ * tls_session_establish() exchanges the result before the TLS handshake
+ * over a gfp_xdr connection.  Make it on a duplicate of the socket,
+ * since gfp_xdr_free() closes the descriptor.
+ */
+static gfarm_error_t
+establish_session(struct tls_session_ctx_struct *tls_ctx, int fd)
+{
+	gfarm_error_t e;
+	struct gfp_xdr *conn;
+	int xfd;
+
+	if ((xfd = dup(fd)) == -1)
+		return (gfarm_errno_to_error(errno));
+	if ((e = gfp_xdr_new_socket(xfd, &conn)) != GFARM_ERR_NO_ERROR) {
+		close(xfd);
+		return (e);
+	}
+	e = tls_session_establish(tls_ctx, fd, conn, GFARM_ERR_NO_ERROR);
+	(void)gfp_xdr_free(conn);
+	return (e);
+}
+
 static inline int
 run_server_process(struct tls_session_ctx_struct *tls_ctx, int socketfd)
 {
@@ -571,7 +609,7 @@ run_server_process(struct tls_session_ctx_struct *tls_ctx, int socketfd)
 					&clientaddr.ai_addrlen)) > -1) {
 			gfarm_error_t gerr = GFARM_ERR_UNKNOWN;
 
-			if ((gerr = tls_session_establish(tls_ctx,
+			if ((gerr = establish_session(tls_ctx,
 					acceptfd)) != GFARM_ERR_NO_ERROR) {
 				close(acceptfd);
 				gflog_tls_error(GFARM_MSG_1005978,
@@ -711,7 +749,7 @@ run_client_process(struct tls_session_ctx_struct *tls_ctx, int socketfd)
 	int ret = 4;
 	gfarm_error_t gerr = GFARM_ERR_UNKNOWN;
 
-	if ((gerr = tls_session_establish(tls_ctx, socketfd)) !=
+	if ((gerr = establish_session(tls_ctx, socketfd)) !=
 		GFARM_ERR_NO_ERROR) {
 		gflog_tls_error(GFARM_MSG_1005983,
 				"Can't establish an SSL "
@@ -813,8 +851,19 @@ main(int argc, char **argv)
 	SSL_load_error_strings();
 	SSL_library_init();
 
+	/* the context of libgfarm, which gfp_xdr and gflog_auth_* use */
+	if (gfarm_context_init() != GFARM_ERR_NO_ERROR) {
+		fprintf(stderr, "gfarm_context_init: no memory\n");
+		return (1);
+	}
+
 	if (prologue(argc, argv, &a_info) == 0) {
 		gfarm_error_t gerr = GFARM_ERR_UNKNOWN;
+
+		/* for the exchange before the TLS handshake by gfp_xdr */
+		set_libgfarm_network_timeout(
+		    gfarm_ctxp->network_receive_timeout,
+		    gfarm_ctxp->network_send_timeout);
 
 		gerr = tls_session_create_ctx(&tls_ctx,
 				(is_server == true) ?
@@ -836,4 +885,18 @@ main(int argc, char **argv)
 	}
 
 	return (ret);
+}
+
+/*
+ * gfarm_ctxp above is that of tls-test (tls_test_ctxp, see tls_headers.h).
+ * the following sets the context of libgfarm.
+ */
+#undef gfarm_ctxp
+#include "context.h"
+
+static void
+set_libgfarm_network_timeout(int receive_timeout, int send_timeout)
+{
+	gfarm_ctxp->network_receive_timeout = receive_timeout;
+	gfarm_ctxp->network_send_timeout = send_timeout;
 }

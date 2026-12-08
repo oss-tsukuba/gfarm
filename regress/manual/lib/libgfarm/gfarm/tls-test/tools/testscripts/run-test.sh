@@ -60,7 +60,8 @@ if [ ${exec_test_num} -ne 0 \
 	-a ${exec_test_num} -ne 10 \
 	-a ${exec_test_num} -ne 11 \
 	-a ${exec_test_num} -ne 12 \
-	-a ${exec_test_num} -ne 13 ]; then
+	-a ${exec_test_num} -ne 13 \
+	-a ${exec_test_num} -ne 14 ]; then
 		puts_error "wrong argument."
 		exit 1
 fi
@@ -242,6 +243,21 @@ if [ ${exec_test_num} -eq 0 -o ${exec_test_num} -eq 13 ]; then
 	if [ ${test13_fail_num} -ne 0 ]; then
 		fail_flag=1
 		total_fail_num=`expr ${total_fail_num} + ${test13_fail_num}`
+	fi
+fi
+
+# test 14
+if [ ${exec_test_num} -eq 0 -o ${exec_test_num} -eq 14 ]; then
+	if [ ${debug_flag} -eq 1 ]; then
+		${TOP_DIR}/test14.sh -d
+		test14_fail_num=$?
+	else
+		${TOP_DIR}/test14.sh
+		test14_fail_num=$?
+	fi
+	if [ ${test14_fail_num} -ne 0 ]; then
+		fail_flag=1
+		total_fail_num=`expr ${total_fail_num} + ${test14_fail_num}`
 	fi
 fi
 
