@@ -3097,6 +3097,8 @@ is_not_modified(struct gfp_xdr *client, gfarm_int32_t fd, const char *diag)
 	else if (st.st_size != fe->size || st.st_mtime != fe->mtime ||
 	    gfarm_stat_mtime_nsec(&st) != fe->mtimensec)
 		return (0);
+	else if (!fd_usable_to_gfmd) /* gfmd does not know `fd' any more */
+		e = GFARM_ERR_GFMD_FAILED_OVER;
 	else if ((e = gfm_client_compound_put_fd_request(fd, diag))
 	    != GFARM_ERR_NO_ERROR)
 		gflog_error(GFARM_MSG_1003776,
