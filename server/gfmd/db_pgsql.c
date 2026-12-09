@@ -438,7 +438,7 @@ pgsql_should_retry(PGresult *res)
 			PQreset(conn);
 			if (PQstatus(conn) == CONNECTION_OK)
 				break;
-			sleep(RETRY_INTERVAL);
+			gfarm_sleep(RETRY_INTERVAL);
 		}
 		/* XXX FIXME: one transaction may be lost in this case */
 		/*
