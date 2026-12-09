@@ -1642,16 +1642,18 @@ open_files:
 				free(bak);
 				goto error;
 			}
-			gflog_warning(GFARM_MSG_UNFIXED,
+			/*
+			 * no action is required: a slave gfmd receives
+			 * the rest of the journal from the master gfmd,
+			 * and a slave gfmd which is behind this master
+			 * gfmd is told to be resynchronized when it connects.
+			 */
+			gflog_notice(GFARM_MSG_UNFIXED,
 			    "%s: the journal file is older than DB "
 			    "(seqnum %llu < %llu), renamed to %s, "
-			    "and a new journal file is created.  "
-			    "the metadata of a slave gfmd which is behind "
-			    "seqnum %llu must be copied from the master gfmd "
-			    "by gfdump.postgresql",
+			    "and a new journal file is created",
 			    path, (unsigned long long)newest_seqnum,
-			    (unsigned long long)cur_seqnum, bak,
-			    (unsigned long long)cur_seqnum);
+			    (unsigned long long)cur_seqnum, bak);
 			free(bak);
 			cur_size = 0;
 			jf->size = 0;
