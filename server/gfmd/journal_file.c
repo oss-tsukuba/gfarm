@@ -1035,7 +1035,7 @@ static gfarm_error_t
 journal_find_rw_pos0(FILE *file, int has_writer, size_t file_size,
 	gfarm_uint64_t db_seqnum, off_t *rposp, gfarm_uint64_t *rlapp,
 	off_t *wposp, gfarm_uint64_t wlap, off_t *tailp,
-	gfarm_uint64_t *max_seqnump)
+	gfarm_uint64_t *max_seqnump, gfarm_uint64_t *newest_seqnump)
 {
 	gfarm_error_t e;
 	off_t pos = 0;
@@ -1048,6 +1048,8 @@ journal_find_rw_pos0(FILE *file, int has_writer, size_t file_size,
 	enum journal_operation ope = 0;
 	gfarm_uint64_t min_seqnum = GFARM_UINT64_MAX;
 	gfarm_uint64_t max_seqnum = GFARM_METADB_SERVER_SEQNUM_INVALID;
+	/* the newest transaction, even if it is older than 'db_seqnum' */
+	gfarm_uint64_t newest_seqnum = GFARM_METADB_SERVER_SEQNUM_INVALID;
 	gfarm_uint64_t seqnum = 0;
 	gfarm_uint64_t begin_seqnum = 0;
 	gfarm_uint64_t first_seqnum = 0, last_seqnum = 0;
@@ -1095,6 +1097,8 @@ journal_find_rw_pos0(FILE *file, int has_writer, size_t file_size,
 				first_end_pos = pos;
 			}
 			last_end_pos = pos;
+			if (newest_seqnum < seqnum)
+				newest_seqnum = seqnum;
 			if (max_seqnum < seqnum &&
 			    db_seqnum <= seqnum) {
 				max_seqnum = seqnum;
@@ -1201,6 +1205,8 @@ journal_find_rw_pos0(FILE *file, int has_writer, size_t file_size,
 	}
 	if (max_seqnump != NULL)
 		*max_seqnump = max_seqnum;
+	if (newest_seqnump != NULL)
+		*newest_seqnump = newest_seqnum;
 
 	return (GFARM_ERR_NO_ERROR);
 }
@@ -1209,7 +1215,7 @@ static gfarm_error_t
 journal_find_rw_pos(int rfd, int wfd, size_t file_size,
 	gfarm_uint64_t db_seqnum, off_t *rposp, gfarm_uint64_t *rlapp,
 	off_t *wposp, gfarm_uint64_t wlap, off_t *tailp,
-	gfarm_uint64_t *max_seqnump)
+	gfarm_uint64_t *max_seqnump, gfarm_uint64_t *newest_seqnump)
 {
 	gfarm_error_t e;
 	int duped_rfd;
@@ -1226,7 +1232,7 @@ journal_find_rw_pos(int rfd, int wfd, size_t file_size,
 	}
 
 	e = journal_find_rw_pos0(rf, wfd >= 0, file_size, db_seqnum, rposp,
-	    rlapp,  wposp, wlap, tailp, max_seqnump);
+	    rlapp,  wposp, wlap, tailp, max_seqnump, newest_seqnump);
 	fclose(rf);
 	if (e != GFARM_ERR_NO_ERROR)
 		return (e);
@@ -1485,6 +1491,7 @@ journal_file_open(const char *path, size_t max_size,
 	size_t cur_size = 0;
 	off_t rpos = 0, wpos = 0;
 	gfarm_uint64_t rlap = 0;
+	gfarm_uint64_t newest_seqnum = GFARM_METADB_SERVER_SEQNUM_INVALID;
 	off_t tail = 0;
 	struct journal_file *jf;
 	struct journal_file_reader *reader = NULL;
@@ -1553,6 +1560,7 @@ journal_file_open(const char *path, size_t max_size,
 	jf->max_size = (flags & GFARM_JOURNAL_RDONLY) != 0 ?
 		cur_size : max_size;
 
+open_files:
 	if ((flags & GFARM_JOURNAL_RDWR) != 0) {
 		gfarm_privilege_lock(diag);
 		wfd = open(path, O_CREAT|O_WRONLY, S_IRUSR|S_IWUSR);
@@ -1581,8 +1589,65 @@ journal_file_open(const char *path, size_t max_size,
 	if (cur_size > 0) {
 		if ((e = journal_find_rw_pos(rfd, wfd, cur_size,
 		    cur_seqnum, &rpos, &rlap, &wpos, JOURNAL_INITIAL_WLAP,
-		    &tail, &jf->initial_max_seqnum)) != GFARM_ERR_NO_ERROR)
+		    &tail, &jf->initial_max_seqnum, &newest_seqnum))
+		    != GFARM_ERR_NO_ERROR)
 			goto error;
+		/*
+		 * All the transactions in the journal file are older
+		 * than those in the DB, e.g. an old journal file was
+		 * restored.  The journal file would be broken, if new
+		 * records were written from its head leaving the old
+		 * records behind.  Since the DB has everything, start
+		 * with a new journal file, as gfdump.postgresql -r does.
+		 */
+		if ((flags & GFARM_JOURNAL_RDWR) != 0 &&
+		    cur_seqnum != GFARM_METADB_SERVER_SEQNUM_INVALID &&
+		    newest_seqnum != GFARM_METADB_SERVER_SEQNUM_INVALID &&
+		    newest_seqnum < cur_seqnum) {
+			char *bak;
+
+			/*
+			 * only gfmd reaches here.  a failure is fatal,
+			 * to log the reason in one message.
+			 */
+			close(rfd);
+			close(wfd);
+			rfd = wfd = -1;
+			GFARM_MALLOC_ARRAY(bak, strlen(path) + 4 + 1);
+			if (bak == NULL)
+				gflog_fatal(GFARM_MSG_UNFIXED,
+				    "%s: no memory to rename", path);
+			sprintf(bak, "%s.bak", path);
+			gfarm_privilege_lock(diag);
+			rv = rename(path, bak);
+			save_errno = errno;
+			gfarm_privilege_unlock(diag);
+			if (rv == -1)
+				gflog_fatal(GFARM_MSG_UNFIXED,
+				    "%s: the journal file is older than DB "
+				    "(seqnum %llu < %llu), "
+				    "but cannot be renamed to %s: %s",
+				    path, (unsigned long long)newest_seqnum,
+				    (unsigned long long)cur_seqnum, bak,
+				    strerror(save_errno));
+			/*
+			 * no action is required: a slave gfmd receives
+			 * the rest of the journal from the master gfmd,
+			 * and a slave gfmd which is behind this master
+			 * gfmd is told to be resynchronized when it connects.
+			 */
+			gflog_notice(GFARM_MSG_UNFIXED,
+			    "%s: the journal file is older than DB "
+			    "(seqnum %llu < %llu), renamed to %s, "
+			    "and a new journal file is created",
+			    path, (unsigned long long)newest_seqnum,
+			    (unsigned long long)cur_seqnum, bak);
+			free(bak);
+			cur_size = 0;
+			jf->size = 0;
+			jf->initial_max_seqnum = 0;
+			goto open_files;
+		}
 	} else {
 		if (wfd >= 0) {
 			if ((e = journal_write_file_header(wfd))
@@ -1693,7 +1758,7 @@ journal_file_reader_reopen_if_needed(struct journal_file *jf,
 
 	assert(*readerp == NULL || (*readerp)->xdr == NULL);
 	if ((e2 = journal_find_rw_pos(fd, -1, jf->tail, seqnum, &rpos,
-	    &rlap, &wpos, writer->lap, &tail, &jf->initial_max_seqnum))
+	    &rlap, &wpos, writer->lap, &tail, &jf->initial_max_seqnum, NULL))
 	    != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1003423,
 		    "journal_find_rw_pos: %s", gfarm_error_string(e2));
