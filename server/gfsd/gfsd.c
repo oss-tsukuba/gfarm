@@ -3070,15 +3070,23 @@ calc_digest(int fd,
 	return (e);
 }
 
+/*
+ * returns TRUE, only if it is sure that the file is not modified
+ * since it was opened, i.e. the local file is not changed, and gfmd
+ * tells that the checksum is still the same as that at the open.
+ * returns FALSE, if that is not known, e.g. gfmd cannot be asked due to
+ * a connection error.  otherwise a replica which is being modified
+ * would be regarded as corrupted.
+ */
 static int
 is_not_modified(struct gfp_xdr *client, gfarm_int32_t fd, const char *diag)
 {
 	struct stat st;
 	struct file_entry *fe;
-	int cksum_flags, ret = 1;
+	int cksum_flags, ret = 0;
 	char *cksum_type = NULL, tmp_cksum[GFM_PROTO_CKSUM_MAXLEN];
 	size_t cksum_len;
-	gfarm_error_t e;
+	gfarm_error_t e = GFARM_ERR_NO_ERROR;
 
 	if ((fe = file_table_entry(fd)) == NULL)
 		gflog_error(GFARM_MSG_1003774, "fd %d: %s", fd,
@@ -3089,6 +3097,8 @@ is_not_modified(struct gfp_xdr *client, gfarm_int32_t fd, const char *diag)
 	else if (st.st_size != fe->size || st.st_mtime != fe->mtime ||
 	    gfarm_stat_mtime_nsec(&st) != fe->mtimensec)
 		return (0);
+	else if (!fd_usable_to_gfmd) /* gfmd does not know `fd' any more */
+		e = GFARM_ERR_GFMD_FAILED_OVER;
 	else if ((e = gfm_client_compound_put_fd_request(fd, diag))
 	    != GFARM_ERR_NO_ERROR)
 		gflog_error(GFARM_MSG_1003776,
@@ -3112,9 +3122,22 @@ is_not_modified(struct gfp_xdr *client, gfarm_int32_t fd, const char *diag)
 		gflog_error(GFARM_MSG_1003780, "%s: compound_end: %s",
 		    diag, gfarm_error_string(e));
 	else if ((cksum_flags & (GFM_PROTO_CKSUM_GET_MAYBE_EXPIRED|
-	    GFM_PROTO_CKSUM_GET_EXPIRED)) != 0 || cksum_len == 0)
-		ret = 0;
+	    GFM_PROTO_CKSUM_GET_EXPIRED)) == 0 && cksum_len > 0 &&
+	    cksum_len == fe->md_strlen &&
+	    memcmp(tmp_cksum, fe->md_string, cksum_len) == 0)
+		ret = 1;
 	free(cksum_type);
+	if (e != GFARM_ERR_NO_ERROR && fe != NULL)
+		gflog_notice(GFARM_MSG_UNFIXED, "%s: %lld:%lld: "
+		    "the digest is different, but gfmd cannot be asked "
+		    "whether the file is modified, not regarded as corrupted",
+		    diag, (long long)fe->ino, (long long)fe->gen);
+	/*
+	 * do not leave the broken connection, which has a request
+	 * half done, otherwise this process exits due to that.
+	 */
+	if (IS_CONNECTION_ERROR(e))
+		reconnect_gfm_server_for_failover("is_not_modified");
 	return (ret);
 }
 
