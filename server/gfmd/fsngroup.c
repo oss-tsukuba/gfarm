@@ -343,7 +343,7 @@ gfm_server_fsngroup_get_all(
 			e = gfp_xdr_send(client, "ss",
 				t[i].hostname, t[i].fsngroupname);
 			if (e != GFARM_ERR_NO_ERROR) {
-				gflog_warning(GFARM_MSG_1004055,
+				gflog_notice(GFARM_MSG_1004055,
 				    "%s@%s: %s: gfp_xdr_send() failed: %s",
 				    peer_get_username(peer),
 				    peer_get_hostname(peer),

@@ -104,7 +104,7 @@ reconnect_to_ldap_server()
 	gfarm_error_t error;
 	int i, wait_msec = LDAP_RECONNECT_WAIT_MIN_MSEC;
 
-	gflog_warning(GFARM_MSG_1000726, "reconnect");
+	gflog_notice(GFARM_MSG_1000726, "reconnect");
 	error = gfarm_ldap_terminate();
 	if (error != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1002115,

@@ -118,7 +118,7 @@ gfm_server_protocol_extension_default(struct peer *peer,
 	gfarm_int32_t last_sync_request,
 	gfarm_int32_t *requestp, gfarm_error_t *on_errorp)
 {
-	gflog_warning(GFARM_MSG_1000181, "unknown request: %d", request);
+	gflog_notice(GFARM_MSG_1000181, "unknown request: %d", request);
 	gflog_info(GFARM_MSG_1005215, "last request: %d", last_sync_request);
 	peer_record_protocol_error(peer);
 	return (GFARM_ERR_PROTOCOL);
@@ -959,7 +959,7 @@ resuming_thread(void *arg)
 	} else { /* maybe inside COMPOUND, maybe not */
 		e = gfp_xdr_flush(peer_get_conn(peer));
 		if (e != GFARM_ERR_NO_ERROR) {
-			gflog_warning(GFARM_MSG_1004004, "protocol flush: %s",
+			gflog_notice(GFARM_MSG_1004004, "protocol flush: %s",
 			    gfarm_error_string(e));
 			peer_record_protocol_error(peer);
 

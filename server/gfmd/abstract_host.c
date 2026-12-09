@@ -257,7 +257,7 @@ abstract_host_is_unresponsive(struct abstract_host *host, gfarm_int64_t now,
 		host->busy_time = 0;
 	else if (host->busy_time != 0 &&
 	    now > host->busy_time + gfarm_metadb_heartbeat_interval) {
-		gflog_warning(GFARM_MSG_1002213,
+		gflog_debug(GFARM_MSG_1002213,
 		    "host %s: too long busy since %lld",
 		    abstract_host_get_name(host), (long long)host->busy_time);
 		unresponsive = 1;
@@ -661,7 +661,7 @@ abstract_host_peer_busy(struct abstract_host *host, const char *diag)
 	abstract_host_mutex_unlock(host, diag);
 
 	if (unresponsive_peer != NULL) {
-		gflog_error(GFARM_MSG_1002774,
+		gflog_warning(GFARM_MSG_1002774,
 		    "%s(%s): disconnecting: busy at sending",
 		    back_channel_type_name(unresponsive_peer),
 		    abstract_host_get_name(host));
@@ -693,7 +693,7 @@ abstract_host_check_busy(struct abstract_host *host, gfarm_int64_t now,
 	abstract_host_mutex_unlock(host, diag);
 
 	if (unresponsive_peer != NULL) {
-		gflog_error(GFARM_MSG_1002775,
+		gflog_warning(GFARM_MSG_1002775,
 		    "%s(%s): disconnecting: busy during queue scan",
 		    back_channel_type_name(unresponsive_peer),
 		    abstract_host_get_name(host));
@@ -903,7 +903,7 @@ gfm_server_channel_main(void *arg,
 				    back_channel_type_name(peer),
 				    abstract_host_get_name(host));
 			} else {
-				gflog_error(GFARM_MSG_1002785,
+				gflog_notice(GFARM_MSG_1002785,
 				    "%s(%s): "
 				    "request error, reset: %s",
 				     back_channel_type_name(peer),

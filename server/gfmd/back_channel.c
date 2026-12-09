@@ -1115,12 +1115,12 @@ gfm_server_switch_back_channel_common(struct peer *peer, int from_client,
 		gflog_debug(GFARM_MSG_1000404, "gfp_xdr_flush_notimeout");
 	e2 = gfp_xdr_flush_notimeout(peer_get_conn(peer));
 	if (e2 != GFARM_ERR_NO_ERROR)
-		gflog_warning(GFARM_MSG_1000405,
+		gflog_notice(GFARM_MSG_1000405,
 		    "%s: protocol flush: %s",
 		    diag, gfarm_error_string(e2));
 	else if (e == GFARM_ERR_NO_ERROR) {
 		if (host_is_up(host)) /* throw away old connetion */ {
-			gflog_warning(GFARM_MSG_1002440,
+			gflog_notice(GFARM_MSG_1002440,
 			    "back_channel(%s): switching to new connection",
 			    host_name(host));
 			host_disconnect_request(host, NULL);
