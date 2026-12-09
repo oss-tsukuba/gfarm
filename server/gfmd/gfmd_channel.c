@@ -1270,9 +1270,12 @@ gfmdc_connect(void)
 		    service_user, &gfm_server, NULL, pwd, 1);
 		if (e == GFARM_ERR_NO_ERROR)
 			break;
-		/* a connection error is retried, e.g. the master is down */
+		/*
+		 * a connection error is retried, e.g. the master is down.
+		 * GFARM_ERR_PROTOCOL is not included, since it may be a bug.
+		 */
 		gflog_message(GFARM_MSG_1002993,
-		    IS_CONNECTION_ERROR(e) ? LOG_NOTICE : LOG_ERR,
+		    IS_RETRIABLE_ERROR(e) ? LOG_NOTICE : LOG_ERR,
 		    __FILE__, __LINE__, __func__,
 		    "gfmd_channel(%s) : %s",
 		    hostname, gfarm_error_string(e));

@@ -4,6 +4,7 @@
 
 #include <assert.h>
 #include <stdarg.h>
+#include <syslog.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <string.h>
@@ -903,7 +904,14 @@ gfm_server_channel_main(void *arg,
 				    back_channel_type_name(peer),
 				    abstract_host_get_name(host));
 			} else {
-				gflog_notice(GFARM_MSG_1002785,
+				/*
+				 * the peer reconnects.
+				 * GFARM_ERR_PROTOCOL may be a bug.
+				 */
+				gflog_message(GFARM_MSG_1002785,
+				    e == GFARM_ERR_PROTOCOL ?
+				    LOG_ERR : LOG_NOTICE,
+				    __FILE__, __LINE__, __func__,
 				    "%s(%s): "
 				    "request error, reset: %s",
 				     back_channel_type_name(peer),
