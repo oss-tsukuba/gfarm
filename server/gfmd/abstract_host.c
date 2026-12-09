@@ -246,9 +246,10 @@ abstract_host_is_up(struct abstract_host *h)
  * LOCKS: nothing
  * SLEEPS: no
  */
+/* *busy_secp: how long the host is busy, when this returns true */
 static int
 abstract_host_is_unresponsive(struct abstract_host *host, gfarm_int64_t now,
-	const char *diag)
+	gfarm_int64_t *busy_secp, const char *diag)
 {
 	int unresponsive = 0;
 
@@ -258,9 +259,7 @@ abstract_host_is_unresponsive(struct abstract_host *host, gfarm_int64_t now,
 		host->busy_time = 0;
 	else if (host->busy_time != 0 &&
 	    now > host->busy_time + gfarm_metadb_heartbeat_interval) {
-		gflog_info(GFARM_MSG_1002213,
-		    "host %s: too long busy since %lld",
-		    abstract_host_get_name(host), (long long)host->busy_time);
+		*busy_secp = now - host->busy_time;
 		unresponsive = 1;
 	}
 
@@ -651,21 +650,24 @@ static void
 abstract_host_peer_busy(struct abstract_host *host, const char *diag)
 {
 	struct peer *unresponsive_peer = NULL;
+	gfarm_int64_t busy_sec = 0;
 
 	abstract_host_mutex_lock(host, diag);
 	if (!host->is_active || host->invalid)
 		;
 	else if (host->busy_time == 0)
 		host->busy_time = time(NULL);
-	else if (abstract_host_is_unresponsive(host, time(NULL), diag))
+	else if (abstract_host_is_unresponsive(host, time(NULL), &busy_sec,
+	    diag))
 		unresponsive_peer = host->peer;
 	abstract_host_mutex_unlock(host, diag);
 
 	if (unresponsive_peer != NULL) {
-		gflog_warning(GFARM_MSG_1002774,
-		    "%s(%s): disconnecting: busy at sending",
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s(%s): disconnecting: busy at sending "
+		    "for %lld seconds",
 		    back_channel_type_name(unresponsive_peer),
-		    abstract_host_get_name(host));
+		    abstract_host_get_name(host), (long long)busy_sec);
 		abstract_host_disconnect_request(host, unresponsive_peer,
 		    diag);
 	}
@@ -683,21 +685,23 @@ abstract_host_check_busy(struct abstract_host *host, gfarm_int64_t now,
 {
 	int busy = 0;
 	struct peer *unresponsive_peer = NULL;
+	gfarm_int64_t busy_sec = 0;
 
 	abstract_host_mutex_lock(host, diag);
 
 	if (!host->is_active || host->invalid)
 		busy = 1;
-	else if (abstract_host_is_unresponsive(host, now, diag))
+	else if (abstract_host_is_unresponsive(host, now, &busy_sec, diag))
 		unresponsive_peer = host->peer;
 
 	abstract_host_mutex_unlock(host, diag);
 
 	if (unresponsive_peer != NULL) {
-		gflog_warning(GFARM_MSG_1002775,
-		    "%s(%s): disconnecting: busy during queue scan",
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s(%s): disconnecting: busy during queue scan "
+		    "for %lld seconds",
 		    back_channel_type_name(unresponsive_peer),
-		    abstract_host_get_name(host));
+		    abstract_host_get_name(host), (long long)busy_sec);
 		abstract_host_disconnect_request(host, unresponsive_peer,
 		    diag);
 	}

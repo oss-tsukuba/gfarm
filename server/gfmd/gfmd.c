@@ -1819,6 +1819,20 @@ gfmd_modules_init_default(int table_size)
 		db_journal_apply_init();
 		e = db_journal_init(mdhost_master_disconnect_request);
 		if (gfarm_backend_db_type != GFARM_BACKEND_DB_TYPE_NONE) {
+			/*
+			 * the journal file does not have the records just
+			 * after the seqnum of the DB (see [1003421])
+			 */
+			if (e == GFARM_ERR_EXPIRED)
+				gflog_fatal(GFARM_MSG_UNFIXED, "%s: %s: "
+				    "seqnum mismatch between DB (seqnum %llu) "
+				    "and the journal file, "
+				    "the metadata must be restored, "
+				    "e.g. copied from another gfmd "
+				    "by gfdump.postgresql",
+				    diag, gfarm_error_string(e),
+				    (unsigned long long)
+				    db_journal_get_current_seqnum());
 			if (e != GFARM_ERR_NO_ERROR)
 				gflog_fatal(GFARM_MSG_1004754, "%s: %s",
 					diag, gfarm_error_string(e));

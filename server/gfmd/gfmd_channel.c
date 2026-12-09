@@ -931,9 +931,19 @@ gfmdc_server_journal_ready_to_recv(struct mdhost *mh, struct peer *peer,
 			}
 		} else {
 			mdhost_set_seqnum_state_by_error(mh, e);
-			gflog_error(GFARM_MSG_1002981,
-			    "gfmd_channel(%s) : %s",
-			    host, gfarm_error_string(e));
+			if (e == GFARM_ERR_EXPIRED)
+				gflog_error(GFARM_MSG_UNFIXED,
+				    "gfmd_channel(%s) : %s: the journal "
+				    "records which the slave gfmd needs are "
+				    "not in the journal file any more, "
+				    "the metadata of the slave gfmd must be "
+				    "copied from the master gfmd "
+				    "by gfdump.postgresql",
+				    host, gfarm_error_string(e));
+			else
+				gflog_error(GFARM_MSG_1002981,
+				    "gfmd_channel(%s) : %s",
+				    host, gfarm_error_string(e));
 		}
 		/*
 		 * if reader is already expired,
@@ -996,7 +1006,7 @@ gfmdc_client_journal_ready_to_recv_result(void *p, void *arg, size_t size)
 
 	if ((e = gfmdc_client_recv_result(peer, mh, size, diag, ""))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1002982, "%s: %s",
+		gflog_info(GFARM_MSG_1002982, "%s: %s",
 		    mdhost_get_name(mh), gfarm_error_string(e));
 	gfmdc_client_journal_ready_to_recv_notify(arg, e, diag);
 	return (e);
@@ -1066,7 +1076,7 @@ gfmdc_client_journal_ready_to_recv(struct mdhost *mh, struct peer *peer)
 	gfarm_mutex_unlock(&ji.mutex, diag, JOURNAL_READY_TO_RECV_MUTEX_DIAG);
 	e = ji.error;
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_1003425,
+		gflog_info(GFARM_MSG_1003425,
 		    "%s: %s", mdhost_get_name(mh), gfarm_error_string(e));
 	}
 
@@ -1364,6 +1374,25 @@ gfmdc_connect(void)
 	}
 	if ((e = gfmdc_client_journal_ready_to_recv(rhost, peer))
 	    != GFARM_ERR_NO_ERROR) {
+		/*
+		 * GFARM_ERR_EXPIRED here is not that of an authentication,
+		 * but the reply to GFM_PROTO_JOURNAL_READY_TO_RECV.
+		 * terminate here as gfmdc_connect_thread() does for
+		 * an error which is not a connection error,
+		 * to log the reason and the required action at once.
+		 */
+		if (e == GFARM_ERR_EXPIRED) {
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "gfmd_channel(%s) : give up to connect to "
+			    "the master gfmd: %s: the journal records "
+			    "which this gfmd needs are not in the journal "
+			    "file of the master gfmd any more, "
+			    "the metadata of this gfmd must be copied "
+			    "from the master gfmd by gfdump.postgresql",
+			    hostname, gfarm_error_string(e));
+			gfmd_terminate(diag);
+			/* NOTREACHED */
+		}
 		gflog_error(GFARM_MSG_1003429,
 		    "gfmd_channel(%s) : %s",
 		    hostname, gfarm_error_string(e));
