@@ -258,7 +258,7 @@ abstract_host_is_unresponsive(struct abstract_host *host, gfarm_int64_t now,
 		host->busy_time = 0;
 	else if (host->busy_time != 0 &&
 	    now > host->busy_time + gfarm_metadb_heartbeat_interval) {
-		gflog_debug(GFARM_MSG_1002213,
+		gflog_info(GFARM_MSG_1002213,
 		    "host %s: too long busy since %lld",
 		    abstract_host_get_name(host), (long long)host->busy_time);
 		unresponsive = 1;
