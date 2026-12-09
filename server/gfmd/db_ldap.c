@@ -790,7 +790,7 @@ gfarm_ldap_generic_info_add(
 
 	dn = ops->make_dn(key);
 	if (dn == NULL) {
-		gflog_debug(GFARM_MSG_1002119, "make_dn() failed: %s",
+		gflog_error(GFARM_MSG_1002119, "make_dn() failed: %s",
 			gfarm_error_string(GFARM_ERR_NO_MEMORY));
 		return (GFARM_ERR_NO_MEMORY);
 	}
@@ -808,7 +808,8 @@ retry:
 		break;
 	case LDAP_ALREADY_EXISTS:
 		error = GFARM_ERR_ALREADY_EXISTS;
-		gflog_debug(GFARM_MSG_1002120, "entry already exists");
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "ldap_add_s(%s): entry already exists", dn);
 		break;
 	default:
 		gflog_error(GFARM_MSG_1000756,
@@ -831,7 +832,7 @@ gfarm_ldap_generic_info_modify(
 
 	dn = ops->make_dn(key);
 	if (dn == NULL) {
-		gflog_debug(GFARM_MSG_1002121, "make_dn() failed: %s",
+		gflog_error(GFARM_MSG_1002121, "make_dn() failed: %s",
 			gfarm_error_string(GFARM_ERR_NO_MEMORY));
 		return (GFARM_ERR_NO_MEMORY);
 	}
@@ -848,13 +849,13 @@ retry:
 			goto retry;
 		break;
 	case LDAP_NO_SUCH_OBJECT:
-		gflog_debug(GFARM_MSG_1002122,
+		gflog_error(GFARM_MSG_1002122,
 			"ldap_modify_s(%s) failed: %s", dn,
 			gfarm_error_string(GFARM_ERR_NO_SUCH_OBJECT));
 		error = GFARM_ERR_NO_SUCH_OBJECT;
 		break;
 	case LDAP_ALREADY_EXISTS:
-		gflog_debug(GFARM_MSG_1002123,
+		gflog_error(GFARM_MSG_1002123,
 			"ldap_modify_s(%s) failed: %s", dn,
 			gfarm_error_string(GFARM_ERR_ALREADY_EXISTS));
 		error = GFARM_ERR_ALREADY_EXISTS;
@@ -879,7 +880,7 @@ gfarm_ldap_generic_info_remove(
 
 	dn = ops->make_dn(key);
 	if (dn == NULL) {
-		gflog_debug(GFARM_MSG_1002124, "make_dn() failed: %s",
+		gflog_error(GFARM_MSG_1002124, "make_dn() failed: %s",
 			gfarm_error_string(GFARM_ERR_NO_MEMORY));
 		return (GFARM_ERR_NO_MEMORY);
 	}
@@ -3132,7 +3133,7 @@ gfarm_ldap_db_xattr_set_field(void *vinfo, char *attribute, char **vals)
 		} else {
 			info->attrvalue = malloc(info->attrsize);
 			if (info->attrvalue == NULL) {
-				gflog_debug(GFARM_MSG_1002512,
+				gflog_error(GFARM_MSG_1002512,
 				    "failed to allocate %d bytes xattr value",
 				    info->attrsize);
 				info->attrsize = 0;
@@ -3269,8 +3270,10 @@ gfarm_ldap_xattr_get(gfarm_uint64_t seqnum, struct db_xattr_arg *arg)
 		goto quit;
 	} else if ((rv != LDAP_SUCCESS) || (res == NULL)) {
 		e = GFARM_ERR_UNKNOWN;
-		gflog_debug(GFARM_MSG_1002139,
-			"unknown error occurred in ldap_search_st()");
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "ldap_search_st() for xattr %s of inode %lld: %s",
+		    arg->attrname, (long long)arg->inum,
+		    ldap_err2string(rv));
 		goto quit;
 	}
 
@@ -3283,7 +3286,7 @@ gfarm_ldap_xattr_get(gfarm_uint64_t seqnum, struct db_xattr_arg *arg)
 	} else if (cnt != 2) {
 		/* NOTE: res must have a valid message and a NULL message */
 		e =  GFARM_ERR_UNKNOWN;
-		gflog_debug(GFARM_MSG_1002141,
+		gflog_error(GFARM_MSG_1002141,
 			"ldap_count_messages() != 2");
 	} else if ((m = ldap_first_message(gfarm_ldap_server, res)) == NULL) {
 		e = GFARM_ERR_UNKNOWN;
@@ -3313,7 +3316,7 @@ gfarm_ldap_xattr_get(gfarm_uint64_t seqnum, struct db_xattr_arg *arg)
 				*arg->valuep = NULL;
 		} else {
 			e = GFARM_ERR_UNKNOWN;
-			gflog_debug(GFARM_MSG_1002143,
+			gflog_error(GFARM_MSG_1002143,
 				"unknown error occurred when "
 				"getting first ldap message");
 		}

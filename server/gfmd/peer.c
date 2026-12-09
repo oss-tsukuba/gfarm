@@ -1403,8 +1403,10 @@ peer_set_host(struct peer *peer, char *hostname)
 			return (GFARM_ERR_NO_ERROR);
 		}
 		if ((h = host_lookup(hostname)) == NULL) {
-			gflog_debug(GFARM_MSG_1002769,
-				"host %s does not exist", hostname);
+			gflog_warning(GFARM_MSG_1002769,
+				"host %s is not registered, "
+				"register it by gfhost -c "
+				"or fix the hostname of the gfsd", hostname);
 			return (GFARM_ERR_UNKNOWN_HOST);
 		}
 		peer->host = host_to_abstract_host(h);
@@ -1416,8 +1418,10 @@ peer_set_host(struct peer *peer, char *hostname)
 			return (GFARM_ERR_NO_ERROR);
 		}
 		if ((m = mdhost_lookup(hostname)) == NULL) {
-			gflog_debug(GFARM_MSG_1002771,
-				"metadata-host %s does not exist", hostname);
+			gflog_warning(GFARM_MSG_1002771,
+				"metadata-host %s is not registered, "
+				"register it by gfmdhost -c "
+				"or fix the hostname of the gfmd", hostname);
 			return (GFARM_ERR_UNKNOWN_HOST);
 		}
 		peer->host = mdhost_to_abstract_host(m);

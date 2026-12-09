@@ -862,7 +862,14 @@ connect_gfm_server0(int n_config_vars, void **config_vars, const char *diag)
 		    gfarm_ctxp->metadb_server_port, GFSD_USERNAME,
 		    &gfm_server, listen_addrname);
 		if (e != GFARM_ERR_NO_ERROR) {
-			gflog_reduced_notice(GFARM_MSG_1004101, &connlog,
+			/*
+			 * warning, if it is not a connection error,
+			 * e.g. an authentication or configuration error
+			 * which needs an action by an administrator
+			 */
+			gflog_reduced_message(GFARM_MSG_1004101,
+			    IS_CONNECTION_ERROR(e) ? LOG_NOTICE : LOG_WARNING,
+			    __FILE__, __LINE__, __func__, &connlog,
 			    "%s: connecting to gfmd at %s:%d failed, "
 			    "sleep %d sec: %s", diag,
 			    gfarm_ctxp->metadb_server_name,
@@ -2681,7 +2688,8 @@ gfs_server_open_common(struct gfp_xdr *client, const char *diag,
 				}
 				if (e == GFARM_ERR_NO_ERROR) {
 					gflog_info(GFARM_MSG_1000480,
-					    "invalid metadata deleted: "
+					    "local replica file is missing, "
+					    "replica entry deleted: "
 					    "ino %lld, gen %lld",
 					    (long long)ino, (long long)gen);
 					/*
@@ -4892,10 +4900,16 @@ finish:
 		    md_ctx != NULL && cksum_len > 0 &&
 		    (cksum_len != md_strlen ||
 		     memcmp(cksum, md_string, md_strlen) != 0)) {
-			(void)replication_src_cksum_error(
-			    ino, gen, local_fd, sent);
-			/* maybe no problem, if modified after cksum set */
-			gflog_info(GFARM_MSG_1004152, "%s: %lld:%lld: "
+			/*
+			 * warning, if the replica is really corrupted
+			 * and moved to /lost+found.
+			 * otherwise maybe no problem, since it is
+			 * modified after cksum set
+			 */
+			gflog_message(GFARM_MSG_1004152,
+			    replication_src_cksum_error(
+			    ino, gen, local_fd, sent) ? LOG_WARNING : LOG_INFO,
+			    __FILE__, __LINE__, __func__, "%s: %lld:%lld: "
 			    "checksum mismatch. <%.*s> expected, "
 			    "but <%.*s>",
 			    diag, (long long)ino, (long long)gen,
@@ -6505,8 +6519,10 @@ server(int client_fd, char *client_name, struct sockaddr *client_addr)
 			exit(1);
 		}
 		if (!gfm_client_connection_empty(gfm_server)) {
-			gflog_notice(GFARM_MSG_1003786, "protocol mismatch, "
-			    "iobuffer not empty: request = %d", request);
+			gflog_error(GFARM_MSG_1003786, "protocol mismatch, "
+			    "iobuffer not empty: request = %d, "
+			    "this is a bug of gfsd or gfmd, please report it",
+			    request);
 			cleanup(0);
 			exit(1);
 		}
@@ -7681,7 +7697,7 @@ open_accepting_local_socket(struct in_addr address, int port,
 		    sock_name, (long)gfsd_uid);
 	/* ensure access from all user, Linux at least since 2.4 needs this. */
 	if (chmod(sock_name, LOCAL_SOCKET_MODE) == -1)
-		gflog_debug_errno(GFARM_MSG_1002390, "chmod(%s, 0%o)",
+		gflog_warning_errno(GFARM_MSG_1002390, "chmod(%s, 0%o)",
 		    sock_name, (int)LOCAL_SOCKET_MODE);
 
 	if (listen(sock, gfarm_spool_server_listen_backlog) == -1) {

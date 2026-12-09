@@ -1093,8 +1093,10 @@ gfm_server_switch_back_channel_common(struct peer *peer, int from_client,
 	    version >  GFS_PROTOCOL_VERSION_V2_7_13) :
 	    version != GFS_PROTOCOL_VERSION_V2_3) {
 		e = GFARM_ERR_PROTOCOL_NOT_SUPPORTED;
-		gflog_info(GFARM_MSG_1004037,
-		    "%s: %s@%s: unsupported protocol version %d",
+		gflog_warning(GFARM_MSG_1004037,
+		    "%s: %s@%s: unsupported protocol version %d, "
+		    "the gfsd is newer than this gfmd, "
+		    "gfmd must be updated",
 		    diag, peer_get_username(peer), peer_get_hostname(peer),
 		    version);
 	} else if (is_async &&
