@@ -1004,7 +1004,7 @@ gfmdc_client_journal_ready_to_recv_result(void *p, void *arg, size_t size)
 
 	if ((e = gfmdc_client_recv_result(peer, mh, size, diag, ""))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_debug(GFARM_MSG_1002982, "%s: %s",
+		gflog_info(GFARM_MSG_1002982, "%s: %s",
 		    mdhost_get_name(mh), gfarm_error_string(e));
 	gfmdc_client_journal_ready_to_recv_notify(arg, e, diag);
 	return (e);
@@ -1074,7 +1074,7 @@ gfmdc_client_journal_ready_to_recv(struct mdhost *mh, struct peer *peer)
 	gfarm_mutex_unlock(&ji.mutex, diag, JOURNAL_READY_TO_RECV_MUTEX_DIAG);
 	e = ji.error;
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_debug(GFARM_MSG_1003425,
+		gflog_info(GFARM_MSG_1003425,
 		    "%s: %s", mdhost_get_name(mh), gfarm_error_string(e));
 	}
 
