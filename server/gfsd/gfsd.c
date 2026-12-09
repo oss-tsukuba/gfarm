@@ -865,10 +865,12 @@ connect_gfm_server0(int n_config_vars, void **config_vars, const char *diag)
 			/*
 			 * warning, if it is not a connection error,
 			 * e.g. an authentication or configuration error
-			 * which needs an action by an administrator
+			 * which needs an action by an administrator.
+			 * GFARM_ERR_PROTOCOL is not regarded as
+			 * a connection error here.
 			 */
 			gflog_reduced_message(GFARM_MSG_1004101,
-			    IS_CONNECTION_ERROR(e) ? LOG_NOTICE : LOG_WARNING,
+			    IS_RETRIABLE_ERROR(e) ? LOG_NOTICE : LOG_WARNING,
 			    __FILE__, __LINE__, __func__, &connlog,
 			    "%s: connecting to gfmd at %s:%d failed, "
 			    "sleep %d sec: %s", diag,
