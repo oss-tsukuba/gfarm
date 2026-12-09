@@ -1155,11 +1155,13 @@ journal_find_rw_pos0(FILE *file, int has_writer, size_t file_size,
 	    (min_seqnum == GFARM_UINT64_MAX || db_seqnum + 1 < min_seqnum ||
 	    max_seqnum < db_seqnum)) {
 		e = GFARM_ERR_EXPIRED;
-		gflog_error(GFARM_MSG_UNFIXED,
-		    "seqnum mismatch between DB and journal file: %s: "
-		    "db=%llu journal min=%llu max=%llu, "
-		    "the metadata must be restored, e.g. copied from "
-		    "another gfmd by gfdump.postgresql",
+		/*
+		 * this is not always a problem of this gfmd: `db_seqnum'
+		 * is that of a slave gfmd, when this is called to send
+		 * the journal to it.  the callers log it, if necessary.
+		 */
+		gflog_info(GFARM_MSG_1003421,
+		    "%s: seqnum=%llu min_seqnum=%llu max_seqnum=%llu",
 		    gfarm_error_string(e),
 		    (unsigned long long)db_seqnum,
 		    (unsigned long long)min_seqnum,
@@ -1578,8 +1580,18 @@ journal_file_open(const char *path, size_t max_size,
 	if (cur_size > 0) {
 		if ((e = journal_find_rw_pos(rfd, wfd, cur_size,
 		    cur_seqnum, &rpos, &rlap, &wpos, JOURNAL_INITIAL_WLAP,
-		    &tail, &jf->initial_max_seqnum)) != GFARM_ERR_NO_ERROR)
+		    &tail, &jf->initial_max_seqnum)) != GFARM_ERR_NO_ERROR) {
+			/* the seqnums are logged by journal_find_rw_pos0() */
+			if (e == GFARM_ERR_EXPIRED)
+				gflog_error(GFARM_MSG_UNFIXED,
+				    "%s: seqnum mismatch between DB "
+				    "(seqnum %llu) and the journal file, "
+				    "the metadata must be restored, "
+				    "e.g. copied from another gfmd "
+				    "by gfdump.postgresql",
+				    path, (unsigned long long)cur_seqnum);
 			goto error;
+		}
 	} else {
 		if (wfd >= 0) {
 			if ((e = journal_write_file_header(wfd))
