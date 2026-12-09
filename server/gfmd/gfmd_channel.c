@@ -1368,20 +1368,26 @@ gfmdc_connect(void)
 	    != GFARM_ERR_NO_ERROR) {
 		/*
 		 * GFARM_ERR_EXPIRED here is not that of an authentication,
-		 * but the reply to GFM_PROTO_JOURNAL_READY_TO_RECV
+		 * but the reply to GFM_PROTO_JOURNAL_READY_TO_RECV.
+		 * terminate here as gfmdc_connect_thread() does for
+		 * an error which is not a connection error,
+		 * to log the reason and the required action at once.
 		 */
-		if (e == GFARM_ERR_EXPIRED)
+		if (e == GFARM_ERR_EXPIRED) {
 			gflog_error(GFARM_MSG_UNFIXED,
-			    "gfmd_channel(%s) : %s: the journal records "
+			    "gfmd_channel(%s) : give up to connect to "
+			    "the master gfmd: %s: the journal records "
 			    "which this gfmd needs are not in the journal "
 			    "file of the master gfmd any more, "
 			    "the metadata of this gfmd must be copied "
 			    "from the master gfmd by gfdump.postgresql",
 			    hostname, gfarm_error_string(e));
-		else
-			gflog_error(GFARM_MSG_1003429,
-			    "gfmd_channel(%s) : %s",
-			    hostname, gfarm_error_string(e));
+			gfmd_terminate(diag);
+			/* NOTREACHED */
+		}
+		gflog_error(GFARM_MSG_1003429,
+		    "gfmd_channel(%s) : %s",
+		    hostname, gfarm_error_string(e));
 		return (e);
 	}
 	gflog_info(GFARM_MSG_1002998,
