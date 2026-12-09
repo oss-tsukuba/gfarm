@@ -1,16 +1,85 @@
 #include <netdb.h>
 #include <getopt.h>
+#include <poll.h>
 #include <gfarm/gfarm_config.h>
 
 #define IN_TLS_CORE
-#define TLS_TEST
 
 #include "tls_headers.h"
+
+/* Copied from logutil.c */
+#define LOG_VERBOSE_COMPACT	0
+#define LOG_VERBOSE_LINENO	(1<<0)
+#define LOG_VERBOSE_FUNC	(1<<1)
+#define LOG_VERBOSE_LINENO_FUNC	(LOG_VERBOSE_LINENO|LOG_VERBOSE_FUNC)
+
+/*
+ * the configuration of tls-test, which is specified by the options.
+ * tls-test does not use the context of libgfarm (context.h).
+ */
+struct tls_test_ctx_struct {
+	char *tls_cipher_suite;
+	char *tls_ca_certificate_path;
+	char *tls_ca_revocation_path;
+	char *tls_ca_peer_verify_chain_path;
+	char *tls_certificate_file;
+	char *tls_certificate_chain_file;
+	char *tls_key_file;
+	int tls_key_update;		/* gfarm: bool, test: int */
+	int tls_build_chain_local;	/* bool */
+	int tls_allow_no_crl;		/* bool */
+	int tls_security_level;
+	int network_receive_timeout;
+	int network_send_timeout;
+	int tls_proxy_certificate;	/* bool */
+	int log_tls_verbose;		/* bool */
+	int tls_verify_self_certificate; /* bool */
+};
+
+static struct tls_test_ctx_struct ttcs = {
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	NULL,
+	-INT_MAX,
+	0,	/* No domain check. Mandatory to initialize properly 0 or 1 */
+	0,	/* No domain check. Mandatory to initialize properly 0 or 1 */
+	0,	/* security level 0, because tls_test generates 1024bit cert */
+	60,
+	60,
+	0,	/* tls_proxy_certificate */
+	0,	/* log_tls_verbose */
+	0	/* tls_verify_self_certificate: --verify_self_certificate */
+};
+static struct tls_test_ctx_struct *tls_test_ctxp = &ttcs;
+
+/*
+ * the TLS functions in tls_headers.h and tls_funcs.h, which are compiled
+ * as a part of this file, access the configuration as gfarm_ctxp.
+ * make them use that of tls-test.
+ */
+#define gfarm_ctxp	tls_test_ctxp
+
+/* allow this value to be changed in tls-test */
+#undef TLS_KEY_UPDATE_THRESH
+#define TLS_KEY_UPDATE_THRESH	(tls_test_ctxp->tls_key_update)
+
+/*
+ * allow tls-test to skip the verification of its own certificate,
+ * since many of its tests use a certificate which cannot be verified
+ * with the CA path of the side itself, to test the verification of
+ * the peer.
+ */
+#undef TLS_VERIFY_SELF_CERTIFICATE
+#define TLS_VERIFY_SELF_CERTIFICATE \
+	(tls_test_ctxp->tls_verify_self_certificate)
+
 #include "tls_instances.h"
 #include "tls_funcs.h"
 #include "io_fd.h"
-
-static void set_libgfarm_network_timeout(int, int);
 
 #define tls_session_clear(ctx) \
 	tls_session_clear_ctx_for_reestablish(ctx)
@@ -32,25 +101,6 @@ static bool is_interactive = false;
 static char *portnum = "12345";
 static char *ipaddr = "127.0.0.1";
 
-static struct tls_test_ctx_struct ttcs = {
-	NULL,
-	NULL,
-	NULL,
-	NULL,
-	NULL,
-	NULL,
-	NULL,
-	-INT_MAX,
-	0,	/* No domain check. Mandatory to initialize properly 0 or 1 */
-	0,	/* No domain check. Mandatory to initialize properly 0 or 1 */
-	0,	/* security level 0, because tls_test generates 1024bit cert */
-	60,
-	60,
-	0,	/* tls_proxy_certificate */
-	0,	/* log_tls_verbose */
-	0	/* tls_verify_self_certificate: --verify_self_certificate */
-};
-struct tls_test_ctx_struct *gfarm_ctxp = &ttcs;
 
 static inline void
 usage()
@@ -135,29 +185,29 @@ static inline void
 ctx_dump()
 {
 	fprintf(stderr, "tls_cipher_suite: '%s'\n",
-			gfarm_ctxp->tls_cipher_suite);
+			tls_test_ctxp->tls_cipher_suite);
 	fprintf(stderr, "tls_ca_certificate_path: '%s'\n",
-			gfarm_ctxp->tls_ca_certificate_path);
+			tls_test_ctxp->tls_ca_certificate_path);
 	fprintf(stderr, "tls_ca_revocation_path: '%s'\n",
-			gfarm_ctxp->tls_ca_revocation_path);
+			tls_test_ctxp->tls_ca_revocation_path);
 	fprintf(stderr, "tls_ca_peer_verify_chain_path: '%s'\n",
-			gfarm_ctxp->tls_ca_peer_verify_chain_path);
+			tls_test_ctxp->tls_ca_peer_verify_chain_path);
 	fprintf(stderr, "tls_certificate_file: '%s'\n",
-			gfarm_ctxp->tls_certificate_file);
+			tls_test_ctxp->tls_certificate_file);
 	fprintf(stderr, "tls_certificate_chain_file: '%s'\n",
-			gfarm_ctxp->tls_certificate_chain_file);
+			tls_test_ctxp->tls_certificate_chain_file);
 	fprintf(stderr, "tls_key_file: '%s'\n",
-			gfarm_ctxp->tls_key_file);
+			tls_test_ctxp->tls_key_file);
 	fprintf(stderr, "tls_key_update: %d\n",
-			gfarm_ctxp->tls_key_update);
+			tls_test_ctxp->tls_key_update);
 	fprintf(stderr, "tls_build_chain_local: %d\n",
-			gfarm_ctxp->tls_build_chain_local);
+			tls_test_ctxp->tls_build_chain_local);
 	fprintf(stderr, "tls_allow_no_crl: %d\n",
-			gfarm_ctxp->tls_allow_no_crl);
+			tls_test_ctxp->tls_allow_no_crl);
 	fprintf(stderr, "network_receive_timeout: %d\n",
-			gfarm_ctxp->network_receive_timeout);
+			tls_test_ctxp->network_receive_timeout);
 	fprintf(stderr, "network_send_timeout: %d\n",
-			gfarm_ctxp->network_send_timeout);
+			tls_test_ctxp->network_send_timeout);
 
 	return;
 }
@@ -168,39 +218,39 @@ getopt_arg_dump()
 	fprintf(stderr, "is_server: %d\n", is_server);
 	fprintf(stderr, "is_proxy: %d\n", is_proxy);
 	fprintf(stderr, "verify_self_certificate: %d\n",
-		gfarm_ctxp->tls_verify_self_certificate);
+		tls_test_ctxp->tls_verify_self_certificate);
 	fprintf(stderr, "address: '%s'\n", ipaddr);
 	fprintf(stderr, "portnum: '%s'\n", portnum);
 	fprintf(stderr, "tls_cipher_suite: '%s'\n",
-			gfarm_ctxp->tls_cipher_suite);
+			tls_test_ctxp->tls_cipher_suite);
 	fprintf(stderr, "tls_ca_certificate_path: '%s'\n",
-			gfarm_ctxp->tls_ca_certificate_path);
+			tls_test_ctxp->tls_ca_certificate_path);
 	fprintf(stderr, "tls_ca_revocation_path: '%s'\n",
-			gfarm_ctxp->tls_ca_revocation_path);
+			tls_test_ctxp->tls_ca_revocation_path);
 	fprintf(stderr, "tls_ca_peer_verify_chain_path: '%s'\n",
-			gfarm_ctxp->tls_ca_peer_verify_chain_path);
+			tls_test_ctxp->tls_ca_peer_verify_chain_path);
 	fprintf(stderr, "tls_certificate_file: '%s'\n",
-			gfarm_ctxp->tls_certificate_file);
+			tls_test_ctxp->tls_certificate_file);
 	fprintf(stderr, "tls_certificate_chain_file: '%s'\n",
-			gfarm_ctxp->tls_certificate_chain_file);
+			tls_test_ctxp->tls_certificate_chain_file);
 	fprintf(stderr, "tls_key_file: '%s'\n",
-			gfarm_ctxp->tls_key_file);
+			tls_test_ctxp->tls_key_file);
 	fprintf(stderr, "tls_key_update: %d\n",
-			gfarm_ctxp->tls_key_update);
+			tls_test_ctxp->tls_key_update);
 	fprintf(stderr, "tls_build_chain_local: %d\n",
-			gfarm_ctxp->tls_build_chain_local);
+			tls_test_ctxp->tls_build_chain_local);
 	fprintf(stderr, "tls_allow_no_crl: %d\n",
-			gfarm_ctxp->tls_allow_no_crl);
+			tls_test_ctxp->tls_allow_no_crl);
 	fprintf(stderr, "network_receive_timeout: %d\n",
-			gfarm_ctxp->network_receive_timeout);
+			tls_test_ctxp->network_receive_timeout);
 	fprintf(stderr, "network_send_timeout: %d\n",
-			gfarm_ctxp->network_send_timeout);
+			tls_test_ctxp->network_send_timeout);
 	fprintf(stderr, "mutual_authentication: %d\n",
 			is_mutual_authentication);
 	fprintf(stderr, "verify_only: %d\n", is_verify_only);
 	fprintf(stderr, "once: %d\n", is_once);
 	fprintf(stderr, "build_chain: %d\n",
-		gfarm_ctxp->tls_build_chain_local);
+		tls_test_ctxp->tls_build_chain_local);
 	fprintf(stderr, "interactive: %d\n", is_interactive);
 	fprintf(stderr, "buf_size: %d\n", buf_size);
 	fprintf(stderr, "debug_level: %d\n", debug_level);
@@ -247,29 +297,29 @@ prologue(int argc, char **argv, struct addrinfo **a_info)
 					&longindex)) != -1) {
 		switch (opt) {
 		case 0:
-			gfarm_ctxp->tls_cipher_suite = optarg;
+			tls_test_ctxp->tls_cipher_suite = optarg;
 			break;
 		case 1:
-			gfarm_ctxp->tls_ca_certificate_path = optarg;
+			tls_test_ctxp->tls_ca_certificate_path = optarg;
 			break;
 		case 2:
-			gfarm_ctxp->tls_ca_revocation_path = optarg;
+			tls_test_ctxp->tls_ca_revocation_path = optarg;
 			break;
 		case 3:
-			gfarm_ctxp->tls_ca_peer_verify_chain_path = optarg;
+			tls_test_ctxp->tls_ca_peer_verify_chain_path = optarg;
 			break;
 		case 4:
-			gfarm_ctxp->tls_certificate_file = optarg;
+			tls_test_ctxp->tls_certificate_file = optarg;
 			break;
 		case 5:
-			gfarm_ctxp->tls_certificate_chain_file = optarg;
+			tls_test_ctxp->tls_certificate_chain_file = optarg;
 			break;
 		case 6:
-			gfarm_ctxp->tls_key_file = optarg;
+			tls_test_ctxp->tls_key_file = optarg;
 			break;
 		case 7:
 			if (!(string_to_int(optarg,
-					&gfarm_ctxp->tls_key_update,
+					&tls_test_ctxp->tls_key_update,
 					DECIMAL_NUMBER))) {
 				fprintf(stderr,
 				"fail to set tls_key_update.\n");
@@ -277,13 +327,13 @@ prologue(int argc, char **argv, struct addrinfo **a_info)
 			break;
 		case 8:
 			if (!(string_to_int(optarg,
-					&gfarm_ctxp->network_receive_timeout,
+					&tls_test_ctxp->network_receive_timeout,
 					DECIMAL_NUMBER))) {
 				fprintf(stderr,
 				"fail to set network_receive_timeout.\n");
 			} else {
-				gfarm_ctxp->network_send_timeout =
-					gfarm_ctxp->network_receive_timeout;
+				tls_test_ctxp->network_send_timeout =
+					tls_test_ctxp->network_receive_timeout;
 			}
 			break;
 		case 9:
@@ -305,7 +355,7 @@ prologue(int argc, char **argv, struct addrinfo **a_info)
 			is_once = true;
 			break;
 		case 13:
-			gfarm_ctxp->tls_build_chain_local = 1;
+			tls_test_ctxp->tls_build_chain_local = 1;
 			break;
 		case 14:
 			is_interactive = true;
@@ -325,14 +375,14 @@ prologue(int argc, char **argv, struct addrinfo **a_info)
 			}
 			break;
 		case 16:
-			gfarm_ctxp->tls_allow_no_crl = 1;
+			tls_test_ctxp->tls_allow_no_crl = 1;
 			break;
 		case 17:
 			is_proxy = true;
-			gfarm_ctxp->tls_proxy_certificate = 1;
+			tls_test_ctxp->tls_proxy_certificate = 1;
 			break;
 		case 18:
-			gfarm_ctxp->tls_verify_self_certificate = 1;
+			tls_test_ctxp->tls_verify_self_certificate = 1;
 			break;
 		case 's':
 			is_server = true;
@@ -356,9 +406,9 @@ prologue(int argc, char **argv, struct addrinfo **a_info)
 		getopt_arg_dump();
 	}
 
-	if (is_valid_string(gfarm_ctxp->tls_ca_revocation_path) == false) {
-		gfarm_ctxp->tls_ca_revocation_path =
-			gfarm_ctxp->tls_ca_certificate_path;
+	if (is_valid_string(tls_test_ctxp->tls_ca_revocation_path) == false) {
+		tls_test_ctxp->tls_ca_revocation_path =
+			tls_test_ctxp->tls_ca_certificate_path;
 	}
 	memset(&hints, 0, sizeof(hints));
 	hints.ai_socktype = SOCK_STREAM;
@@ -386,7 +436,7 @@ prologue(int argc, char **argv, struct addrinfo **a_info)
 	if (debug_level > 0) {
 		gflog_set_priority_level(LOG_DEBUG);
 		(void)gflog_auth_set_verbose(100);
-		gfarm_ctxp->log_tls_verbose = 1;
+		tls_test_ctxp->log_tls_verbose = 1;
 		if (debug_level > 1) {
 			(void)gflog_set_message_verbose(
 				LOG_VERBOSE_LINENO_FUNC);
@@ -572,22 +622,73 @@ done:
 
 /*
  * tls_session_establish() exchanges the result before the TLS handshake
- * over a gfp_xdr connection.  Make it on a duplicate of the socket,
- * since gfp_xdr_free() closes the descriptor.
+ * over a gfp_xdr connection.
+ *
+ * The connection is not made by gfp_xdr_new_socket(), since its
+ * operations take the timeout from the context of libgfarm, which
+ * tls-test does not use, and close the socket at gfp_xdr_free().
+ * The following waits for the peer with network_receive_timeout of
+ * tls-test (--network_receive_timeout), and leaves the socket opened.
  */
+static int
+negotiation_read_timeout_op(struct gfarm_iobuffer *b,
+	void *cookie, int fd, void *data, int length)
+{
+	struct pollfd fds[1];
+	int rv, timeout = tls_test_ctxp->network_receive_timeout;
+
+	while (timeout > 0) {
+		fds[0].fd = fd;
+		fds[0].events = POLLIN;
+		rv = poll(fds, 1, timeout * 1000);
+		if (rv > 0)
+			break;
+		if (rv == 0) {
+			gfarm_iobuffer_set_error(b,
+			    GFARM_ERR_OPERATION_TIMED_OUT);
+			return (-1);
+		}
+		if (errno != EINTR && errno != EAGAIN) {
+			gfarm_iobuffer_set_error(b,
+			    gfarm_errno_to_error(errno));
+			return (-1);
+		}
+	}
+	return (gfarm_iobuffer_blocking_read_notimeout_fd_op(
+	    b, cookie, fd, data, length));
+}
+
+static gfarm_error_t
+negotiation_nop_op(void *cookie, int fd)
+{
+	return (GFARM_ERR_NO_ERROR);
+}
+
+static int
+negotiation_recv_is_ready_op(void *cookie)
+{
+	return (0);
+}
+
+static struct gfp_iobuffer_ops negotiation_iobuffer_ops = {
+	negotiation_nop_op,	/* close: the socket is used after this */
+	negotiation_nop_op,	/* shutdown */
+	negotiation_recv_is_ready_op,
+	negotiation_read_timeout_op,
+	gfarm_iobuffer_blocking_read_notimeout_fd_op,
+	gfarm_iobuffer_blocking_write_notimeout_socket_op,
+	gfarm_iobuffer_blocking_write_notimeout_socket_op
+};
+
 static gfarm_error_t
 establish_session(struct tls_session_ctx_struct *tls_ctx, int fd)
 {
 	gfarm_error_t e;
 	struct gfp_xdr *conn;
-	int xfd;
 
-	if ((xfd = dup(fd)) == -1)
-		return (gfarm_errno_to_error(errno));
-	if ((e = gfp_xdr_new_socket(xfd, &conn)) != GFARM_ERR_NO_ERROR) {
-		close(xfd);
+	if ((e = gfp_xdr_new(&negotiation_iobuffer_ops, NULL, fd,
+	    GFP_XDR_NEW_RECV|GFP_XDR_NEW_SEND, &conn)) != GFARM_ERR_NO_ERROR)
 		return (e);
-	}
 	e = tls_session_establish(tls_ctx, fd, conn, GFARM_ERR_NO_ERROR);
 	(void)gfp_xdr_free(conn);
 	return (e);
@@ -851,19 +952,8 @@ main(int argc, char **argv)
 	SSL_load_error_strings();
 	SSL_library_init();
 
-	/* the context of libgfarm, which gfp_xdr and gflog_auth_* use */
-	if (gfarm_context_init() != GFARM_ERR_NO_ERROR) {
-		fprintf(stderr, "gfarm_context_init: no memory\n");
-		return (1);
-	}
-
 	if (prologue(argc, argv, &a_info) == 0) {
 		gfarm_error_t gerr = GFARM_ERR_UNKNOWN;
-
-		/* for the exchange before the TLS handshake by gfp_xdr */
-		set_libgfarm_network_timeout(
-		    gfarm_ctxp->network_receive_timeout,
-		    gfarm_ctxp->network_send_timeout);
 
 		gerr = tls_session_create_ctx(&tls_ctx,
 				(is_server == true) ?
@@ -885,18 +975,4 @@ main(int argc, char **argv)
 	}
 
 	return (ret);
-}
-
-/*
- * gfarm_ctxp above is that of tls-test (tls_test_ctxp, see tls_headers.h).
- * the following sets the context of libgfarm.
- */
-#undef gfarm_ctxp
-#include "context.h"
-
-static void
-set_libgfarm_network_timeout(int receive_timeout, int send_timeout)
-{
-	gfarm_ctxp->network_receive_timeout = receive_timeout;
-	gfarm_ctxp->network_send_timeout = send_timeout;
 }

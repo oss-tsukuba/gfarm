@@ -5,7 +5,6 @@
 #ifdef HAVE_TLS_1_3
 
 #define IN_TLS_CORE
-#undef TLS_TEST
 
 #include "tls_headers.h"
 #include "tls_instances.h"
