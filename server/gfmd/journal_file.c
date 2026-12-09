@@ -1162,7 +1162,8 @@ journal_find_rw_pos0(FILE *file, int has_writer, size_t file_size,
 		/*
 		 * this is not always a problem of this gfmd: `db_seqnum'
 		 * is that of a slave gfmd, when this is called to send
-		 * the journal to it.  the callers log it, if necessary.
+		 * the journal to it.  the callers log it, if necessary
+		 * (gfmd_modules_init_default() at the startup).
 		 */
 		gflog_info(GFARM_MSG_1003421,
 		    "%s: seqnum=%llu min_seqnum=%llu max_seqnum=%llu",
@@ -1589,18 +1590,8 @@ open_files:
 		if ((e = journal_find_rw_pos(rfd, wfd, cur_size,
 		    cur_seqnum, &rpos, &rlap, &wpos, JOURNAL_INITIAL_WLAP,
 		    &tail, &jf->initial_max_seqnum, &newest_seqnum))
-		    != GFARM_ERR_NO_ERROR) {
-			/* the seqnums are logged by journal_find_rw_pos0() */
-			if (e == GFARM_ERR_EXPIRED)
-				gflog_error(GFARM_MSG_UNFIXED,
-				    "%s: seqnum mismatch between DB "
-				    "(seqnum %llu) and the journal file, "
-				    "the metadata must be restored, "
-				    "e.g. copied from another gfmd "
-				    "by gfdump.postgresql",
-				    path, (unsigned long long)cur_seqnum);
+		    != GFARM_ERR_NO_ERROR)
 			goto error;
-		}
 		/*
 		 * All the transactions in the journal file are older
 		 * than those in the DB, e.g. an old journal file was
@@ -1615,33 +1606,30 @@ open_files:
 		    newest_seqnum < cur_seqnum) {
 			char *bak;
 
+			/*
+			 * only gfmd reaches here.  a failure is fatal,
+			 * to log the reason in one message.
+			 */
 			close(rfd);
 			close(wfd);
 			rfd = wfd = -1;
 			GFARM_MALLOC_ARRAY(bak, strlen(path) + 4 + 1);
-			if (bak == NULL) {
-				e = GFARM_ERR_NO_MEMORY;
-				gflog_error(GFARM_MSG_UNFIXED,
+			if (bak == NULL)
+				gflog_fatal(GFARM_MSG_UNFIXED,
 				    "%s: no memory to rename", path);
-				goto error;
-			}
 			sprintf(bak, "%s.bak", path);
 			gfarm_privilege_lock(diag);
 			rv = rename(path, bak);
 			save_errno = errno;
 			gfarm_privilege_unlock(diag);
-			if (rv == -1) {
-				e = gfarm_errno_to_error(save_errno);
-				gflog_error(GFARM_MSG_UNFIXED,
+			if (rv == -1)
+				gflog_fatal(GFARM_MSG_UNFIXED,
 				    "%s: the journal file is older than DB "
 				    "(seqnum %llu < %llu), "
 				    "but cannot be renamed to %s: %s",
 				    path, (unsigned long long)newest_seqnum,
 				    (unsigned long long)cur_seqnum, bak,
 				    strerror(save_errno));
-				free(bak);
-				goto error;
-			}
 			/*
 			 * no action is required: a slave gfmd receives
 			 * the rest of the journal from the master gfmd,
