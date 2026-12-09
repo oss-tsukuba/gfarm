@@ -555,7 +555,8 @@ group_info_add(struct gfarm_group_info *gi)
 		u = user_tenant_lookup(gi->usernames[i]);
 		if (u == NULL) {
 			gflog_warning(GFARM_MSG_UNFIXED,
-			    "group %s is ignored: unknown member user %s",
+			    "group %s is ignored: unknown member user %s, "
+			    "the group in the backend DB must be fixed",
 			    g->groupname, gi->usernames[i]);
 			(void)group_tenant_remove(g->groupname);
 			e = GFARM_ERR_NO_SUCH_USER;

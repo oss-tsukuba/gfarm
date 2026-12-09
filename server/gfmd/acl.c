@@ -402,11 +402,19 @@ acl_access(struct inode *inode, struct tenant *tenant, struct user *user,
 	e = gfs_acl_from_xattr_value(value, size, &acl);
 	free(value);
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_warning(GFARM_MSG_UNFIXED,
-		    "inode %lld:%lld: invalid ACL (%s): %s",
-		    (long long)inode_get_number(inode),
-		    (long long)inode_get_gen(inode),
-		    GFARM_ACL_EA_ACCESS, gfarm_error_string(e));
+		if (e == GFARM_ERR_NO_MEMORY)
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "inode %lld:%lld: ACL (%s): %s",
+			    (long long)inode_get_number(inode),
+			    (long long)inode_get_gen(inode),
+			    GFARM_ACL_EA_ACCESS, gfarm_error_string(e));
+		else
+			gflog_warning(GFARM_MSG_UNFIXED,
+			    "inode %lld:%lld: invalid ACL (%s): %s, "
+			    "the ACL must be set again by gfsetfacl",
+			    (long long)inode_get_number(inode),
+			    (long long)inode_get_gen(inode),
+			    GFARM_ACL_EA_ACCESS, gfarm_error_string(e));
 		return (e);
 	}
 

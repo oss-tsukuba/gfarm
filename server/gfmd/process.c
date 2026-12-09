@@ -218,7 +218,9 @@ process_alloc(struct user *user,
 	e = inode_lookup_user_root(user, &root_inode);
 	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_warning(GFARM_MSG_1005484,
-		    "user %s: process_alloc failed, tenant root: %s",
+		    "user %s: process_alloc failed, tenant root: %s, "
+		    "the root directory of the tenant must be created "
+		    "under /.tenants",
 		    user_tenant_name(user), gfarm_error_string(e));
 		return (e);
 	}

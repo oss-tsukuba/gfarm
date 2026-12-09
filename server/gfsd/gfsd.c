@@ -6534,7 +6534,9 @@ server(int client_fd, char *client_name, struct sockaddr *client_addr)
 		}
 		if (!gfm_client_connection_empty(gfm_server)) {
 			gflog_error(GFARM_MSG_1003786, "protocol mismatch, "
-			    "iobuffer not empty: request = %d", request);
+			    "iobuffer not empty: request = %d, "
+			    "this is a bug of gfsd or gfmd, please report it",
+			    request);
 			cleanup(0);
 			exit(1);
 		}
