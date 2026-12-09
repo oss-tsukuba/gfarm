@@ -354,7 +354,8 @@ move_file_to_lost_found(const char *file, struct stat *stp,
 		     (unsigned long long)gen_old, canonical_self_name);
 	} else
 		gflog_warning(GFARM_MSG_1003529, "unknown file is found: "
-		     "registered to /lost+found/%016llX%016llX-%s",
+		     "registered to /lost+found/%016llX%016llX-%s, "
+		     "check it, and move it to the right place or remove it",
 		     (unsigned long long)inum_old,
 		     (unsigned long long)gen_old, canonical_self_name);
 	return (e);
@@ -534,7 +535,8 @@ deal_with_invalid_file(const char *file, struct stat *stp, int valid_inum_gen,
 			    size_mismatch);
 		else {
 			gflog_warning(GFARM_MSG_1003530,
-			    "%s: unsupported file (ignored)", file);
+			    "%s: unsupported file (ignored), "
+			    "remove it from the spool directory", file);
 			e = GFARM_ERR_INVALID_ARGUMENT;
 		}
 		break;

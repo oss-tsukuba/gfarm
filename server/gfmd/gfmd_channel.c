@@ -722,7 +722,8 @@ gfmdc_client_journal_send_unlocked(struct peer *peer,
 			    "reading journal to send to %s: %s: "
 			    "the journal records which the slave gfmd needs "
 			    "are already overwritten, "
-			    "the slave gfmd must be resynchronized",
+			    "the metadata of the slave gfmd must be copied "
+			    "from the master gfmd by gfdump.postgresql",
 			    mdhost_get_name(mh), gfarm_error_string(e));
 		else
 			gflog_notice(GFARM_MSG_1002977,
@@ -1909,7 +1910,9 @@ gfmdc_journal_first_sync_thread(void *closure)
 			    (unsigned long long)lf_sn);
 		} else {
 			gflog_error(GFARM_MSG_1004769,
-			    "%s: first sync failed due to expiration. "
+			    "%s: first sync failed due to expiration, "
+			    "the metadata of the slave gfmd must be copied "
+			    "from the master gfmd by gfdump.postgresql. "
 			    "master seqnum %llu, slave %llu",
 			    mdhost_get_name(mh),
 			    (unsigned long long)to_sn,

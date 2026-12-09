@@ -1157,7 +1157,9 @@ journal_find_rw_pos0(FILE *file, int has_writer, size_t file_size,
 		e = GFARM_ERR_EXPIRED;
 		gflog_error(GFARM_MSG_UNFIXED,
 		    "seqnum mismatch between DB and journal file: %s: "
-		    "db=%llu journal min=%llu max=%llu",
+		    "db=%llu journal min=%llu max=%llu, "
+		    "the metadata must be restored, e.g. copied from "
+		    "another gfmd by gfdump.postgresql",
 		    gfarm_error_string(e),
 		    (unsigned long long)db_seqnum,
 		    (unsigned long long)min_seqnum,
