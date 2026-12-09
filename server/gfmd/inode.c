@@ -5385,7 +5385,7 @@ inode_dir_check_and_repair_dotdot(struct inode *dir_inode,
 
 	if (entry == NULL) {
 		inode_dir_reparent_ini(dir_inode, NULL, new_parent);
-		gflog_warning(GFARM_MSG_1002813,
+		gflog_notice(GFARM_MSG_1002813,
 		    "inode %llu: dotdot didn't exist: fixed to %llu",
 		    (unsigned long long)inode_get_number(dir_inode),
 		    (unsigned long long)inode_get_number(new_parent));
@@ -5396,7 +5396,7 @@ inode_dir_check_and_repair_dotdot(struct inode *dir_inode,
 		if (old_parent != new_parent) {
 			inode_dir_reparent_ini(dir_inode,
 			    old_parent, new_parent);
-			gflog_warning(GFARM_MSG_1002814,
+			gflog_notice(GFARM_MSG_1002814,
 			    "inode %llu: dotdot pointed %llu: fixed to %llu",
 			    (unsigned long long)inode_get_number(dir_inode),
 			    (unsigned long long)inode_get_number(old_parent),
@@ -6666,7 +6666,7 @@ inode_fhclose_read(struct inode *inode, struct gfarm_timespec *atime)
 	static const char diag[] = "inode_fhclose_read";
 
 	if (!inode_is_file(inode)) {
-		gflog_error(GFARM_MSG_1003283, "%s: not a file", diag);
+		gflog_notice(GFARM_MSG_1003283, "%s: not a file", diag);
 		return (GFARM_ERR_STALE_FILE_HANDLE);
 	}
 	if (atime != NULL && !gfarm_read_only_mode())
@@ -8034,11 +8034,11 @@ inode_add_replica_internal(struct inode *inode, struct host *spool_host,
 	    copy = copy->host_next) {
 		if (copy->host == spool_host) {
 			if (FILE_COPY_IS_VALID(copy)) {
-				gflog_warning(GFARM_MSG_1001765,
+				gflog_notice(GFARM_MSG_1001765,
 				    "inode_add_replica: already exists");
 				return (GFARM_ERR_ALREADY_EXISTS);
 			} else if ((flags & FILE_COPY_VALID) == 0) {
-				gflog_warning(GFARM_MSG_1002484,
+				gflog_notice(GFARM_MSG_1002484,
 				    "inode_add_replica: %s",
 				    FILE_COPY_IS_BEING_REMOVED(copy) ?
 				    "replication while removal is ongoing" :
@@ -8047,7 +8047,7 @@ inode_add_replica_internal(struct inode *inode, struct host *spool_host,
 				    GFARM_ERR_DEVICE_BUSY /* dst is busy */ :
 				    GFARM_ERR_OPERATION_ALREADY_IN_PROGRESS);
 			} else if (FILE_COPY_IS_BEING_REMOVED(copy)) {
-				gflog_error(GFARM_MSG_1002485,
+				gflog_notice(GFARM_MSG_1002485,
 				    "inode_add_replica: "
 				    "replicated while removal is ongoing");
 				return (GFARM_ERR_DEVICE_BUSY); /*dst is busy*/
@@ -9669,11 +9669,11 @@ inode_dir_check_and_repair_dot(struct inode *dir_inode)
 		inode_increment_nlink_ini(dir_inode);
 
 		if (old == NULL)
-			gflog_warning(GFARM_MSG_1002835,
+			gflog_notice(GFARM_MSG_1002835,
 			    "inode %llu: dot didn't exist: fixed",
 			    (unsigned long long)inode_get_number(dir_inode));
 		else
-			gflog_warning(GFARM_MSG_1002836,
+			gflog_notice(GFARM_MSG_1002836,
 			    "inode %llu: dot pointed %llu: fixed",
 			    (unsigned long long)inode_get_number(dir_inode),
 			    (unsigned long long)inode_get_number(old));
@@ -9770,7 +9770,7 @@ inode_check_and_repair_nlink(void *closure, struct inode *inode)
 
 	if (inode_get_nlink(inode) != inode_get_nlink_ini(inode)) {
 		if (!inode_is_dir(inode) || !dir_reported) {
-			gflog_warning(GFARM_MSG_1005173,
+			gflog_notice(GFARM_MSG_1005173,
 			    "inode %llu:%llu nlink %llu should be %llu: fixed",
 			    (unsigned long long)inode_get_number(inode),
 			    (unsigned long long)inode_get_gen(inode),
@@ -9778,7 +9778,7 @@ inode_check_and_repair_nlink(void *closure, struct inode *inode)
 			    (unsigned long long)inode_get_nlink_ini(inode));
 			if (inode_is_dir(inode)) { /* too noisy */
 				dir_reported = 1;
-				gflog_warning(GFARM_MSG_1002840,
+				gflog_notice(GFARM_MSG_1002840,
 				    "suppress nlink reports "
 				    "for other directories");
 			}
