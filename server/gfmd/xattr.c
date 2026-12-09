@@ -1404,21 +1404,29 @@ quit:
 	array->replynameidx = j + 1;
 }
 
-static void
+/*
+ * returns GFARM_ERR_INVALID_ARGUMENT, if the XPath expression is invalid.
+ * the other errors of the database are not reported to the client.
+ */
+static gfarm_error_t
 findxmlattr_dbq_wait_all(struct inum_path_array *array,
 	struct gfs_xmlattr_ctx *ctxp)
 {
+	gfarm_error_t e = GFARM_ERR_NO_ERROR;
 	int i;
 	static const char diag[] = "findxmlattr_dbq_wait_all";
 
 	if (array == NULL)
-		return;
+		return (e);
 
 	gfarm_mutex_lock(&array->lock, diag, inum_path_array_diag);
 	for (i = 0; i < array->nentry; i++) {
 		db_findxmlattr_wait(array, i);
+		if (array->entries[i].dberr == GFARM_ERR_INVALID_ARGUMENT)
+			e = GFARM_ERR_INVALID_ARGUMENT;
 	}
 	gfarm_mutex_unlock(&array->lock, diag, inum_path_array_diag);
+	return (e);
 }
 
 static void
@@ -1451,7 +1459,7 @@ static gfarm_error_t
 findxmlxattr_restart(struct peer *peer, struct inode *inode,
 	struct inum_path_array *array, struct gfs_xmlattr_ctx *ctxp)
 {
-	gfarm_error_t e;
+	gfarm_error_t e, e2;
 	struct process *process = peer_get_process(peer);
 	struct user *user = process_get_user(process);
 	char *restartpath;
@@ -1478,7 +1486,9 @@ findxmlxattr_restart(struct peer *peer, struct inode *inode,
 	    ctxp->depth, array);
 	giant_unlock();
 
-	findxmlattr_dbq_wait_all(array, ctxp);
+	e2 = findxmlattr_dbq_wait_all(array, ctxp);
+	if (e == GFARM_ERR_NO_ERROR)
+		e = e2;
 	if (e == GFARM_ERR_NO_ERROR) {
 		findxmlattr_set_found_attrnames(array, ctxp);
 	}
@@ -1500,7 +1510,7 @@ static gfarm_error_t
 findxmlattr(struct peer *peer, struct inode *inode,
 	struct gfs_xmlattr_ctx *ctxp, struct inum_path_array **ap)
 {
-	gfarm_error_t e;
+	gfarm_error_t e, e2;
 	struct process *process = peer_get_process(peer);
 	struct tenant *tenant = process_get_tenant(process);
 	struct user *user = process_get_user(process);
@@ -1523,7 +1533,9 @@ findxmlattr(struct peer *peer, struct inode *inode,
 		}
 		giant_unlock();
 		// We must wait always even if above function was failed.
-		findxmlattr_dbq_wait_all(array, ctxp);
+		e2 = findxmlattr_dbq_wait_all(array, ctxp);
+		if (e == GFARM_ERR_NO_ERROR)
+			e = e2;
 	} else {
 		giant_unlock();
 		if (!ctx_has_cookie(ctxp)) {

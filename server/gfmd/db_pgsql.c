@@ -52,6 +52,17 @@
 #define GFARM_PGSQL_ERRCODE_INVALID_XML_CONTENT	"2200N"
 
 /*
+ * an invalid XPath expression:
+ * 10608: invalid argument for XQuery
+ * PostgreSQL 13 reports it as follows instead:
+ * 22000: data exception (an empty XPath expression)
+ * XX000: internal error (the other errors)
+ */
+#define GFARM_PGSQL_ERRCODE_INVALID_ARGUMENT_FOR_XQUERY	"10608"
+#define GFARM_PGSQL_ERRCODE_DATA_EXCEPTION_PREFIX	"22"
+#define GFARM_PGSQL_ERRCODE_INTERNAL_ERROR		"XX000"
+
+/*
  * 57P01: FATAL:  terminating connection due to administrator command
  * 57P02: CRASH SHUTDOWN
  * 57P03: CANNOT CONNECT
@@ -969,7 +980,7 @@ gfarm_pgsql_try_delete(gfarm_uint64_t seqnum,
 }
 
 static gfarm_error_t
-gfarm_pgsql_generic_get_all_no_retry(
+pgsql_generic_get_all_no_retry_with_check(
 	const char *sql,
 	int nparams,
 	const char **paramValues,
@@ -977,6 +988,7 @@ gfarm_pgsql_generic_get_all_no_retry(
 	void *resultsp,
 	const struct gfarm_base_generic_info_ops *ops,
 	gfarm_error_t (*set_fields)(PGresult *, int, void *),
+	gfarm_error_t (*check_select)(PGresult *, const char *, const char *),
 	const char *diag)
 {
 	PGresult *res;
@@ -991,7 +1003,7 @@ gfarm_pgsql_generic_get_all_no_retry(
 		NULL, /* param lengths */
 		NULL, /* param formats */
 		1); /* ask for binary results */
-	e = gfarm_pgsql_check_select(res, sql, diag);
+	e = (*check_select)(res, sql, diag);
 	if (e == GFARM_ERR_DB_ACCESS_SHOULD_BE_RETRIED)
 		return (e);
 	if (e == GFARM_ERR_NO_ERROR) {
@@ -1030,6 +1042,22 @@ gfarm_pgsql_generic_get_all_no_retry(
 	}
 	PQclear(res);
 	return (e);
+}
+
+static gfarm_error_t
+gfarm_pgsql_generic_get_all_no_retry(
+	const char *sql,
+	int nparams,
+	const char **paramValues,
+	int *np,
+	void *resultsp,
+	const struct gfarm_base_generic_info_ops *ops,
+	gfarm_error_t (*set_fields)(PGresult *, int, void *),
+	const char *diag)
+{
+	return (pgsql_generic_get_all_no_retry_with_check(sql,
+	    nparams, paramValues, np, resultsp, ops, set_fields,
+	    gfarm_pgsql_check_select, diag));
 }
 
 /* this interface is exported for a use from a private extension */
@@ -3608,6 +3636,33 @@ pgsql_xattr_set_attrname(PGresult *res, int row, void *vinfo)
 	}
 }
 
+/*
+ * for a SELECT with an XPath expression which a user specified.
+ * an invalid expression is not a problem of the database.
+ *
+ * NOTE: an internal error of PostgreSQL is treated as an invalid
+ * expression too, since PostgreSQL 13 cannot tell them apart.
+ */
+static gfarm_error_t
+pgsql_check_select_xpath(PGresult *res, const char *command, const char *diag)
+{
+	char *pge;
+
+	if (PQresultStatus(res) != PGRES_TUPLES_OK &&
+	    (pge = PQresultErrorField(res, PG_DIAG_SQLSTATE)) != NULL &&
+	    (strcmp(pge, GFARM_PGSQL_ERRCODE_INVALID_ARGUMENT_FOR_XQUERY)
+	     == 0 ||
+	     strncmp(pge, GFARM_PGSQL_ERRCODE_DATA_EXCEPTION_PREFIX,
+	     strlen(GFARM_PGSQL_ERRCODE_DATA_EXCEPTION_PREFIX)) == 0 ||
+	     strcmp(pge, GFARM_PGSQL_ERRCODE_INTERNAL_ERROR) == 0)) {
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "%s: invalid XPath expression: SQLSTATE %s: %s",
+		    diag, pge, PQresultErrorMessage(res));
+		return (GFARM_ERR_INVALID_ARGUMENT);
+	}
+	return (gfarm_pgsql_check_select(res, command, diag));
+}
+
 static gfarm_error_t
 gfarm_pgsql_xmlattr_find(gfarm_uint64_t seqnum,
 	struct db_xmlattr_find_arg *arg)
@@ -3633,12 +3688,12 @@ gfarm_pgsql_xmlattr_find(gfarm_uint64_t seqnum,
 		"ORDER BY attrname";
 	diag = "pgsql_xmlattr_find";
 
-	e = gfarm_pgsql_generic_get_all_no_retry(
+	e = pgsql_generic_get_all_no_retry_with_check(
 		command,
 		2, paramValues,
 		&n, &vinfo,
 		&gfarm_base_xattr_info_ops, pgsql_xattr_set_attrname,
-		diag);
+		pgsql_check_select_xpath, diag);
 
 	if (e == GFARM_ERR_NO_ERROR) {
 		e = (*(arg->foundcallback))(arg->foundcbdata, n, vinfo);

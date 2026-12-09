@@ -187,7 +187,7 @@ fsngroup_schedule_replication(
 			scope = hostset_of_fsngroup_alloc(group, &n_scope);
 			if (scope == NULL) {
 				save_e = GFARM_ERR_NO_MEMORY;
-				gflog_notice(GFARM_MSG_1004053,
+				gflog_error(GFARM_MSG_1004053,
 				    "%s: hostset_of_fsngroup(%s): %s",
 				    diag, group, gfarm_error_string(save_e));
 				break;
@@ -271,7 +271,7 @@ fsngroup_has_spare_for_repattr(struct inode *inode, int current_copy_count,
 	scope = hostset_of_fsngroup_alloc(fsng, &n_scope);
 	if (scope == NULL) {
 		e = GFARM_ERR_NO_MEMORY;
-		gflog_debug(GFARM_MSG_1004026,
+		gflog_error(GFARM_MSG_1004026,
 		    "fsngroup_get_hosts(%s): %s",
 		    fsng, gfarm_error_string(e));
 		return (e); /* report shortage, for safety */

@@ -114,7 +114,7 @@ file_opening_alloc(struct inode *inode,
 
 	GFARM_MALLOC(fo);
 	if (fo == NULL) {
-		gflog_debug(GFARM_MSG_1001593,
+		gflog_error(GFARM_MSG_1001593,
 			"allocation of 'file_opening' failed");
 		return (NULL);
 	}
@@ -217,15 +217,17 @@ process_alloc(struct user *user,
 
 	e = inode_lookup_user_root(user, &root_inode);
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_info(GFARM_MSG_1005484,
-		    "user %s: process_alloc failed, tenant root: %s",
+		gflog_warning(GFARM_MSG_1005484,
+		    "user %s: process_alloc failed, tenant root: %s, "
+		    "the root directory of the tenant must be created "
+		    "under /.tenants",
 		    user_tenant_name(user), gfarm_error_string(e));
 		return (e);
 	}
 
 	GFARM_MALLOC_ARRAY(filetab, FILETAB_INITIAL);
 	if (filetab == NULL) {
-		gflog_debug(GFARM_MSG_1001595,
+		gflog_error(GFARM_MSG_1001595,
 			"allocation of 'filetab' failed");
 		return (GFARM_ERR_NO_MEMORY);
 	}
@@ -861,7 +863,7 @@ process_open_file(struct process *process, struct inode *file,
 			new_nfiles = gfarm_max_open_files;
 		p = realloc(process->filetab, sizeof(*p) * new_nfiles);
 		if (p == NULL) {
-			gflog_debug(GFARM_MSG_1001624,
+			gflog_error(GFARM_MSG_1001624,
 				"re-allocation of 'process' failed");
 			return (GFARM_ERR_NO_MEMORY);
 		}

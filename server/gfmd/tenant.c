@@ -54,7 +54,7 @@ tenant_lookup_or_enter(const char *tenant_name, struct tenant **tp)
 	GFARM_MALLOC(t);
 	if (t == NULL) {
 		free(name);
-		gflog_debug(GFARM_MSG_1005381, "no memory for new tenant");
+		gflog_error(GFARM_MSG_1005381, "no memory for new tenant");
 		return (GFARM_ERR_NO_MEMORY);
 	}
 
@@ -64,7 +64,7 @@ tenant_lookup_or_enter(const char *tenant_name, struct tenant **tp)
 	if (entry == NULL) {
 		free(name);
 		free(t);
-		gflog_debug(GFARM_MSG_1005382,
+		gflog_error(GFARM_MSG_1005382,
 			"no memory for tenant hashtab entry");
 		return (GFARM_ERR_NO_MEMORY);
 	}

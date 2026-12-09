@@ -793,8 +793,12 @@ write_verify_calc_cksum(gfarm_int64_t ino, gfarm_uint64_t gen)
 	save_errno = errno;
 	free(path);
 	if (local_fd == -1) {
-		gflog_debug(GFARM_MSG_1004423,
-		    "%s: %lld:%lld: must be generation updated: %s",
+		/* ENOENT is the expected race with a generation update */
+		gflog_message(GFARM_MSG_1004423,
+		    save_errno == ENOENT ? LOG_DEBUG : LOG_WARNING,
+		    __FILE__, __LINE__, __func__,
+		    "%s: %lld:%lld: cannot open, not verified "
+		    "(must be generation updated, if no such file): %s",
 		    diag, (long long)ino, (long long)gen,
 		    strerror(save_errno));
 		gfs_profile(
@@ -1006,7 +1010,7 @@ write_verify_state_snapshot(void)
 	}
 	tv[1] = tv[0];
 	if (utimes(write_verify_state_file, tv) == -1)
-		gflog_info_errno(GFARM_MSG_1004438,
+		gflog_warning_errno(GFARM_MSG_1004438,
 		    "recording mtime to %s", write_verify_state_file);
 	if (fsync(write_verify_state_fd) == -1)
 		gflog_error_errno(GFARM_MSG_1004439,

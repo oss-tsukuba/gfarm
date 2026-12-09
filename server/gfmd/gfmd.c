@@ -1326,9 +1326,9 @@ dynamic_config_include_file(char *rest_of_line, const char *file, int lineno)
 	}
 	config = fopen(s, "r");
 	if (config == NULL) {
-		gflog_notice(GFARM_MSG_1005222,
-		    "file %s, line %d: %s: cannot open include file",
-		    file, lineno, s);
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "file %s, line %d: %s: cannot open include file: %s",
+		    file, lineno, s, strerror(errno));
 		free(malloced_filename);
 		--gfarm_ctxp->include_nesting_level;
 		return;
@@ -1819,6 +1819,20 @@ gfmd_modules_init_default(int table_size)
 		db_journal_apply_init();
 		e = db_journal_init(mdhost_master_disconnect_request);
 		if (gfarm_backend_db_type != GFARM_BACKEND_DB_TYPE_NONE) {
+			/*
+			 * the journal file does not have the records just
+			 * after the seqnum of the DB (see [1003421])
+			 */
+			if (e == GFARM_ERR_EXPIRED)
+				gflog_fatal(GFARM_MSG_UNFIXED, "%s: %s: "
+				    "seqnum mismatch between DB (seqnum %llu) "
+				    "and the journal file, "
+				    "the metadata must be restored, "
+				    "e.g. copied from another gfmd "
+				    "by gfdump.postgresql",
+				    diag, gfarm_error_string(e),
+				    (unsigned long long)
+				    db_journal_get_current_seqnum());
 			if (e != GFARM_ERR_NO_ERROR)
 				gflog_fatal(GFARM_MSG_1004754, "%s: %s",
 					diag, gfarm_error_string(e));
