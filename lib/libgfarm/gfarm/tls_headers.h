@@ -46,9 +46,7 @@
 #include "gfutil.h"
 
 #include "liberror.h"
-#ifndef TLS_TEST
 #include "context.h"
-#endif /* ! TLS_TEST */
 #include "iobuffer.h"
 #include "gfp_xdr.h"
 #include "auth.h"
@@ -92,57 +90,6 @@
 	(((flags) & GFP_XDR_TLS_ROLE) == GFP_XDR_TLS_INITIATE)
 #endif /* GFP_XDR_TLS_ROLE_IS_INITIATOR */
 
-#ifdef TLS_TEST
-
-/* Copied from logutil.c */
-#define LOG_VERBOSE_COMPACT	0
-#define LOG_VERBOSE_LINENO	(1<<0)
-#define LOG_VERBOSE_FUNC	(1<<1)
-#define LOG_VERBOSE_LINENO_FUNC	(LOG_VERBOSE_LINENO|LOG_VERBOSE_FUNC)
-
-/*
- * tls-test has its own configuration, which the TLS functions in this
- * file and tls_funcs.h access as gfarm_ctxp.  Rename it, so that it does
- * not override gfarm_ctxp of libgfarm.  tls-test does not use the context
- * of libgfarm (context.h).
- */
-#define gfarm_ctxp	tls_test_ctxp
-
-struct tls_test_ctx_struct {
-	char *tls_cipher_suite;
-	char *tls_ca_certificate_path;
-	char *tls_ca_revocation_path;
-	char *tls_ca_peer_verify_chain_path;
-	char *tls_certificate_file;
-	char *tls_certificate_chain_file;
-	char *tls_key_file;
-	int tls_key_update;		/* gfarm: bool, test: int */
-	int tls_build_chain_local;	/* bool */
-	int tls_allow_no_crl;		/* bool */
-	int tls_security_level;
-	int network_receive_timeout;
-	int network_send_timeout;
-	int tls_proxy_certificate;	/* bool */
-	int log_tls_verbose;		/* bool */
-	int tls_verify_self_certificate; /* bool */
-};
-
-extern struct tls_test_ctx_struct *gfarm_ctxp;
-
-/* allow this value to be changed in tls_test */
-#define TLS_KEY_UPDATE_THRESH	(gfarm_ctxp->tls_key_update)
-
-/*
- * allow tls_test to skip the verification of its own certificate,
- * since many of its tests use a certificate which cannot be verified
- * with the CA path of the side itself, to test the verification of
- * the peer.
- */
-#define TLS_VERIFY_SELF_CERTIFICATE \
-	(gfarm_ctxp->tls_verify_self_certificate)
-
-#else /* !TLS_TEST */
-
 /*
  * NOTE:
  *
@@ -151,9 +98,8 @@ extern struct tls_test_ctx_struct *gfarm_ctxp;
  */
 #define TLS_KEY_UPDATE_THRESH	(512 * 1024 * 1024)
 
+/* whether the certificate of the side itself is verified or not */
 #define TLS_VERIFY_SELF_CERTIFICATE	1
-
-#endif /* !TLS_TEST */
 
 /*
  * TLS role
