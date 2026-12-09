@@ -155,8 +155,8 @@ write_verify_request(gfarm_ino_t ino, gfarm_uint64_t gen, time_t mtime,
 			    diag,
 			    (long long)ino, (long long)gen, (long long)mtime);
 		} else {
-			gflog_error_errno(GFARM_MSG_1004398, "%s: "
-			    "write_verify request %lld:%lld (mtime: %lld):"
+			gflog_error(GFARM_MSG_1004398, "%s: "
+			    "write_verify request %lld:%lld (mtime: %lld): "
 			    "partial write %zd bytes: write_verify disabled",
 			    diag,
 			    (long long)ino, (long long)gen, (long long)mtime,

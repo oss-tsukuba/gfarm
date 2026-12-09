@@ -842,7 +842,8 @@ async_back_channel_replication_cksum_request(char *srchost, int srcport,
 	GFARM_MALLOC(arg);
 	if (arg == NULL) {
 		gflog_error(GFARM_MSG_1001988,
-		    "async_back_channel_replication_request: no memory");
+		    "async_back_channel_replication_cksum_request: "
+		    "no memory");
 		return (GFARM_ERR_NO_MEMORY);
 	}
 	arg->srchost = srchost;

@@ -152,7 +152,8 @@ retry:
 		case LDAP_SERVER_DOWN:
 			if (reconnect_to_ldap_server() != GFARM_ERR_NO_ERROR)
 				gflog_fatal(GFARM_MSG_1000728,
-				    "can't contact LDAP server for gfarm");
+				    "cannot reconnect to "
+				    "LDAP server for gfarm");
 			goto retry;
 		case LDAP_NO_SUCH_OBJECT:
 			gflog_fatal(GFARM_MSG_1000729,
@@ -501,7 +502,7 @@ gfarm_ldap_initialize(void)
 		gfarm_ldap_restore_ssl_context();
 		gfarm_ldap_terminate();
 		gflog_error(GFARM_MSG_1000751,
-		    "gfarm.conf: \"ldap_tls true\" is specified, but "
+		    "gfmd.conf: \"ldap_tls true\" is specified, but "
 		    "the LDAP library linked with gfarm doesn't support it");
 		return (GFARM_ERR_CANT_OPEN);
 #endif /* defined(LDAP_OPT_X_TLS) && defined(HAVE_LDAP_SET_OPTION) */
@@ -525,7 +526,7 @@ gfarm_ldap_initialize(void)
 		gfarm_ldap_restore_ssl_context();
 		gfarm_ldap_terminate();
 		gflog_error(GFARM_MSG_1000753,
-		    "gfarm.conf: \"ldap_tls start_tls\" is specified, "
+		    "gfmd.conf: \"ldap_tls start_tls\" is specified, "
 		  "but the LDAP library linked with gfarm doesn't support it");
 		return (GFARM_ERR_CANT_OPEN);
 #endif /* defined(HAVE_LDAP_START_TLS_S) && defined(HAVE_LDAP_SET_OPTION) */
@@ -3317,8 +3318,8 @@ gfarm_ldap_xattr_get(gfarm_uint64_t seqnum, struct db_xattr_arg *arg)
 		} else {
 			e = GFARM_ERR_UNKNOWN;
 			gflog_error(GFARM_MSG_1002143,
-				"unknown error occurred when "
-				"getting first ldap message");
+				"the LDAP attribute does not have "
+				"exactly one value");
 		}
 		ldap_value_free_len(vals);
 	}

@@ -1877,7 +1877,8 @@ mdhost_db_modify_default_master(struct mdhost *mh,
 		    gfarm_error_string(e));
 	} else if ((e = mdhost_fix_default_master(mh, diag))
 	    != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_1002948, "db_mdhost_modify failed: %s",
+		gflog_error(GFARM_MSG_1002948,
+		    "mdhost_fix_default_master failed: %s",
 		    gfarm_error_string(e));
 	} else if ((e = db_end(diag)) != GFARM_ERR_NO_ERROR) {
 		gflog_error(GFARM_MSG_1002949, "db_end failed: %s",
@@ -2020,7 +2021,7 @@ gfm_server_metadb_server_set(struct peer *peer, int from_client, int skip)
 		} else if ((e = mdhost_fix_default_master(mh, diag))
 		    != GFARM_ERR_NO_ERROR) {
 			gflog_error(GFARM_MSG_1002956,
-			    "db_mdhost_fix_default_master failed: %s",
+			    "mdhost_fix_default_master failed: %s",
 			    gfarm_error_string(e));
 		} else if ((e = db_end(diag)) != GFARM_ERR_NO_ERROR) {
 			gflog_error(GFARM_MSG_1002957,

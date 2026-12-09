@@ -194,7 +194,7 @@ thrpool_add_job0(struct thread_pool *p, int low_priority,
 		} else {
 			gflog_warning(GFARM_MSG_1003563,
 			    "%s: create thread (currently %d out of %d "
-			    "threads in %s): %s\n", diag, p->threads,
+			    "threads in %s): %s", diag, p->threads,
 			    p->pool_size, p->name, gfarm_error_string(e));
 		}
 	}

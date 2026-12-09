@@ -1204,7 +1204,7 @@ get_string_or_null_from_copy_binary(const char **bufp, int *residualp)
 	int32_t len;
 	char *p;
 
-	COPY_INT32(len, *bufp, *residualp, "metdb_pgsql: copy varchar");
+	COPY_INT32(len, *bufp, *residualp, "metadb_pgsql: copy varchar");
 	if (len == -1) /* NULL field */
 		return (NULL);
 	if (len < 0) /* We don't allow that long varchar */
@@ -1218,7 +1218,7 @@ get_string_or_null_from_copy_binary(const char **bufp, int *residualp)
 	GFARM_MALLOC_ARRAY(p, len + 1);
 	if (p == NULL)
 		gflog_fatal(GFARM_MSG_1002335,
-		    "metadb_pgsql: copy varchar length=%d", len);
+		    "metadb_pgsql: copy varchar length=%d: no memory", len);
 	memcpy(p, *bufp, len);
 	p[len] = '\0';
 	*bufp += len;
@@ -1518,7 +1518,7 @@ gfarm_pgsql_check_scheme(const char *tablename,
 	res = PQexec(conn, sql);
 	if (res == NULL) {
 		gflog_error(GFARM_MSG_1004087,
-			"A PostgreSQL qurey result is NULL: %s",
+			"A PostgreSQL query result is NULL: %s",
 			PQerrorMessage(conn));
 		goto bailout;
 	}
@@ -1545,7 +1545,7 @@ gfarm_pgsql_check_scheme(const char *tablename,
 		dbe = gfarm_pgsql_sql_error_to_gfarm_rdbms_error(res);
 		if (dbe != RDBMS_ERROR_ANY_OTHERS)
 			gflog_error(GFARM_MSG_1004088,
-				"SQL realated error: %s", emsg);
+				"SQL related error: %s", emsg);
 		else
 			gflog_error(GFARM_MSG_1004089,
 				"Unexpected PostgreSQL error: %s", emsg);

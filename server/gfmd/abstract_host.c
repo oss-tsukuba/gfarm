@@ -1125,7 +1125,7 @@ gfm_server_channel_vput_reply_notimeout(struct abstract_host *host,
 
 	if (e != GFARM_ERR_NO_ERROR)
 		gflog_error(GFARM_MSG_1002795,
-		    "async server %s receiving parameter: %s",
+		    "async server %s sending reply: %s",
 		    diag, gfarm_error_string(e));
 	return (e);
 }

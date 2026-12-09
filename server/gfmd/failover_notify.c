@@ -41,7 +41,7 @@ gfs_client_failover_notify_request(int sock, int retry_count, const char *xid,
 
 	if (debug_mode)
 		gflog_info(GFARM_MSG_1004061,
-		    "failover notifiy: sending to %s", hostname);
+		    "failover notify: sending to %s", hostname);
 	u32 = htonl(GFS_UDP_RPC_MAGIC);
 	memcpy(p, &u32, sizeof(u32)); p += sizeof(u32);
 
@@ -77,12 +77,12 @@ gfs_client_failover_notify_request(int sock, int retry_count, const char *xid,
 	if (rv == -1) {
 		save_errno = errno;
 		gflog_notice(GFARM_MSG_1004063,
-		    "failover_notify_reqeust(%s): %s",
+		    "failover_notify_request(%s): %s",
 		    hostname, strerror(save_errno));
 		return (save_errno);
 	} else if (rv != p - buffer) {
 		gflog_error(GFARM_MSG_1004064,
-		    "failover_notify_reqeust(%s): short write: %zd != %zd",
+		    "failover_notify_request(%s): short write: %zd != %zd",
 		    hostname, rv, p - buffer);
 		return (ERANGE);
 	} else {
@@ -218,7 +218,7 @@ failover_notify_finish(struct failover_notify_closure *fnc)
 {
 	if (debug_mode)
 		gflog_info(GFARM_MSG_1004072,
-		    "failover notifiy: finish for %s",
+		    "failover notify: finish for %s",
 		    host_name(fnc->fsnode));
 
 	watcher_event_free(fnc->result_event);
@@ -233,7 +233,7 @@ failover_notify_got_reply(struct failover_notify_closure *fnc)
 
 	if (debug_mode)
 		gflog_info(GFARM_MSG_1004073,
-		    "failover notifiy: result for %s", host_name(fnc->fsnode));
+		    "failover notify: result for %s", host_name(fnc->fsnode));
 
 	e = gfs_client_failover_notify_result(fnc->socket,
 	    fnc->retry_count, fnc->xid, host_name(fnc->fsnode));
@@ -257,7 +257,7 @@ failover_notify_timeout(struct failover_notify_closure *fnc)
 
 	if (debug_mode)
 		gflog_info(GFARM_MSG_1004074,
-		    "failover notifiy: timeout for %s",
+		    "failover notify: timeout for %s",
 		     host_name(fnc->fsnode));
 
 	if (++fnc->retry_count >= gfs_client_datagram_ntimeouts) {
@@ -333,7 +333,7 @@ udp_connect_to(const char *hostname, int port)
 	sock = socket(PF_INET, SOCK_DGRAM, 0);
 	if (sock == -1) {
 		gflog_error(GFARM_MSG_1004077,
-		    "failover_notify: getaddrinfo(%s): %s",
+		    "failover_notify: socket for %s: %s",
 		    hostname, strerror(errno));
 		return (-1);
 	}

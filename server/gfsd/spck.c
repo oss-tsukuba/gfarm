@@ -107,7 +107,7 @@ gfm_client_replica_get_my_entries_range(
 	gfarm_ino_t **inumsp, gfarm_uint64_t **gensp, gfarm_off_t **sizesp)
 {
 	gfarm_error_t e;
-	static const char diag[] = "replica_get_my_entries2";
+	static const char diag[] = "replica_get_my_entries_range";
 
 	int n = *np;
 

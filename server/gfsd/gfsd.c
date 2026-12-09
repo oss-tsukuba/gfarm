@@ -618,7 +618,7 @@ fd_event_notified(int event_fd,
 	else if (rv != sizeof dummy)
 		gflog_error(GFARM_MSG_1004475,
 		    "%s: %s notified: size expected %zd but %zd",
-		    diag, event_name, sizeof dummy, rv);
+		    event_name, diag, sizeof dummy, rv);
 }
 
 /* NOTE: this function is called from a signal handler */
@@ -950,7 +950,7 @@ reconnect_gfm_server_for_failover(const char *diag)
 	gfarm_error_t e;
 
 	gflog_notice(GFARM_MSG_1003348,
-	    "%s: gfmd may be failed over, try to reconnecting", diag);
+	    "%s: gfmd may be failed over, trying to reconnect", diag);
 	failover_notify_drain(diag);
 	free_gfm_server();
 	if ((e = connect_gfm_server(diag))
@@ -4458,7 +4458,8 @@ replica_adding(struct gfp_xdr *client, gfarm_int32_t net_fd, char *src_host,
 	else if ((e = gfm_client_replica_adding_cksum_request(gfm_server,
 	    src_host)) != GFARM_ERR_NO_ERROR)
 		gflog_gfmd_problem(GFARM_MSG_1004145, e,
-		    "%s: gfm_client_replica_adding_request request=%s: %s",
+		    "%s: gfm_client_replica_adding_cksum_request "
+		    "request=%s: %s",
 		    diag, request, gfarm_error_string(e));
 	else if ((e = gfm_client_compound_put_fd_result(client, net_fd, diag))
 	    != GFARM_ERR_NO_ERROR)
@@ -4514,7 +4515,7 @@ replica_added(struct gfp_xdr *client, gfarm_int32_t net_fd,
 	    src_err, dst_err, flags, filesize, cksum_type, cksum_len, cksum,
 	    cksum_result_flags)) != GFARM_ERR_NO_ERROR)
 		gflog_gfmd_problem(GFARM_MSG_1004148, e,
-		    "%s: gfm_client_replica_added2_request request=%s: %s",
+		    "%s: gfm_client_replica_added_cksum_request request=%s: %s",
 		    diag, request, gfarm_error_string(e));
 	else if ((e = gfm_client_compound_put_fd_result(client, net_fd, diag))
 	    != GFARM_ERR_NO_ERROR)
@@ -6663,7 +6664,7 @@ gfs_udp_server_reply(int sock,
 		gflog_notice_errno(GFARM_MSG_1004167, "%s: sendto", diag);
 	} else if (rv != p - buffer) {
 		gflog_error(GFARM_MSG_1004168,
-		    "%s: sentdo: short write: %d != %zd",
+		    "%s: sendto: short write: %d != %zd",
 		    diag, rv, p - buffer);
 	}
 }
@@ -8129,7 +8130,7 @@ main(int argc, char **argv)
 		e = e2;
 	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_fatal(GFARM_MSG_1000592,
-		    "cannot get canonical hostname of %s, ask admin to "
+		    "cannot get host information of %s, ask admin to "
 		    "register this node in Gfarm metadata server, died: %s",
 		    canonical_self_name, gfarm_error_string(e));
 	}

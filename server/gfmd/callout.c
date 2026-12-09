@@ -85,7 +85,7 @@ callout_main(void *arg)
 			rv = pthread_cond_timedwait(&cm->have_things_to_run,
 			    &cm->mutex, &c->target_time);
 		if (rv != 0 && rv != ETIMEDOUT) {
-			gflog_fatal(GFARM_MSG_1001490, "s: %s cond wait: %s",
+			gflog_fatal(GFARM_MSG_1001490, "%s cond wait: %s",
 			    module_name, strerror(rv));
 		}
 

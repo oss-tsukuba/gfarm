@@ -678,7 +678,7 @@ replica_check_enqueue(struct inode *inode, struct dirset *tdirset,
 	if (replica_check_queue_is_full(diag)) {
 		REDUCED_NOTICE(GFARM_MSG_1005656, &queue_is_full_state,
 		    "replica_check: %s(%lld, %lld): "
-		    "queue is full (will be proccessed later))",
+		    "queue is full (will be processed later)",
 		    diag, (long long)inum, (long long)gen);
 		return;
 	}
