@@ -933,9 +933,10 @@ gfmdc_server_journal_ready_to_recv(struct mdhost *mh, struct peer *peer,
 				gflog_error(GFARM_MSG_UNFIXED,
 				    "gfmd_channel(%s) : %s: the journal "
 				    "records which the slave gfmd needs are "
-				    "already overwritten, the metadata of "
-				    "the slave gfmd must be copied from "
-				    "the master gfmd by gfdump.postgresql",
+				    "not in the journal file any more, "
+				    "the metadata of the slave gfmd must be "
+				    "copied from the master gfmd "
+				    "by gfdump.postgresql",
 				    host, gfarm_error_string(e));
 			else
 				gflog_error(GFARM_MSG_1002981,
@@ -1365,9 +1366,22 @@ gfmdc_connect(void)
 	}
 	if ((e = gfmdc_client_journal_ready_to_recv(rhost, peer))
 	    != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_1003429,
-		    "gfmd_channel(%s) : %s",
-		    hostname, gfarm_error_string(e));
+		/*
+		 * GFARM_ERR_EXPIRED here is not that of an authentication,
+		 * but the reply to GFM_PROTO_JOURNAL_READY_TO_RECV
+		 */
+		if (e == GFARM_ERR_EXPIRED)
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "gfmd_channel(%s) : %s: the journal records "
+			    "which this gfmd needs are not in the journal "
+			    "file of the master gfmd any more, "
+			    "the metadata of this gfmd must be copied "
+			    "from the master gfmd by gfdump.postgresql",
+			    hostname, gfarm_error_string(e));
+		else
+			gflog_error(GFARM_MSG_1003429,
+			    "gfmd_channel(%s) : %s",
+			    hostname, gfarm_error_string(e));
 		return (e);
 	}
 	gflog_info(GFARM_MSG_1002998,
@@ -1632,21 +1646,10 @@ gfmdc_connect_thread(void *arg)
 			 * IS_RETRIABLE_ERROR() here,
 			 * because We'll wait for a fix of the server setting.
 			 */
-			if (e == GFARM_ERR_EXPIRED)
-				gflog_error(GFARM_MSG_UNFIXED,
-				    "gfmd_channel : "
-				    "give up to connect to the master gfmd: "
-				    "%s: the journal records which this gfmd "
-				    "needs are already overwritten on "
-				    "the master gfmd, the metadata of this "
-				    "gfmd must be copied from the master gfmd "
-				    "by gfdump.postgresql",
-				    gfarm_error_string(e));
-			else
-				gflog_error(GFARM_MSG_1003430,
-				    "gfmd_channel : "
-				    "give up to connect to the master gfmd: "
-				    "%s", gfarm_error_string(e));
+			gflog_error(GFARM_MSG_1003430,
+			    "gfmd_channel : "
+			    "give up to connect to the master gfmd: %s",
+			    gfarm_error_string(e));
 			gfmd_terminate(diag);
 			/* NOTREACHED */
 		}
