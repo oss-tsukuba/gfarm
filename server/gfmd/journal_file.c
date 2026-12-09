@@ -1155,8 +1155,9 @@ journal_find_rw_pos0(FILE *file, int has_writer, size_t file_size,
 	    (min_seqnum == GFARM_UINT64_MAX || db_seqnum + 1 < min_seqnum ||
 	    max_seqnum < db_seqnum)) {
 		e = GFARM_ERR_EXPIRED;
-		gflog_info(GFARM_MSG_1003421,
-		    "%s: seqnum=%llu min_seqnum=%llu max_seqnum=%llu",
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "seqnum mismatch between DB and journal file: %s: "
+		    "db=%llu journal min=%llu max=%llu",
 		    gfarm_error_string(e),
 		    (unsigned long long)db_seqnum,
 		    (unsigned long long)min_seqnum,

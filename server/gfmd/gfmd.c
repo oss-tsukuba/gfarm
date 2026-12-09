@@ -1326,9 +1326,9 @@ dynamic_config_include_file(char *rest_of_line, const char *file, int lineno)
 	}
 	config = fopen(s, "r");
 	if (config == NULL) {
-		gflog_notice(GFARM_MSG_1005222,
-		    "file %s, line %d: %s: cannot open include file",
-		    file, lineno, s);
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "file %s, line %d: %s: cannot open include file: %s",
+		    file, lineno, s, strerror(errno));
 		free(malloced_filename);
 		--gfarm_ctxp->include_nesting_level;
 		return;

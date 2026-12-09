@@ -669,7 +669,7 @@ user_tenant_enter(struct gfarm_user_info *ui, struct user **upp)
 
 	GFARM_MALLOC(u);
 	if (u == NULL) {
-		gflog_debug(GFARM_MSG_1001493,
+		gflog_error(GFARM_MSG_1001493,
 			"allocation of 'user' failed");
 		free(name_in_tenant);
 		return (GFARM_ERR_NO_MEMORY);
@@ -682,7 +682,7 @@ user_tenant_enter(struct gfarm_user_info *ui, struct user **upp)
 	if (entry == NULL) {
 		free(name_in_tenant);
 		free(u);
-		gflog_debug(GFARM_MSG_1001494,
+		gflog_error(GFARM_MSG_1001494,
 			"gfarm_hash_enter() failed");
 		return (GFARM_ERR_NO_MEMORY);
 	}

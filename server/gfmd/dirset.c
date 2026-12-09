@@ -90,7 +90,7 @@ dirset_new(const char *dirsetname, struct user *u)
 
 	list_head = quota_dir_list_new();
 	if (list_head == NULL) {
-		gflog_debug(GFARM_MSG_1004681,
+		gflog_error(GFARM_MSG_1004681,
 		    "dirset_new(%s): no memory for list_head", dirsetname);
 		return (NULL);
 	}
@@ -98,7 +98,7 @@ dirset_new(const char *dirsetname, struct user *u)
 	GFARM_MALLOC(ds);
 	if (ds == NULL) {
 		quota_dir_list_free(list_head);
-		gflog_debug(GFARM_MSG_1004682,
+		gflog_error(GFARM_MSG_1004682,
 		    "dirset_new(%s): no memory", dirsetname);
 		return (NULL);
 	}
@@ -106,7 +106,7 @@ dirset_new(const char *dirsetname, struct user *u)
 	if (ds->dirsetname == NULL) {
 		quota_dir_list_free(list_head);
 		free(ds);
-		gflog_debug(GFARM_MSG_1004683,
+		gflog_error(GFARM_MSG_1004683,
 		    "dirset_new(%s): no memory", dirsetname);
 		return (NULL);
 	}

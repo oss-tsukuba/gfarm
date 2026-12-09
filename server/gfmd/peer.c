@@ -1403,7 +1403,7 @@ peer_set_host(struct peer *peer, char *hostname)
 			return (GFARM_ERR_NO_ERROR);
 		}
 		if ((h = host_lookup(hostname)) == NULL) {
-			gflog_debug(GFARM_MSG_1002769,
+			gflog_warning(GFARM_MSG_1002769,
 				"host %s does not exist", hostname);
 			return (GFARM_ERR_UNKNOWN_HOST);
 		}
@@ -1416,7 +1416,7 @@ peer_set_host(struct peer *peer, char *hostname)
 			return (GFARM_ERR_NO_ERROR);
 		}
 		if ((m = mdhost_lookup(hostname)) == NULL) {
-			gflog_debug(GFARM_MSG_1002771,
+			gflog_warning(GFARM_MSG_1002771,
 				"metadata-host %s does not exist", hostname);
 			return (GFARM_ERR_UNKNOWN_HOST);
 		}

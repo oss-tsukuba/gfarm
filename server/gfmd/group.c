@@ -429,7 +429,7 @@ group_tenant_lookup_or_enter_invalid(const char *groupname)
 	}
 	e = group_tenant_enter(n, &g);
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_notice(GFARM_MSG_1002759,
+		gflog_error(GFARM_MSG_1002759,
 		    "group_tenant_lookup_or_enter_invalid(%s): "
 		    "group_enter: %s",
 		    groupname, gfarm_error_string(e));
@@ -438,7 +438,7 @@ group_tenant_lookup_or_enter_invalid(const char *groupname)
 	}
 	e = group_tenant_remove_in_cache(groupname);
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_notice(GFARM_MSG_1002760,
+		gflog_error(GFARM_MSG_1002760,
 		    "group_tenant_lookup_or_enter_invalid(%s): "
 		    "group_remove: %s",
 		    groupname, gfarm_error_string(e));
@@ -545,7 +545,7 @@ group_info_add(struct gfarm_group_info *gi)
 	struct user *u;
 
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_debug(GFARM_MSG_1000241,
+		gflog_error(GFARM_MSG_1000241,
 		    "group_add_one: adding group %s: %s",
 		    gi->groupname, gfarm_error_string(e));
 		gfarm_group_info_free(gi);
@@ -554,16 +554,16 @@ group_info_add(struct gfarm_group_info *gi)
 	for (i = 0; i < gi->nusers; i++) {
 		u = user_tenant_lookup(gi->usernames[i]);
 		if (u == NULL) {
-			gflog_debug(GFARM_MSG_1000242,
-			    "group_add_one: unknown user %s",
-			    gi->usernames[i]);
+			gflog_warning(GFARM_MSG_UNFIXED,
+			    "group %s is ignored: unknown member user %s",
+			    g->groupname, gi->usernames[i]);
 			(void)group_tenant_remove(g->groupname);
 			e = GFARM_ERR_NO_SUCH_USER;
 			goto free_gi;
 		}
 		e = grpassign_add(u, g);
 		if (e != GFARM_ERR_NO_ERROR) {
-			gflog_debug(GFARM_MSG_1000243,
+			gflog_error(GFARM_MSG_1000243,
 			    "group_add_one: grpassign(%s, %s): %s",
 			    gi->usernames[i], g->groupname,
 			    gfarm_error_string(e));
@@ -586,7 +586,7 @@ group_add_one(void *closure, struct gfarm_group_info *gi)
 
 	if (e != GFARM_ERR_NO_ERROR) {
 		/* cannot use gi.groupname, since it's freed here */
-		gflog_notice(GFARM_MSG_1002314, "group_add_one(): %s",
+		gflog_debug(GFARM_MSG_1002314, "group_add_one(): %s",
 		    gfarm_error_string(e));
 	}
 }
@@ -1178,7 +1178,7 @@ gfm_server_group_info_set(struct peer *peer, int from_client, int skip)
 		e = group_info_add(&gi);
 		if (e != GFARM_ERR_NO_ERROR) {
 			/* cannot use gi.groupname, since it's freed here */
-			gflog_debug(GFARM_MSG_1002317,
+			gflog_error(GFARM_MSG_1002317,
 			    "%s: group_info_add(): %s",
 			    diag, gfarm_error_string(e));
 		}

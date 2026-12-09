@@ -707,8 +707,9 @@ remove_all_xattrs(struct inode *inode, int xmlMode)
 	e = db_xattr_removeall(xmlMode, inode->i_number);
 	if (e != GFARM_ERR_OPERATION_NOT_SUPPORTED) {
 		if (e != GFARM_ERR_NO_ERROR)
-			gflog_debug(GFARM_MSG_1001718,
-			    "db_xattr_removeall() failed: %s",
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "inode %lld: db_xattr_removeall() failed: %s",
+			    (long long)inode->i_number,
 			    gfarm_error_string(e));
 		return;
 	}
@@ -9715,11 +9716,10 @@ inode_check_and_repair_dir_entries(void *closure, struct inode *inode)
 
 	dir = inode->u.c.s.d.entries;
 	if (!dir_cursor_set_pos(dir, 0, &cursor)) {
-		gflog_error(GFARM_MSG_1002837,
+		gflog_fatal(GFARM_MSG_1002837,
 		    "inode_check_and_repair_dir_entries(%llu): "
 		    "cannot get cursor",
 		    (unsigned long long)inode_get_number(inode));
-		abort();
 	}
 	for (;;) {
 		entry = dir_cursor_get_entry(dir, &cursor);
@@ -9900,9 +9900,8 @@ dir_is_empty(Dir dir)
 	int namelen;
 
 	if (!dir_cursor_set_pos(dir, 0, &cursor)) {
-		gflog_error(GFARM_MSG_1000365,
-		    "dir_emptry: cannot get cursor");
-		abort();
+		gflog_fatal(GFARM_MSG_1000365,
+		    "dir_is_empty: cannot get cursor");
 	}
 	for (;;) {
 		entry = dir_cursor_get_entry(dir, &cursor);

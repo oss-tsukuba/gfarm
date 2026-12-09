@@ -353,7 +353,7 @@ move_file_to_lost_found(const char *file, struct stat *stp,
 		     (unsigned long long)inum_old,
 		     (unsigned long long)gen_old, canonical_self_name);
 	} else
-		gflog_notice(GFARM_MSG_1003529, "unknown file is found: "
+		gflog_warning(GFARM_MSG_1003529, "unknown file is found: "
 		     "registered to /lost+found/%016llX%016llX-%s",
 		     (unsigned long long)inum_old,
 		     (unsigned long long)gen_old, canonical_self_name);
@@ -533,7 +533,7 @@ deal_with_invalid_file(const char *file, struct stat *stp, int valid_inum_gen,
 			e = move_file_to_lost_found(file, stp, inum, gen,
 			    size_mismatch);
 		else {
-			gflog_notice(GFARM_MSG_1003530,
+			gflog_warning(GFARM_MSG_1003530,
 			    "%s: unsupported file (ignored)", file);
 			e = GFARM_ERR_INVALID_ARGUMENT;
 		}

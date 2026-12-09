@@ -717,9 +717,17 @@ gfmdc_client_journal_send_unlocked(struct peer *peer,
 	    &to_sn, &no_rec, mdhost_get_name(mh));
 	if (e != GFARM_ERR_NO_ERROR) {
 		mdhost_set_seqnum_state_by_error(mh, e);
-		gflog_notice(GFARM_MSG_1002977,
-		    "reading journal to send to %s: %s",
-		    mdhost_get_name(mh), gfarm_error_string(e));
+		if (e == GFARM_ERR_EXPIRED)
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "reading journal to send to %s: %s: "
+			    "the journal records which the slave gfmd needs "
+			    "are already overwritten, "
+			    "the slave gfmd must be resynchronized",
+			    mdhost_get_name(mh), gfarm_error_string(e));
+		else
+			gflog_notice(GFARM_MSG_1002977,
+			    "reading journal to send to %s: %s",
+			    mdhost_get_name(mh), gfarm_error_string(e));
 		return (e);
 	} else if (no_rec) {
 		mdhost_set_seqnum_ok(mh);
@@ -1900,7 +1908,7 @@ gfmdc_journal_first_sync_thread(void *closure)
 			    (unsigned long long)to_sn,
 			    (unsigned long long)lf_sn);
 		} else {
-			gflog_info(GFARM_MSG_1004769,
+			gflog_error(GFARM_MSG_1004769,
 			    "%s: first sync failed due to expiration. "
 			    "master seqnum %llu, slave %llu",
 			    mdhost_get_name(mh),

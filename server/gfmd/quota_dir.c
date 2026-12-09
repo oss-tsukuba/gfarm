@@ -74,7 +74,7 @@ quota_dir_enter(gfarm_ino_t inum, struct dirset *ds, struct quota_dir **qdp)
 	entry = gfarm_hash_enter(quota_dir_table,
 	    &inum, sizeof(inum), sizeof(qd), &created);
 	if (entry == NULL) {
-		gflog_debug(GFARM_MSG_1004642,
+		gflog_error(GFARM_MSG_1004642,
 		    "quota_dir_enter: gfarm_hash_enter() failed");
 		return (GFARM_ERR_NO_MEMORY);
 	}
@@ -86,7 +86,7 @@ quota_dir_enter(gfarm_ino_t inum, struct dirset *ds, struct quota_dir **qdp)
 	GFARM_MALLOC(qd);
 	if (qd == NULL) {
 		gfarm_hash_purge(quota_dir_table, &inum, sizeof(inum));
-		gflog_debug(GFARM_MSG_1004644,
+		gflog_error(GFARM_MSG_1004644,
 		    "quota_dir_enter: no memory for quota_dir(%lld)",
 		    (long long)inum);
 		return (GFARM_ERR_NO_MEMORY);
