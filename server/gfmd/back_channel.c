@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <assert.h>
 #include <stdarg.h>
+#include <syslog.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <time.h>
@@ -342,7 +343,13 @@ gfs_client_status_request(void *arg)
 		    GFM_CLIENT_CHANNEL_TIMEOUT_INFINITY, GFS_PROTO_STATUS, "");
 	if (e != GFARM_ERR_NO_ERROR) {
 		host_status_reply_waiting_reset(host);
-		gflog_error(GFARM_MSG_1005083,
+		/*
+		 * the reason of a disconnection is logged by the one
+		 * which disconnected
+		 */
+		gflog_message(GFARM_MSG_1005083,
+		    IS_CONNECTION_ERROR(e) ? LOG_INFO : LOG_ERR,
+		    __FILE__, __LINE__, __func__,
 		    "gfs_client_status_request(host=%s, %s): %s",
 		    host_name(host), diag, gfarm_error_string(e));
 	}

@@ -260,6 +260,12 @@ abstract_host_is_unresponsive(struct abstract_host *host, gfarm_int64_t now,
 	else if (host->busy_time != 0 &&
 	    now > host->busy_time + gfarm_metadb_heartbeat_interval) {
 		*busy_secp = now - host->busy_time;
+		/*
+		 * only one thread reports this and disconnects the peer,
+		 * even if several threads see this at the same time
+		 * before the disconnection.
+		 */
+		host->busy_time = 0;
 		unresponsive = 1;
 	}
 
@@ -965,7 +971,22 @@ gfm_server_channel_disconnect_request(struct abstract_host *host,
 	struct peer *peer, const char *proto, const char *op,
 	const char *condition)
 {
+	int connected;
 	static const char diag[] = "gfm_server_channel_disconnect_request";
+
+	/*
+	 * if another thread has already disconnected this peer and
+	 * logged the reason, this is its consequence, not another problem.
+	 */
+	abstract_host_mutex_lock(host, diag);
+	connected = host->peer != NULL && (peer == NULL || peer == host->peer);
+	abstract_host_mutex_unlock(host, diag);
+	if (!connected) {
+		gflog_info(GFARM_MSG_UNFIXED,
+		    "channel(%s) %s %s: %s: already disconnected",
+		    abstract_host_get_name(host), proto, op, condition);
+		return;
+	}
 
 	gflog_warning(GFARM_MSG_1002787,
 	    "%s(%s) %s %s: disconnecting: %s",
