@@ -929,9 +929,18 @@ gfmdc_server_journal_ready_to_recv(struct mdhost *mh, struct peer *peer,
 			}
 		} else {
 			mdhost_set_seqnum_state_by_error(mh, e);
-			gflog_error(GFARM_MSG_1002981,
-			    "gfmd_channel(%s) : %s",
-			    host, gfarm_error_string(e));
+			if (e == GFARM_ERR_EXPIRED)
+				gflog_error(GFARM_MSG_UNFIXED,
+				    "gfmd_channel(%s) : %s: the journal "
+				    "records which the slave gfmd needs are "
+				    "already overwritten, the metadata of "
+				    "the slave gfmd must be copied from "
+				    "the master gfmd by gfdump.postgresql",
+				    host, gfarm_error_string(e));
+			else
+				gflog_error(GFARM_MSG_1002981,
+				    "gfmd_channel(%s) : %s",
+				    host, gfarm_error_string(e));
 		}
 		/*
 		 * if reader is already expired,
@@ -1623,10 +1632,21 @@ gfmdc_connect_thread(void *arg)
 			 * IS_RETRIABLE_ERROR() here,
 			 * because We'll wait for a fix of the server setting.
 			 */
-			gflog_error(GFARM_MSG_1003430,
-			    "gfmd_channel : "
-			    "give up to connect to the master gfmd: %s",
-			    gfarm_error_string(e));
+			if (e == GFARM_ERR_EXPIRED)
+				gflog_error(GFARM_MSG_UNFIXED,
+				    "gfmd_channel : "
+				    "give up to connect to the master gfmd: "
+				    "%s: the journal records which this gfmd "
+				    "needs are already overwritten on "
+				    "the master gfmd, the metadata of this "
+				    "gfmd must be copied from the master gfmd "
+				    "by gfdump.postgresql",
+				    gfarm_error_string(e));
+			else
+				gflog_error(GFARM_MSG_1003430,
+				    "gfmd_channel : "
+				    "give up to connect to the master gfmd: "
+				    "%s", gfarm_error_string(e));
 			gfmd_terminate(diag);
 			/* NOTREACHED */
 		}
