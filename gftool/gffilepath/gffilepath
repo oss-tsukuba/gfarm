@@ -21,9 +21,11 @@ usage()
 	exit 1
 }
 
+# the exit status is that of psql via config-gfarm-update
 query()
 {
-	printf '%s\n' "$1" | config-gfarm-update -o '-tA' $options
+	printf '%s\n' "$1" | config-gfarm-update \
+	    -o '-tA -v ON_ERROR_STOP=1' $options
 }
 
 # display all pathnames (i.e. all hard links) of the inode $1
@@ -65,6 +67,10 @@ from (select sdir, sname from p where depth = 0) s
 left join (select sdir, sname, path from p where dir = 2) r
 on s.sdir = r.sdir and s.sname = r.sname
 order by 1"`
+	if [ $? -ne 0 ]; then
+		echo >&2 "$PROGNAME: cannot access the backend database"
+		return 2
+	fi
 	if [ X"$out" = X ]; then
 		echo >&2 "$PROGNAME: $inum: no such object"
 		return 1
@@ -100,14 +106,14 @@ done
 
 [ $# -gt 0 ] || usage
 
-if [ X"`query 'select 1'`" != X1 ]; then
-	echo >&2 "$PROGNAME: cannot access the backend database"
-	exit 2
-fi
-
 status=0
 while [ $# -gt 0 ]; do
-	filepath "$1" || status=1
+	filepath "$1"
+	case $? in
+	0)	;;
+	1)	status=1;;
+	*)	exit 2;;
+	esac
 	shift
 done
 exit $status
