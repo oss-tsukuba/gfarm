@@ -1,6 +1,7 @@
 #!/bin/sh
 #
-# this program requires additional index on direntry table:
+# this program is slow on a large file system without an additional index
+# on direntry table:
 #
 # create index direntrybyentryinode on direntry (entryinumber);
 
@@ -14,39 +15,56 @@ usage()
 	exit 1
 }
 
-dirpath()
+query()
 {
-	inum=$1
-	if [ X"$inum" = X2 ]; then
-		fullpath="/$fullpath"
-		return
-	fi
-	pinum=`echo "select entryinumber from direntry where dirinumber = $inum and entryname = '..'" | config-gfarm-update -o '-tAF/' $options`
-	if [ X"$pinum" = X ]; then
-		echo >&2 "$pinum: no such object"
-	else
-		name=`echo "select entryname from direntry where dirinumber = $pinum and entryinumber = $inum" | config-gfarm-update -o '-tAF/' $options`
-		if [ X"$name" = X ]; then
-			echo >&2 "$name: no such object"
-		else
-			fullpath="$name/$fullpath"
-			dirpath $pinum
-		fi
-	fi
+	echo "$1" | config-gfarm-update -o '-tAF/' $options
 }
 
+# display the full pathname of the entry $2 in the directory $1
+dirpath()
+{
+	d_inum=$1
+	d_path=$2
+	while [ X"$d_inum" != X2 ]; do
+		d_pinum=`query "select entryinumber from direntry where dirinumber = $d_inum and entryname = '..'"`
+		[ X"$d_pinum" != X ] || return 1
+		d_name=`query "select entryname from direntry where dirinumber = $d_pinum and entryinumber = $d_inum and entryname != '.' and entryname != '..'"`
+		[ X"$d_name" != X ] || return 1
+		d_path="$d_name/$d_path"
+		d_inum=$d_pinum
+	done
+	echo "/$d_path"
+}
+
+# display all pathnames (i.e. all hard links) of the inode $1
 filepath()
 {
 	inum=$1
-	out=`echo "select dirinumber, entryname from direntry where entryinumber = $inum and entryname != '.' and entryname != '..' limit 1" | config-gfarm-update -o '-tAF/' $options`
+	case $inum in
+	''|*[!0-9]*)
+		echo >&2 "$PROGNAME: $inum: invalid inode number"
+		return 1;;
+	2)	echo /
+		return 0;;
+	esac
+	out=`query "select dirinumber, entryname from direntry where entryinumber = $inum and entryname != '.' and entryname != '..' order by dirinumber, entryname"`
 	if [ X"$out" = X ]; then
-		echo >&2 "$inum: no such object"
-	else
-		inum=`echo $out | awk -F/ '{ printf $1 }'`
-		name=`echo $out | awk -F/ '{ printf $2 }'`
-		fullpath="$name"
-		dirpath $inum
+		echo >&2 "$PROGNAME: $inum: no such object"
+		return 1
 	fi
+	rv=0
+	while IFS=/ read -r dinum name; do
+		if dirpath "$dinum" "$name"; then
+			:
+		else
+			echo >&2 "$PROGNAME: $inum: $name:" \
+			    "cannot get the pathname of the directory $dinum"
+			rv=1
+		fi
+	done <<EOF
+$out
+EOF
+	return $rv
 }
 
 while [ $# -gt 0 ]; do
@@ -63,9 +81,16 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
+[ $# -gt 0 ] || usage
+
+if [ X"`query 'select 1'`" != X1 ]; then
+	echo >&2 "$PROGNAME: cannot access the backend database"
+	exit 2
+fi
+
+status=0
 while [ $# -gt 0 ]; do
-	filepath $1
-	echo $fullpath
-	fullpath=
+	filepath "$1" || status=1
 	shift
 done
+exit $status

@@ -33,6 +33,7 @@
 <para>
 引数に指定したinode番号を持つファイルまたはディレクトリの，
 Gfarm でのパス名を表示します．
+ハードリンクが複数あるファイルでは，すべてのパス名を一行に一つずつ表示します．
 inode番号は，gfmd や gfsd のログメッセージ，
 <command moreinfo="none">gfstat</command> コマンド，
 <command moreinfo="none">gfls -i</command> コマンドで表示されます．
@@ -102,23 +103,23 @@ gfsd のスプール・ディレクトリでのパス名を表示する例です
 <refsect1 id="notes"><title>NOTES</title>
 <para>
 このコマンドは DirEntry テーブルをエントリのinode番号で検索します．
-標準ではそのための索引がないため，ファイル数の多いファイルシステムでは
-時間がかかります．以下の索引を作成すると高速になります．
+標準ではそのための索引がないため，inode番号ごとにテーブル全体を走査し，
+ファイル数の多いファイルシステムでは時間がかかります．
+以下の索引を作成すると，検索にその索引が使われます．
 </para>
 <literallayout format="linespecific" class="normal">
 	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber);
 </literallayout>
+<para>
+削除済みでオープン中のファイルにはパス名がないため，見つかりません．
+</para>
 </refsect1>
 
-<refsect1 id="bugs"><title>BUGS</title>
+<refsect1 id="exit-status"><title>EXIT STATUS</title>
 <para>
-ハードリンクが複数あるファイルでは，そのうちの一つだけを表示します．
-</para>
-<para>
-指定したinode番号のファイルやディレクトリがない場合，
-エラーメッセージと空行を表示しますが，終了ステータスは 0 のままです．
-削除済みでオープン中のファイルと，ルートディレクトリ (inode番号 2) は
-見つかりません．
+指定したすべてのinode番号のパス名を表示できた場合は 0，
+不正なinode番号や見つからないinode番号があった場合は 1，
+バックエンドデータベースにアクセスできない場合は 2 を返します．
 </para>
 </refsect1>
 

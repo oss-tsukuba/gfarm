@@ -19,6 +19,8 @@
 <p>
 This command displays the pathname in Gfarm of a file or a directory
 which has the inode number specified in the command argument.
+If a file has multiple hard links, all the pathnames are displayed,
+one pathname per line.
 Inode numbers are displayed in log messages of gfmd and gfsd,
 and by <span class="command"><strong>gfstat</strong></span> and
 <span class="command"><strong>gfls -i</strong></span>.
@@ -73,24 +75,25 @@ in a spool directory of gfsd.
 <a name="notes"></a><h2>NOTES</h2>
 <p>
 This command searches the DirEntry table by the inode number of the entry.
-Since there is no index for that by default, it takes long time
-on a file system which has many files.
-The following index makes it fast.
+Since there is no index for that by default, the whole table is scanned
+for each inode number, which takes long time on a file system
+which has many files.
+The following index is used for the search, if it is created.
 </p>
 <div class="literallayout"><p><br>
 	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber);<br>
 </p></div>
+<p>
+A file which was removed but is still opened does not have a pathname,
+and is not found.
+</p>
 </div>
 <div class="refsect1">
-<a name="bugs"></a><h2>BUGS</h2>
+<a name="exit-status"></a><h2>EXIT STATUS</h2>
 <p>
-If a file has multiple hard links, only one of them is displayed.
-</p>
-<p>
-If there is no file or directory of the inode number, an error message
-and an empty line are displayed, and the exit status is still 0.
-A file which was removed but is still opened, and the root directory
-(the inode number 2) are not found.
+The exit status is 0 if the pathnames of all the inode numbers are displayed,
+1 if there is an inode number which is invalid or is not found,
+and 2 if the backend database cannot be accessed.
 </p>
 </div>
 <div class="refsect1">
