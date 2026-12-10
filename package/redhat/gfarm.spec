@@ -1234,7 +1234,6 @@ fi
 %{prefix}/bin/gfdirquota
 %{prefix}/bin/gfedquota
 %{prefix}/bin/gfexport
-%{prefix}/bin/gffilepath
 %{prefix}/bin/gffindxmlattr
 %{prefix}/bin/gfgetfacl
 %{prefix}/bin/gfgroup
@@ -1375,6 +1374,7 @@ fi
 %{prefix}/sbin/gfmd
 %{prefix}/bin/config-gfarm
 %{prefix}/bin/config-gfarm-update
+%{prefix}/bin/gffilepath
 %{prefix}/bin/gfdump.postgresql
 %{prefix}/bin/gfjournal
 %{prefix}/bin/gfjournaladmin
