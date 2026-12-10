@@ -5393,7 +5393,11 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 		gflog_debug(GFARM_MSG_1001972, "inode_lookup() failed");
 		e = GFARM_ERR_NO_SUCH_OBJECT;
 	} else if (inode_get_gen(inode) != gen) {
-		gflog_debug(GFARM_MSG_1001973, "generation mismatch");
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld: generation mismatch: "
+		    "%lld is requested, but %lld",
+		    diag, (long long)inum, (long long)gen,
+		    (long long)inode_get_gen(inode));
 		e = GFARM_ERR_NO_SUCH_OBJECT;
 	} else if (!inode_is_file(inode)) {
 		gflog_debug(GFARM_MSG_1005960, "%s: not a file", diag);
@@ -5538,7 +5542,11 @@ gfm_server_replica_add(struct peer *peer, int from_client, int skip)
 		e = GFARM_ERR_FILE_BUSY; /* busy file */
 	} else if (inode_get_gen(inode) != gen) {
 		/* though this is not opened for writing... */
-		gflog_debug(GFARM_MSG_1001978, "generation mismatch");
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld: generation mismatch: "
+		    "%lld is requested, but %lld",
+		    diag, (long long)inum, (long long)gen,
+		    (long long)inode_get_gen(inode));
 		e = dead_file_copy_check(inum, gen, spool_host);
 	} else if ((copy = inode_get_file_copy(inode, spool_host)) != NULL) {
 		/* registered replica */
