@@ -327,7 +327,7 @@ db_journal_init(void (*disconnect_request)(struct peer *))
 	if (journal_dir == NULL) {
 		e = GFARM_ERR_INVALID_ARGUMENT;
 		gflog_fatal(GFARM_MSG_1003039,
-		    "gfarm_journal_file_dir is empty : %s",
+		    "metadb_journal_dir is not specified : %s",
 		    gfarm_error_string(e));
 	}
 
@@ -347,7 +347,7 @@ db_journal_init(void (*disconnect_request)(struct peer *))
 		return (e);
 	else if (e != GFARM_ERR_NO_ERROR) {
 		gflog_fatal(GFARM_MSG_1003041,
-		    "gfm_server_journal_file_open : %s",
+		    "journal_file_open : %s",
 		    gfarm_error_string(e));
 	}
 #ifdef DEBUG_JOURNAL

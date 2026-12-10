@@ -1197,7 +1197,7 @@ start_db_journal_threads(void)
 		if ((e = create_detached_thread(db_journal_recvq_thread, NULL))
 		    != GFARM_ERR_NO_ERROR)
 			gflog_fatal(GFARM_MSG_1002724,
-			    "create_detached_thread(db_ournal_recvq_thread): "
+			    "create_detached_thread(db_journal_recvq_thread): "
 			    "%s", gfarm_error_string(e));
 		if ((e = create_detached_thread(db_journal_apply_thread, NULL))
 		    != GFARM_ERR_NO_ERROR)
@@ -1778,7 +1778,7 @@ set_db_ops(void)
 		break;
 	default:
 		gflog_fatal(GFARM_MSG_1000208,
-		    "neither LDAP or PostgreSQL is specified "
+		    "neither LDAP nor PostgreSQL is specified "
 		    "in configuration");
 		break;
 	}

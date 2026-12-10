@@ -683,7 +683,8 @@ gfmdc_wait_journal_syncsend(struct gfmdc_journal_send_closure *c)
 		gflog_notice(GFARM_MSG_1004270,
 		    "journal send to %s: timeout due to no response "
 		    "within %d seconds "
-		    "(synchronous_journal_timeout)", mdhost_get_name(c->host),
+		    "(synchronous_replication_timeout)",
+		    mdhost_get_name(c->host),
 		     gfarm_get_journal_sync_slave_timeout());
 	return (r);
 }

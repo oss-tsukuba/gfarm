@@ -215,7 +215,7 @@ group_tenant_enter(char *groupname, struct group **gpp)
 		name_in_tenant = malloc(len + 1);
 		if (name_in_tenant == NULL) {
 			gflog_error(GFARM_MSG_1005436,
-			    "user_tenant_enter(%s): no memory", groupname);
+			    "group_tenant_enter(%s): no memory", groupname);
 			return (GFARM_ERR_NO_MEMORY);
 		}
 		memcpy(name_in_tenant, groupname, len);
@@ -265,7 +265,7 @@ group_tenant_enter(char *groupname, struct group **gpp)
 	}
 	if (*group_hashtab_ref_in_tenant == NULL) {
 		gflog_error(GFARM_MSG_1005439,
-		    "no meory for group_hashtab of group %s tenant %s",
+		    "no memory for group_hashtab of group %s tenant %s",
 		    name_in_tenant, tenant_name);
 		gfarm_hash_purge(group_hashtab, &groupname, sizeof(groupname));
 		free(name_in_tenant);

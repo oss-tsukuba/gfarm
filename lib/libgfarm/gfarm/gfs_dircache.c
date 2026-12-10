@@ -817,7 +817,7 @@ gfs_readdir_caching_internal(GFS_Dir super, struct gfs_dirent **entryp)
 			 * It's ok to fail in entering the cache,
 			 * since it's merely cache.
 			 */
-			gflog_warning(GFARM_MSG_UNUSED,
+			gflog_warning(GFARM_MSG_UNFIXED,
 			    "dircache: failed to cache %s%s due to no memory",
 			    dir->path, ep->d_name);
 		} else {
@@ -843,7 +843,7 @@ gfs_readdir_caching_internal(GFS_Dir super, struct gfs_dirent **entryp)
 			    stp, nattrs, attrnames, attrvalues,
 			    attrsizes, &now))
 			    != GFARM_ERR_NO_ERROR) {
-				gflog_warning(GFARM_MSG_UNUSED,
+				gflog_warning(GFARM_MSG_UNFIXED,
 				    "dircache: failed to cache %s: %s",
 				    path, gfarm_error_string(e));
 			} else if (!GFARM_S_ISLNK(stp->st_mode) &&
@@ -851,7 +851,7 @@ gfs_readdir_caching_internal(GFS_Dir super, struct gfs_dirent **entryp)
 			    &stat_cache, path,
 			    stp, nattrs, attrnames, attrvalues,
 			    attrsizes, &now)) != GFARM_ERR_NO_ERROR) {
-				gflog_warning(GFARM_MSG_UNUSED,
+				gflog_warning(GFARM_MSG_UNFIXED,
 				    "dircache: failed to cache %s: %s",
 				    path, gfarm_error_string(e));
 			}

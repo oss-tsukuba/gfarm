@@ -1000,7 +1000,6 @@ static gfarm_error_t
 journal_fread_file_header(FILE *file)
 {
 	gfarm_error_t e;
-	int no;
 	off_t pos = 0;
 	int eof;
 	char magic[GFARM_JOURNAL_MAGIC_SIZE];
@@ -1009,25 +1008,32 @@ journal_fread_file_header(FILE *file)
 	errno = 0;
 	if (jounal_fread_fully(file, magic, GFARM_JOURNAL_MAGIC_SIZE,
 	    &pos, &eof) < 0) {
-		no = GFARM_MSG_1002880;
 		e = gfarm_errno_to_error(errno);
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "cannot read the magic of the journal file: %s",
+		    gfarm_error_string(e));
 	} else if (strncmp(magic, GFARM_JOURNAL_FILE_MAGIC,
 	    GFARM_JOURNAL_MAGIC_SIZE) != 0) {
-		no = GFARM_MSG_1002881;
 		e = GFARM_ERR_INTERNAL_ERROR;
+		gflog_error(GFARM_MSG_1002881,
+		    "invalid magic of the journal file");
 	} else if (journal_fread_uint32(file, &version, NULL, &pos) <= 0) {
-		no = GFARM_MSG_1002882;
+		/* a read error, or the file is too short */
 		e = GFARM_ERR_INTERNAL_ERROR;
+		gflog_error(GFARM_MSG_1002882,
+		    "cannot read the version of the journal file");
 	} else if (version != GFARM_JOURNAL_VERSION) {
-		no = GFARM_MSG_1002883;
 		e = GFARM_ERR_INTERNAL_ERROR;
+		gflog_error(GFARM_MSG_1002883,
+		    "unsupported version of the journal file");
 	} else if (fseek(file, JOURNAL_FILE_HEADER_SIZE, SEEK_SET) < 0) {
-		no = GFARM_MSG_1002884;
 		e = gfarm_errno_to_error(errno);
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "cannot seek the journal file: %s",
+		    gfarm_error_string(e));
 	} else
 		return (GFARM_ERR_NO_ERROR);
 
-	gflog_error(no, "invalid journal file format");
 	return (e);
 }
 
@@ -1542,7 +1548,7 @@ journal_file_open(const char *path, size_t max_size,
 	if (cur_size > 0 && max_size > 0 && cur_size > max_size) {
 		e = GFARM_ERR_FILE_TOO_LARGE;
 		gflog_error(GFARM_MSG_1002895,
-		    "journal file is larger than journal_max_size."
+		    "journal file is larger than metadb_journal_max_size."
 		    " path : %s, size : %lu > %lu", path,
 		    (unsigned long)cur_size, (unsigned long)max_size);
 		return (e);
@@ -1551,7 +1557,8 @@ journal_file_open(const char *path, size_t max_size,
 	    max_size < JOURNAL_FILE_MIN_SIZE) {
 		e = GFARM_ERR_INVALID_ARGUMENT;
 		gflog_error(GFARM_MSG_1002896,
-		    "journal_max_size must be larger than %d. current=%lu",
+		    "metadb_journal_max_size must be %d or larger. "
+		    "current=%lu",
 		    JOURNAL_FILE_MIN_SIZE, (unsigned long)max_size);
 		return (e);
 	}
@@ -2094,9 +2101,10 @@ journal_read_rec_header(struct gfp_xdr *xdr, enum journal_operation *opep,
 	if ((unsigned)ope >= GFM_JOURNAL_OPERATION_MAX ||
 	    len >= JOURNAL_RECORD_SIZE_MAX - header_size) {
 		e = GFARM_ERR_INTERNAL_ERROR;
-		gflog_error(GFARM_MSG_1002909,
-		    "invalid operation id (%d): seqnum=%lld: %s",
-		    ope, (unsigned long long)seqnum,
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "invalid operation id (%d) or record length (%u): "
+		    "seqnum=%lld: %s",
+		    ope, (unsigned)len, (unsigned long long)seqnum,
 		    gfarm_error_string(e));
 		return (e);
 	}

@@ -4313,7 +4313,7 @@ inode_new_generation_wait(struct inode *inode, struct peer *peer,
 	}
 	ia = inode->u.c.activity;
 	if (ia == NULL) {
-		gflog_error(GFARM_MSG_UNUSED, "%s: no activity in inode %lld",
+		gflog_error(GFARM_MSG_UNFIXED, "%s: no activity in inode %lld",
 		    diag, (long long)inode_get_number(inode));
 		return (GFARM_ERR_BAD_FILE_DESCRIPTOR);
 	}
@@ -7034,7 +7034,7 @@ inode_get_file_copy(struct inode *inode, struct host *spool_host)
 
 	if (!inode_is_file(inode))
 		gflog_fatal(GFARM_MSG_1000330,
-		    "inode_has_replica: not a file");
+		    "inode_get_file_copy: not a file");
 	for (copy = inode->u.c.s.f.copies; copy != NULL;
 	    copy = copy->host_next) {
 		if (copy->host == spool_host)
@@ -7221,21 +7221,20 @@ inode_getdirpath(struct inode *inode, struct process *process, char **namep)
 			GFARM_MALLOC_ARRAY(s, totallen);
 
 	}
-	if (s == NULL) {
-		gflog_error(GFARM_MSG_1004340, "no memory");
-		e = GFARM_ERR_NO_MEMORY;
-	} else if (depth == 0) {
-		strcpy(s, "/");
-		*namep = s;
-		e = GFARM_ERR_NO_ERROR;
-	} else if (overflow) {
-		assert(s == NULL);
+	if (overflow) { /* `s' is NULL in this case */
 		gflog_error(GFARM_MSG_1004762,
 		    "%s: pathname length %zu too long for dir %lld:%lld:",
 		    diag, totallen,
 		    (long long)inode_get_number(inode),
 		    (long long)inode_get_gen(inode));
 		e = GFARM_ERR_NO_MEMORY;
+	} else if (s == NULL) {
+		gflog_error(GFARM_MSG_1004340, "no memory");
+		e = GFARM_ERR_NO_MEMORY;
+	} else if (depth == 0) {
+		strcpy(s, "/");
+		*namep = s;
+		e = GFARM_ERR_NO_ERROR;
 	} else {
 		totallen = 0;
 		for (i = depth - 1; i >= 0; --i) {

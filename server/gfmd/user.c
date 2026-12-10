@@ -711,7 +711,7 @@ user_tenant_enter(struct gfarm_user_info *ui, struct user **upp)
 	}
 	if (*user_hashtab_ref_in_tenant == NULL) {
 		gflog_error(GFARM_MSG_1005400,
-		    "no meory for user_hashtab of user %s tenant %s",
+		    "no memory for user_hashtab of user %s tenant %s",
 		    name_in_tenant, tenant_name);
 		if (!user_is_null_str(u->ui.gsi_dn)) {
 			gfarm_hash_purge(user_dn_hashtab,

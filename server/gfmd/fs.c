@@ -297,7 +297,7 @@ gfm_server_open_common(const char *diag, struct peer *peer, int from_client,
 	}
 	op = accmode_to_op(flag);
 	if ((op & GFS_W_OK) != 0 && read_only) {
-		gflog_debug(GFARM_MSG_1005181, "%s (%s@%s) parent %llu:%llu"
+		gflog_debug(GFARM_MSG_1005181, "%s (%s@%s) parent %llu:%llu "
 		    "name %s flag 0x%x during read_only",
 		    diag, peer_get_username(peer), peer_get_hostname(peer),
 		    (long long)inode_get_number(base),
@@ -443,7 +443,7 @@ gfm_server_open_common(const char *diag, struct peer *peer, int from_client,
 		} else { /* XXX FIXME */
 			gflog_debug(GFARM_MSG_1003289,
 				"handling for path including '.' or '..' "
-				"haven't be implemented: %s",
+				"has not been implemented: %s",
 				gfarm_error_string(e));
 		}
 	}
@@ -482,7 +482,8 @@ gfm_server_open_common(const char *diag, struct peer *peer, int from_client,
 			}
 		} else { /* XXX FIXME */
 			gflog_debug(GFARM_MSG_1003292,
-			    "handling for path including '.' or '..' haven't be implemented: %s",
+			    "handling for path including '.' or '..' "
+			    "has not been implemented: %s",
 			    gfarm_error_string(e));
 		}
 	}
@@ -625,20 +626,20 @@ gfm_server_open_root(struct peer *peer, int from_client, int skip)
 	else if (!from_client && (spool_host = peer_get_host(peer)) == NULL) {
 		if (debug_mode)
 			gflog_info(GFARM_MSG_1000380,
-			    "open_root: from_client=%d, spool?:%d\n",
+			    "open_root: from_client=%d, spool?:%d",
 			    from_client, spool_host != NULL);
 		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 	} else if ((process = peer_get_process(peer)) == NULL) {
 		if (debug_mode)
 			gflog_info(GFARM_MSG_1000381,
-			    "get_process?:%d\n", process != NULL);
+			    "get_process?:%d", process != NULL);
 		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 
 	} else if ((e = inode_lookup_root(process, op, &inode)) !=
 	    GFARM_ERR_NO_ERROR) {
 		if (debug_mode)
 			gflog_info(GFARM_MSG_1000382,
-			    "inode_lookup_root?:%s\n",
+			    "inode_lookup_root?:%s",
 			    gfarm_error_string(e));
 	} else if ((e = process_open_file(process, inode, flag, 0,
 	    peer, spool_host,
@@ -1004,7 +1005,8 @@ gfm_server_revoke_gfsd_access(struct peer *peer, int from_client, int skip)
 	if ((e = gfm_server_get_request(peer, diag, "i", &fd))
 	    != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1002847,
-		    "revoke_fd_host failed : %s", gfarm_error_string(e));
+		    "revoke_gfsd_access request failed : %s",
+		    gfarm_error_string(e));
 		return (e);
 	}
 	if (skip)
@@ -1320,7 +1322,7 @@ acl_convert:
 			    px->name, px->size, px->value);
 			if (e_ret != GFARM_ERR_NO_ERROR) {
 				gflog_notice(GFARM_MSG_1002501,
-				    "%s@%s: %s returing xattr: %s",
+				    "%s@%s: %s returning xattr: %s",
 				    peer_get_username(peer),
 				    peer_get_hostname(peer),
 				    diag, gfarm_error_string(e_ret));
@@ -1710,7 +1712,7 @@ gfm_server_cksum_set(struct peer *peer, int from_client, int skip)
 	      process_get_file_writable(process, peer, fd, diag) !=
 	      GFARM_ERR_NO_ERROR))) {
 		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
-		gflog_debug(GFARM_MSG_1003802, "user can set cksum: (%s) %s",
+		gflog_debug(GFARM_MSG_1003802, "user cannot set cksum: (%s) %s",
 		    user_tenant_name(user), gfarm_error_string(e));
 	} else if (strlen(cksum_type) > GFM_PROTO_CKSUM_TYPE_MAXLEN ||
 	    cksum_len > GFM_PROTO_CKSUM_MAXLEN) {
@@ -3079,7 +3081,7 @@ reopen_resume(struct peer *peer, void *closure, int *suspendedp)
 	} else if (gfarm_read_only_mode() &&
 	    process_fd_is_for_modification(
 	    process, peer, arg->fd, &inum, &gen, &flags, diag)) {
-		gflog_debug(GFARM_MSG_1005191, "%s (%s@%s) for inode %llu:%llu"
+		gflog_debug(GFARM_MSG_1005191, "%s (%s@%s) for inode %llu:%llu "
 		    "flags 0x%x during read_only",
 		    diag, peer_get_username(peer), peer_get_hostname(peer),
 		    (long long)inum, (long long)gen, flags);
@@ -3169,7 +3171,7 @@ gfm_server_reopen(struct peer *peer, int from_client, int skip,
 	} else if (read_only &&
 	    process_fd_is_for_modification(
 	    process, peer, fd, &inum, &gen, &flags, diag)) {
-		gflog_debug(GFARM_MSG_1005192, "%s (%s@%s) for inode %llu:%llu"
+		gflog_debug(GFARM_MSG_1005192, "%s (%s@%s) for inode %llu:%llu "
 		    "flags 0x%x during read_only",
 		    diag, peer_get_username(peer), peer_get_hostname(peer),
 		    (long long)inum, (long long)gen, flags);
@@ -3298,7 +3300,7 @@ close_write_v2_4_or_later_resume(struct peer *peer, void *closure,
 	gfarm_ino_t inum = 0;
 	gfarm_int64_t old_gen = 0, new_gen = 0;
 	char *trace_log;
-	static const char diag[] = "close_v2_4_resume";
+	static const char diag[] = "close_write_v2_4_or_later_resume";
 
 	giant_lock();
 
@@ -4033,13 +4035,13 @@ generation_updated_common(struct peer *peer, int from_client,
 	    close_mode, result, size, atime, mtime, diag))
 	    != GFARM_ERR_NO_ERROR) {
 		gflog_warning(GFARM_MSG_1002270,
-		    "%s: host %s, fd %d: new generation wakeup(%s): %s\n",
+		    "%s: host %s, fd %d: new generation wakeup(%s): %s",
 		    diag, host_name(spool_host), fd,
 		    gfarm_error_string(result), gfarm_error_string(e));
 	} else if (result != GFARM_ERR_NO_ERROR) {
 		gflog_warning(GFARM_MSG_1003484,
 		    "%s: inode %lld:%lld on host %s, fd %d: "
-		    "new generation rename: %s\n",
+		    "new generation rename: %s",
 		    diag,
 		    (long long)inode_get_number(inode),
 		    (long long)inode_get_gen(inode),
@@ -4186,7 +4188,7 @@ generation_updated_by_cookie_common(struct peer *peer, int from_client,
 			gflog_warning(GFARM_MSG_1004033,
 			    "%s: inode %lld:%lld on host %s, cookie %lld: "
 			    "new generation for size %lld -> %lld - "
-			    "wakeup(%s): %s\n",
+			    "wakeup(%s): %s",
 			    diag,
 			    (long long)inode_get_number(inode),
 			    (long long)inode_get_gen(inode),
@@ -4196,7 +4198,7 @@ generation_updated_by_cookie_common(struct peer *peer, int from_client,
 		} else if (result != GFARM_ERR_NO_ERROR) {
 			gflog_warning(GFARM_MSG_1003702,
 			    "%s: inode %lld:%lld on host %s, cookie %lld: "
-			    "new generation rename: %s\n",
+			    "new generation rename: %s",
 			    diag,
 			    (long long)inode_get_number(inode),
 			    (long long)inode_get_gen(inode),
@@ -4206,7 +4208,7 @@ generation_updated_by_cookie_common(struct peer *peer, int from_client,
 				gflog_warning(GFARM_MSG_1004034,
 				    "%s: inode %lld:%lld on host %s, "
 				    "cookie %lld: new generation rename: "
-				    "size reverted to %lld (from %lld)\n",
+				    "size reverted to %lld (from %lld)",
 				    diag,
 				    (long long)inode_get_number(inode),
 				    (long long)inode_get_gen(inode),
@@ -5372,7 +5374,7 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 	e = gfm_server_get_request(peer, diag, "ll", &inum, &gen);
 	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1001969,
-			"replica_remove request failed: %s",
+			"replica_lost request failed: %s",
 			gfarm_error_string(e));
 		return (e);
 	}
@@ -5391,7 +5393,11 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 		gflog_debug(GFARM_MSG_1001972, "inode_lookup() failed");
 		e = GFARM_ERR_NO_SUCH_OBJECT;
 	} else if (inode_get_gen(inode) != gen) {
-		gflog_debug(GFARM_MSG_1001973, "inode_get_gen() failed");
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld: generation mismatch: "
+		    "%lld is requested, but %lld",
+		    diag, (long long)inum, (long long)gen,
+		    (long long)inode_get_gen(inode));
 		e = GFARM_ERR_NO_SUCH_OBJECT;
 	} else if (!inode_is_file(inode)) {
 		gflog_debug(GFARM_MSG_1005960, "%s: not a file", diag);
@@ -5536,7 +5542,11 @@ gfm_server_replica_add(struct peer *peer, int from_client, int skip)
 		e = GFARM_ERR_FILE_BUSY; /* busy file */
 	} else if (inode_get_gen(inode) != gen) {
 		/* though this is not opened for writing... */
-		gflog_debug(GFARM_MSG_1001978, "inode_get_gen() failed");
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld: generation mismatch: "
+		    "%lld is requested, but %lld",
+		    diag, (long long)inum, (long long)gen,
+		    (long long)inode_get_gen(inode));
 		e = dead_file_copy_check(inum, gen, spool_host);
 	} else if ((copy = inode_get_file_copy(inode, spool_host)) != NULL) {
 		/* registered replica */
