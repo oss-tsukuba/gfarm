@@ -1296,7 +1296,7 @@ gfmdc_connect(void)
 			    "connecting to the master gfmd failed, "
 			    "sleep %d sec: %s", sleep_interval,
 			    gfarm_error_string(e));
-		sleep(sleep_interval);
+		gfarm_sleep(sleep_interval);
 		if (mdhost_self_is_master())
 			break;
 		if (sleep_interval < sleep_max_interval)
@@ -1644,7 +1644,7 @@ gfmdc_connect_thread(void *arg)
 		peer = mdhost_get_peer(mh); /* increment refcount */
 		if (peer != NULL) { /* already connected to the master? */
 			mdhost_put_peer(mh, peer); /* decrement refcount */
-			sleep(GFMDC_CONNECT_INTERVAL);
+			gfarm_sleep(GFMDC_CONNECT_INTERVAL);
 		} else if ((e = gfmdc_connect()) != GFARM_ERR_NO_ERROR &&
 		    !gfm_client_is_connection_error(e)) {
 			/*
