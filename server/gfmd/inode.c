@@ -4313,7 +4313,7 @@ inode_new_generation_wait(struct inode *inode, struct peer *peer,
 	}
 	ia = inode->u.c.activity;
 	if (ia == NULL) {
-		gflog_error(GFARM_MSG_UNUSED, "%s: no activity in inode %lld",
+		gflog_error(GFARM_MSG_UNFIXED, "%s: no activity in inode %lld",
 		    diag, (long long)inode_get_number(inode));
 		return (GFARM_ERR_BAD_FILE_DESCRIPTOR);
 	}
