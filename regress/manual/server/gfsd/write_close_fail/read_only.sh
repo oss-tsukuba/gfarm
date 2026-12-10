@@ -22,6 +22,7 @@ else
 fi
 
 gdbcmd=$localtmp.gdb
+waitcmd=$localtmp.wait
 stopped=$localtmp.stopped
 go=$localtmp.go
 
@@ -30,7 +31,7 @@ read_only() {
 }
 
 trap 'read_only disable 2>/dev/null; $SUDO rm -f $stopped $go; \
-	rm -f $gdbcmd; clean_all; exit $exit_code' 0 $trap_sigs
+	rm -f $gdbcmd $waitcmd; clean_all; exit $exit_code' 0 $trap_sigs
 
 wait_file() {
 	i=0
@@ -61,13 +62,20 @@ pid=`gfsd_client_pid`
 [ -n "$pid" ] || fail "cannot find the gfsd process for the client"
 
 # the gfsd process is killed after this script makes gfmd read_only
+cat >$waitcmd <<_EOF_
+i=0
+until [ -f $go ] || [ \$i -gt $WAIT_MAX ]; do
+	i=\`expr \$i + 1\`
+	sleep 1
+done
+_EOF_
 cat >$gdbcmd <<_EOF_
 handle SIGUSR1 nostop noprint pass
 handle SIGPIPE nostop noprint pass
 break gfm_client_generation_updated_v2_8_request
 continue
 shell touch $stopped
-shell i=0; until [ -f $go ] || [ \$i -gt $WAIT_MAX ]; do i=\`expr \$i + 1\`; sleep 1; done
+shell sh $waitcmd
 kill
 _EOF_
 $SUDO gdb -p $pid -batch -x $gdbcmd >/dev/null 2>&1 &
