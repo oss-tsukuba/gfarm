@@ -12,6 +12,7 @@
 
 ${DEBUG:="false"} && set -xu
 PROGNAME=`basename $0`
+options=
 
 usage()
 {
@@ -22,7 +23,7 @@ usage()
 
 query()
 {
-	echo "$1" | config-gfarm-update -o '-tAF/' $options
+	printf '%s\n' "$1" | config-gfarm-update -o '-tAF/' $options
 }
 
 # display the full pathname of the entry $2 in the directory $1
@@ -38,7 +39,7 @@ dirpath()
 		d_path="$d_name/$d_path"
 		d_inum=$d_pinum
 	done
-	echo "/$d_path"
+	printf '%s\n' "/$d_path"
 }
 
 # display all pathnames (i.e. all hard links) of the inode $1
