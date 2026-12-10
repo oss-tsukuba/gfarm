@@ -266,6 +266,10 @@ GFMD_FAILOVER_AGENT_CONF="`dirname $GFMD_FAILOVER_CONF`/gfmd.failover.agent.conf
 if [ ! -f ${GFMD_CONF} ]; then
 	ABORT "cannot find ${GFMD_CONF}, --prefix option required"
 fi
+if [ ! -r ${GFMD_CONF} ]; then
+	# otherwise the backend database type is determined as "none"
+	ABORT "cannot read ${GFMD_CONF}"
+fi
 
 # determine a backend database type
 if grep '^[ 	]*postgresql_server_host[ 	]' ${GFMD_CONF} >/dev/null
