@@ -111,7 +111,7 @@ Summary: Metadata server for Gfarm file system
 %if "%{pkg_suffix}" != ""
 Provides: %{pkg}-server = %{pkgver}-%{rel}
 %endif
-Requires: %{package_name}-libs = %{pkgver}
+Requires: %{package_name}-libs = %{pkgver}, %{package_name}-client = %{pkgver}
 
 %package ganglia
 Summary: Gfarm performance monitoring plugin for Ganglia
