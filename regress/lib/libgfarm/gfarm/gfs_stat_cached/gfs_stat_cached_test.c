@@ -37,45 +37,44 @@ test_purge(gfarm_error_t (*stat_cached)(const char *, struct gfs_stat *),
 	sprintf(cmd, "gfreg %s %s", opt_local_filepath, opt_gfarm_filepath);
 	rs = system(cmd);
 	if (rs == -1) {
-		gflog_error(GFARM_MSG_UNUSED, "%s : system(\"%s\"): %s",
-			    diag, cmd, strerror(errno));
+		fprintf(stderr, "%s : system(\"%s\"): %s\n",
+		    diag, cmd, strerror(errno));
 		return (0);
 	} else if ((r = WEXITSTATUS(rs)) != 0) {
-		gflog_error(GFARM_MSG_UNUSED, "%s : gfreg returns %d",
-		    diag, r);
+		fprintf(stderr, "%s : gfreg returns %d\n", diag, r);
 		return (0);
 	}
 	if ((e = gfs_lstat_cached(opt_gfarm_filepath, &st))
 	    != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_UNUSED, "%s : gfs_lstat_cached : %s",
+		fprintf(stderr, "%s : gfs_lstat_cached : %s\n",
 		    diag, gfarm_error_string(e));
 		return (0);
 	}
 	gfs_stat_free(&st);
 	if ((e = gfs_unlink(opt_gfarm_filepath)) != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_UNUSED, "%s : gfs_unlink : %s",
+		fprintf(stderr, "%s : gfs_unlink : %s\n",
 		    diag, gfarm_error_string(e));
 		return (0);
 	}
 	if ((e = gfs_stat_cache_purge(opt_gfarm_filepath)) != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_UNUSED, "%s : gfs_stat_cache_purge : %s",
+		fprintf(stderr, "%s : gfs_stat_cache_purge : %s\n",
 		    diag, gfarm_error_string(e));
 		return (0);
 	}
 	if ((e = gfs_stat_cached(opt_gfarm_filepath, &st))
 	    != GFARM_ERR_NO_SUCH_FILE_OR_DIRECTORY) {
-		gflog_error(GFARM_MSG_UNUSED,
+		fprintf(stderr,
 		    "%s : expected gfs_stat_cached returns \"%s\" "
-		    "but return \"%s\"", diag,
+		    "but return \"%s\"\n", diag,
 		    gfarm_error_string(GFARM_ERR_NO_SUCH_FILE_OR_DIRECTORY),
 		    gfarm_error_string(e));
 		return (0);
 	}
 	if ((e = gfs_lstat_cached(opt_gfarm_filepath, &st))
 	    != GFARM_ERR_NO_SUCH_FILE_OR_DIRECTORY) {
-		gflog_error(GFARM_MSG_UNUSED,
-		    "%s : expected gfs_stat_cached returns \"%s\" "
-		    "but return \"%s\"", diag,
+		fprintf(stderr,
+		    "%s : expected gfs_lstat_cached returns \"%s\" "
+		    "but return \"%s\"\n", diag,
 		    gfarm_error_string(GFARM_ERR_NO_SUCH_FILE_OR_DIRECTORY),
 		    gfarm_error_string(e));
 		return (0);
