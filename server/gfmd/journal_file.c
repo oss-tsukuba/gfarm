@@ -1010,24 +1010,24 @@ journal_fread_file_header(FILE *file)
 	errno = 0;
 	if (jounal_fread_fully(file, magic, GFARM_JOURNAL_MAGIC_SIZE,
 	    &pos, &eof) < 0) {
-		no = GFARM_MSG_1002880;
+		no = GFARM_MSG_UNFIXED;
 		msg = "cannot read the magic of the journal file";
 		e = gfarm_errno_to_error(errno);
 	} else if (strncmp(magic, GFARM_JOURNAL_FILE_MAGIC,
 	    GFARM_JOURNAL_MAGIC_SIZE) != 0) {
-		no = GFARM_MSG_1002881;
+		no = GFARM_MSG_UNFIXED;
 		msg = "invalid journal file format";
 		e = GFARM_ERR_INTERNAL_ERROR;
 	} else if (journal_fread_uint32(file, &version, NULL, &pos) <= 0) {
-		no = GFARM_MSG_1002882;
+		no = GFARM_MSG_UNFIXED;
 		msg = "cannot read the version of the journal file";
 		e = GFARM_ERR_INTERNAL_ERROR;
 	} else if (version != GFARM_JOURNAL_VERSION) {
-		no = GFARM_MSG_1002883;
+		no = GFARM_MSG_UNFIXED;
 		msg = "unsupported version of the journal file";
 		e = GFARM_ERR_INTERNAL_ERROR;
 	} else if (fseek(file, JOURNAL_FILE_HEADER_SIZE, SEEK_SET) < 0) {
-		no = GFARM_MSG_1002884;
+		no = GFARM_MSG_UNFIXED;
 		msg = "cannot seek the journal file";
 		e = gfarm_errno_to_error(errno);
 	} else
