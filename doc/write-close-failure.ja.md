@@ -169,7 +169,7 @@ gfmd <warning> [1003557] I:G on HOST: invalid file replica
 gfmd <err> [1003624] replica_check: I:G:USER: lost all replicas
 ```
 
-最終的にファイルは複製なしになり、前の内容と書き込んだ内容はどちらも `/lost+found` に入ります。手動での復旧が必要です。名前の変更が済んでいて、書き込み前後でサイズが同じ場合だけは、不整合と判定されないので何も起きません。
+最終的にファイルは複製なしになり、前の内容と書き込んだ内容はどちらも `/lost+found` に入ります。手動での復旧が必要です。どのファイルが保留中だったかは gfmd のログから調べられます（「gfmd の再起動・フェイルオーバー時に保留中だったファイルを調べる」を参照）。名前の変更が済んでいて、書き込み前後でサイズが同じ場合だけは、不整合と判定されないので何も起きません。
 
 ## ログメッセージ一覧
 
@@ -182,6 +182,8 @@ gfmd <err> [1003624] replica_check: I:G:USER: lost all replicas
 | gfmd notice [1005917] | `the replica on HOST may not exist, the replicas of the previous generation are kept, the gfsd will be asked what it has` | 保留を開始した。ファイルは一時的に読めない | 不要。HOST の gfsd が止まっていれば起動する |
 | gfmd notice [1005931] / [1005930] | `gfsd connection (to HOST) is lost ... inode I:G: whether what was written is in the file is not known until the gfsd is asked` | 保留（または問い合わせ待ち）の原因が gfsd との接続断であることを示す。結果は続く `inode_generation_fhstat_result` の行で分かる | 不要 |
 | gfmd notice [1005917] | `the replica on HOST is the only one, the gfsd will be asked what it has` | 複製が 1 つのファイルで結果が不明。gfsd に問い合わせる | 同上 |
+| gfmd notice | `the gfsd on HOST reported that the replica exists (does not exist), the file cannot be read until read_only mode is disabled and the gfsd is asked again` | 読み出し専用モード中の問い合わせ結果。まだ解決していない。読み出し専用モードを解除すると、もう一度問い合わせて解決する | 不要。読み出し専用モードの解除まで、そのファイルは読めない |
+| gfmd info | `GFM_PROTO_REOPEN (USER@HOST): inode I:G: not settled until read_only mode is disabled` | 読み出し専用モード中に、解決していないファイルの読み出しを断った（利用者には `resource temporarily unavailable`） | 不要 |
 | gfmd notice [1005918] | `the gfsd on HOST reported that the replica exists, the file has what was written (size:S)` | 解決。書き込んだ内容になった | 不要 |
 | gfmd warning [1005919] | `the gfsd on HOST reported that the replica of generation G does not exist, reverted to G-1: the file keeps the previous content` | 解決。前の内容に戻った。書き込みは反映されていない | 書き込んだ内容が必要なら `/lost+found` から取り出す |
 | gfmd notice [1005922] | `the gfsd on HOST reported that the replica was not renamed to generation G, reverted to G-1: the file has what was written` | 解決（複製 1 つ）。世代だけ戻り、内容は書き込んだもの | 不要 |
@@ -220,7 +222,7 @@ gfmd <err> [1003624] replica_check: I:G:USER: lost all replicas
 
 ### まず確認すること
 
-1. gfmd のログで、対象の inode 番号の最後の行を見ます。`inode_generation_fhstat_result` の行があれば解決済みです。
+1. gfmd のログで、対象の inode 番号の最後の行を見ます。`inode_generation_fhstat_result` の行で、`the file has what was written` または `reverted to` を含むものがあれば解決済みです（`the file cannot be read until read_only mode is disabled` は、読み出し専用モード中の問い合わせ結果で、まだ解決していません）。
 2. 保留開始の行（`the gfsd will be asked what it has`）のあとに解決の行がなければ、保留が続いています。書き込みホストの gfsd が動いているか確認し、止まっていれば起動します。gfsd が gfmd に接続すると問い合わせが行われます。
 3. ファイルの状態は次のコマンドで確認できます。
 
@@ -240,6 +242,31 @@ $ gfwhere -al <path>   # 複製のあるホストと状態
 | gfsd がクローズせず終了し、複製が無効にされた（`is abandoned`） | 他の複製の内容（前の内容） | 同上 |
 | 保留が続いている | 一時的に読めない | 書き込みホストの gfsd を起動する。ホストを復旧できない場合は下の「書き込みホストを復旧できない場合」を参照 |
 | `lost all replicas` が出続ける、または `the file has no replica` | 複製なし | 下の手順で `/lost+found` から復旧する |
+
+### gfmd の再起動・フェイルオーバー時に保留中だったファイルを調べる
+
+保留の状態は gfmd のメモリにだけあるので、再起動またはフェイルオーバーした gfmd は、どのファイルが保留中だったかを覚えていません。再起動後のメタデータにも、通常のファイルと区別できる印はありません。`lost all replicas` が出る前に対象を知るには、停止する前の gfmd のログを調べます。
+
+1. 停止した gfmd のログから、保留の開始の行と解決の行を取り出します。フェイルオーバーの場合は、停止した側のホストのログを見ます。
+
+    ```
+    $ grep -e 'the gfsd will be asked what it has' -e 'the file has what was written' -e 'reverted to' -e 'the file has no replica' <gfmd のログ>
+    ```
+
+2. 保留の開始の行（`inode I:G: ... the gfsd will be asked what it has`）があり、その後に同じ inode 番号の解決の行（`the file has what was written`、`reverted to`、`the file has no replica` のいずれか）がないものが、保留中だったファイルです。`I` が inode 番号、`G` が世代番号です。
+3. inode 番号からパス名を調べます。メタデータサーバ上で、root 権限で実行します。
+
+    ```
+    # gffilepath <inode番号>
+    ```
+
+4. 複製の実体は、各ファイルシステムノードのスプールにあります。スプール・ディレクトリからの相対パスは次のコマンドで分かります。書き込んだ内容は書き込みホストの世代 G または G-1、前の内容は他のホストの世代 G-1 です。
+
+    ```
+    $ gfspoolpath -I <inode番号>:<世代番号>
+    ```
+
+5. 対象のファイルは、放置すると読み出しやスプールチェックのたびに複製が外され、複製なしになります（ケース 8）。利用者に知らせ、「複製なしになったファイルを復旧する」の手順で、残したい内容を書き戻します。
 
 ### 書き込み途中の内容を取り出す
 
@@ -263,7 +290,7 @@ $ gfwhere -al <path>   # 複製のあるホストと状態
 
 gfmd の再起動やフェイルオーバーが重なった場合（ケース 8）や、複製が 1 つのファイルで複製が見つからなかった場合です。複製の実体は削除されていないので、`/lost+found` から戻せます。
 
-1. gfmd のログから対象の inode 番号と世代番号を調べます（`lost all replicas` の行の `I:G`）。
+1. gfmd のログから対象の inode 番号と世代番号を調べます（`lost all replicas` の行の `I:G`）。パス名が分からない場合は、メタデータサーバ上で root 権限で `gffilepath <inode番号>` を実行して調べます。
 2. その inode 番号で `/lost+found` を探します。前の内容（世代 G-1）と書き込んだ内容（世代 G）の両方があることがあります。ホスト名と世代番号で区別し、内容を確認して、どちらを戻すか決めます。
 3. まだスプールに残っている世代のファイルがあれば、そのホストの gfsd を再起動すると `/lost+found` に移ります。
 4. 元のパスに書き戻します。
@@ -282,7 +309,7 @@ gfmd の再起動やフェイルオーバーが重なった場合（ケース 8�
 
 ## 制限事項と注意点
 
-- **保留の状態は gfmd のメモリにだけあります。** 次の 3 つが重なると手動の復旧が必要になります（ケース 8）: 複製が 2 つ以上あるファイルで世代更新が失敗する、gfsd にすぐ問い合わせられない、その間に gfmd が再起動またはフェイルオーバーする。
+- **保留の状態は gfmd のメモリにだけあります。** 次の 3 つが重なると手動の復旧が必要になります（ケース 8）: 複製が 2 つ以上あるファイルで世代更新が失敗する、gfsd にすぐ問い合わせられない、その間に gfmd が再起動またはフェイルオーバーする。読み出し専用モードの間は確定できないので、その間の gfmd の再起動やフェイルオーバーでも同じことが起きます。保留中だったファイルは、停止前の gfmd のログから調べます。
 - **gfsd に問い合わせられないのは次の場合です。** 書き込みホストが停止している。または、別のクライアントがそのファイルを書き込みで開いたままにしている（最後の書き込みがクローズするまで問い合わせを待ちます）。
 - **保留中は読めません。** 読み出し、複製作成（`gfrep`、自動複製）は一時的にエラーになります。書き込みホストが停止している間は、追記など既存の内容を開いて書き込む操作もエラーになります（`no space` と表示されることがありますが、容量とは無関係です。新しい gfmd では `no filesystem node` になります）。削除、名前の変更、モードの変更はできます。`gfreg` のように内容を作り直す上書きもでき、成功するとその内容で確定します。
 - **前の内容に戻す処理が延期されることがあります。** 同じ世代の複製の削除が別のホストで残っている間は戻せません。削除先のホストが停止していると、そのホストが戻るまで読めない状態が続きます。データは失われません。
