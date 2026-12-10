@@ -107,6 +107,30 @@ parse_argument_postgresql()
 # search default $BACKEND_PREFIX
 #
 
+# display candidates of the directory of the server commands (initdb,
+# pg_ctl etc.), about the directory $1 in the search path
+pgsql_bindir_candidates()
+{
+	# pg_config may be that of another PostgreSQL than the server,
+	# e.g. pg_config of libpq-devel of the OS with the server of PGDG
+	# (the yum repository of PostgreSQL)
+	[ -x "$1/pg_config" ] && "$1/pg_config" --bindir 2>/dev/null
+
+	if [ -x "$1/psql" ]; then
+		# Debian: /usr/lib/postgresql/<version>/bin
+		"$1/psql" --version 2>/dev/null | awk '{
+			sub(/[.].*/, "", $3)
+			if ($3 != "")
+				print "/usr/lib/postgresql/" $3 "/bin"
+		}'
+		# psql is a symbolic link, e.g. by alternatives of PGDG to
+		# /usr/pgsql-<version>/bin/psql
+		_p=`readlink -f "$1/psql" 2>/dev/null` && dirname "$_p"
+	fi
+
+	echo "$1"
+}
+
 set_default_backend_prefix_postgresql()
 {
 	if [ -z "${BACKEND_PREFIX-}" ]; then
@@ -116,54 +140,18 @@ set_default_backend_prefix_postgresql()
 		IFS=$OIFS
 		for d
 		do
-			# pg_config may be that of another PostgreSQL than
-			# the server, e.g. pg_config of libpq-devel of the OS
-			# with the server of PGDG.  do not use it,
-			# unless initdb is in its bindir.
-			if [ -x "$d/pg_config" ] &&
-			    _p=`$d/pg_config --bindir 2>/dev/null` &&
-			    [ -n "$_p" ] && [ -x "$_p/initdb" ]; then
-				BACKEND_PREFIX=`dirname "$d"`
+			# the first candidate which has initdb
+			_p=`pgsql_bindir_candidates "$d" |
+			    while IFS= read -r _c; do
+				if [ -x "$_c/initdb" ]; then
+					echo "$_c"
+					break
+				fi
+			    done`
+			if [ -n "$_p" ]; then
+				# i.e. -P $BACKEND_PREFIX chooses this too
+				BACKEND_PREFIX=`dirname "$_p"`
 				: ${PGSQL_BINDIR:="$_p"}
-				break
-			fi
-
-			if [ -x "$d/psql" ]; then
-				_ver=`$d/psql --version 2>/dev/null | awk '{print $3}'`
-				_ver=${_ver%%.*}
-				# Debian: the server commands are in
-				# /usr/lib/postgresql/<version>/bin
-				_p="/usr/lib/postgresql/$_ver/bin"
-				if [ -n "$_ver" ] && [ -x "$_p/initdb" ]; then
-					BACKEND_PREFIX=`dirname "$d"`
-					: ${PGSQL_BINDIR:="$_p"}
-					break
-				fi
-				# psql is a symbolic link, e.g. by alternatives
-				# of the packages of PGDG (the yum repository
-				# of PostgreSQL), and the server commands are
-				# only in the directory of its target,
-				# e.g. /usr/pgsql-<version>/bin
-				_p=`readlink -f "$d/psql" 2>/dev/null`
-				[ -n "$_p" ] && _p=`dirname "$_p"`
-				if [ -n "$_p" ] && [ X"$_p" != X"$d" ] &&
-				    [ -x "$_p/initdb" ]; then
-					BACKEND_PREFIX=`dirname "$_p"`
-					: ${PGSQL_BINDIR:="$_p"}
-					break
-				fi
-				# in case that readlink -f is not available
-				_p="/usr/pgsql-$_ver/bin"
-				if [ -n "$_ver" ] && [ -x "$_p/initdb" ]; then
-					BACKEND_PREFIX=`dirname "$_p"`
-					: ${PGSQL_BINDIR:="$_p"}
-					break
-				fi
-			fi
-
-			if [ -x "$d/initdb" ]; then
-				BACKEND_PREFIX=`dirname "$d"`
-				: ${PGSQL_BINDIR:="$d"}
 				break
 			fi
 		done
