@@ -1,8 +1,8 @@
 <html>
 <head>
-<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<meta charset="UTF-8">
 <title>config-gfarm-update</title>
-<meta name="generator" content="DocBook XSL Stylesheets V1.78.1">
+<meta name="generator" content="DocBook XSL Stylesheets Vsnapshot">
 </head>
 <body bgcolor="white" text="black" link="#0000FF" vlink="#840084" alink="#0000FF"><div class="refentry">
 <a name="config-gfarm-update.8"></a><div class="titlepage"></div>
@@ -159,7 +159,8 @@ digest type                  [-d]: md5
 このオプションは無視されます。
 </p></dd>
 <dt><span class="term"><code class="option">-o</code> <em class="parameter"><code>オプション</code></em></span></dt>
-<dd><p>
+<dd>
+<p>
 このオプションを付与した場合、
 <span class="command"><strong>config-gfarm-update</strong></span>がPostgreSQLへの
 フロントエンドターミナルとして<span class="command"><strong>psql</strong></span>を実行する際、
@@ -167,7 +168,16 @@ digest type                  [-d]: md5
 与えられたオプションを<span class="command"><strong>psql</strong></span>に渡します。
 ただし、<code class="option">--update</code>オプションが指定されている場合、
 このオプションは無視されます。
-</p></dd>
+</p>
+<p>
+与えられたオプションは空白で分割されるため、
+引数に空白を含む<span class="command"><strong>psql</strong></span>のオプションは指定できません。
+<span class="command"><strong>psql</strong></span>の終了ステータスが、そのまま
+<span class="command"><strong>config-gfarm-update</strong></span>の終了ステータスになります。
+ただし、標準入力から読んだSQL文が失敗しても、ON_ERROR_STOPを設定していない限り、
+<span class="command"><strong>psql</strong></span>は 0 で終了します。
+</p>
+</dd>
 <dt><span class="term"><code class="option">-j</code> <em class="parameter"><code>ジャーナルファイル用ディレクトリ</code></em></span></dt>
 <dd><p>
 <span class="command"><strong>gfmd</strong></span>によりジャーナルファイルが置かれる

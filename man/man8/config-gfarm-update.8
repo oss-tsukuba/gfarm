@@ -1,7 +1,7 @@
 '\" t
 .\"     Title: config-gfarm-update
-.\"    Author: [FIXME: author] [see http://docbook.sf.net/el/author]
-.\" Generator: DocBook XSL Stylesheets v1.78.1 <http://docbook.sf.net/>
+.\"    Author: [FIXME: author] [see http://www.docbook.org/tdg5/en/html/author]
+.\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
 .\"      Date: 2 Feb 2015
 .\"    Manual: Gfarm
 .\"    Source: Gfarm
@@ -211,6 +211,15 @@ also passes the given option to
 \fBpsql\fR\&. This option is ignored when also
 \fB\-\-update\fR
 option is specified\&.
+.sp
+The given option is split by white spaces, so an option of
+\fBpsql\fR
+whose argument includes a white space cannot be specified\&. The exit status of
+\fBpsql\fR
+becomes the exit status of
+\fBconfig\-gfarm\-update\fR; note that
+\fBpsql\fR
+exits with 0 even if an SQL statement read from the standard input fails, unless ON_ERROR_STOP is set\&.
 .RE
 .PP
 \fB\-j\fR \fIfile\fR
