@@ -171,7 +171,12 @@ gfmd <err> [1003624] replica_check: I:G:USER: lost all replicas
 
 最終的にファイルは複製なしになり、前の内容と書き込んだ内容はどちらも `/lost+found` に入ります。手動での復旧が必要です。どのファイルが保留中だったかは gfmd のログから調べられます（「gfmd の再起動・フェイルオーバー時に保留中だったファイルを調べる」を参照）。名前の変更が済んでいて、書き込み前後でサイズが同じ場合だけは、不整合と判定されないので何も起きません。
 
-読み出し専用モードの間に失敗した場合は、チェックサムにも注意が必要です。gfmd は失敗の時点で前の内容のチェックサムを捨てますが、読み出し専用モードの間はメモリからしか捨てられず、メタデータからの削除は解除時に行います。解除前に gfmd が再起動またはフェイルオーバーすると、前の内容のチェックサムがメタデータに残ります。この場合は、サイズが同じでも、書き込んだ内容の複製は読み出しや複製作成でチェックサムの不一致になります。複製が 1 つのファイルでも同じです。
+読み出し専用モードの間に失敗した場合は、まれにチェックサムにも注意が必要です。gfmd は書き込んだファイルのクローズの時点でチェックサムを削除するので、通常は残りません。ただし、クローズから失敗までの間に、進行中だった複製作成などが前の内容のチェックサムを設定し直すことがあります。gfmd は失敗の時点でこれを捨てますが、読み出し専用モードの間はメモリからしか捨てられず、メタデータからの削除は解除時に行います。解除前に gfmd が再起動またはフェイルオーバーすると、前の内容のチェックサムがメタデータに残ります。この場合は、サイズが同じでも、書き込んだ内容の複製は読み出しや複製作成でチェックサムの不一致になります。複製が 1 つのファイルでも同じです。対象のファイルは、停止した gfmd のログに次の行が出ていて、その後に読み出し専用モードの解除の行がないものです。
+
+```
+gfmd <notice> inode_new_generation_by_fd_finish: inode I:G: the checksum is removed only from memory in read_only mode, it remains in the metadata if gfmd is restarted before read_only mode is disabled
+gfmd <info> [1005130] config changed by (USER@HOST): read_only disabled
+```
 
 ## ログメッセージ一覧
 
@@ -185,6 +190,8 @@ gfmd <err> [1003624] replica_check: I:G:USER: lost all replicas
 | gfmd notice [1005931] / [1005930] | `gfsd connection (to HOST) is lost ... inode I:G: whether what was written is in the file is not known until the gfsd is asked` | 保留（または問い合わせ待ち）の原因が gfsd との接続断であることを示す。結果は続く `inode_generation_fhstat_result` の行で分かる | 不要 |
 | gfmd notice [1005917] | `the replica on HOST is the only one, the gfsd will be asked what it has` | 複製が 1 つのファイルで結果が不明。gfsd に問い合わせる | 同上 |
 | gfmd notice | `the gfsd on HOST reported that the replica exists (does not exist), the file cannot be read until read_only mode is disabled and the gfsd is asked again` | 読み出し専用モード中の問い合わせ結果。まだ解決していない。読み出し専用モードを解除すると、もう一度問い合わせて解決する | 不要。読み出し専用モードの解除まで、そのファイルは読めない |
+| gfmd notice | `inode I:G: the checksum is removed only from memory in read_only mode, it remains in the metadata if gfmd is restarted before read_only mode is disabled` | 読み出し専用モード中の失敗で、クローズの後に設定し直された前の内容のチェックサムを、メモリからだけ捨てた（まれ）。メタデータからは読み出し専用モードの解除時に削除する | 不要。解除前に gfmd が再起動またはフェイルオーバーした場合は、ケース 8 を参照 |
+| gfmd info [1005130] | `config changed by (USER@HOST): read_only enabled (disabled)` | 読み出し専用モードを有効（無効）にした | 不要 |
 | gfmd info | `GFM_PROTO_REOPEN (USER@HOST): inode I:G: not settled until read_only mode is disabled` | 読み出し専用モード中に、解決していないファイルの読み出しを断った（利用者には `resource temporarily unavailable`） | 不要 |
 | gfmd notice [1005918] | `the gfsd on HOST reported that the replica exists, the file has what was written (size:S)` | 解決。書き込んだ内容になった | 不要 |
 | gfmd warning [1005919] | `the gfsd on HOST reported that the replica of generation G does not exist, reverted to G-1: the file keeps the previous content` | 解決。前の内容に戻った。書き込みは反映されていない | 書き込んだ内容が必要なら `/lost+found` から取り出す |
@@ -255,7 +262,7 @@ $ gfwhere -al <path>   # 複製のあるホストと状態
     $ grep -e 'the gfsd will be asked what it has' -e 'the file has what was written' -e 'reverted to' -e 'the file has no replica' <gfmd のログ>
     ```
 
-2. 保留の開始の行（`inode I:G: ... the gfsd will be asked what it has`）があり、その後に同じ inode 番号の解決の行（`the file has what was written`、`reverted to`、`the file has no replica` のいずれか）がないものが、保留中だったファイルです。`I` が inode 番号、`G` が世代番号です。
+2. 保留の開始の行（`inode I:G: ... the gfsd will be asked what it has`）があり、その後に同じ inode 番号の解決の行（`the file has what was written`、`reverted to`、`the file has no replica` のいずれか）がないものが、保留中だったファイルです。`I` が inode 番号、`G` が世代番号です。読み出し専用モードの間に失敗したファイルは、チェックサムもメタデータに残っていることがあります。`the checksum is removed only from memory` の行と、読み出し専用モードの切り替えの行（`config changed by (USER@HOST): read_only enabled` または `disabled`）も合わせて確認します（ケース 8）。
 3. inode 番号からパス名を調べます。メタデータサーバ上で、root 権限で実行します。
 
     ```
@@ -315,7 +322,7 @@ gfmd の再起動やフェイルオーバーが重なった場合（ケース 8�
 
 ## 制限事項と注意点
 
-- **保留の状態は gfmd のメモリにだけあります。** 次の 3 つが重なると手動の復旧が必要になります（ケース 8）: 複製が 2 つ以上あるファイルで世代更新が失敗する、gfsd にすぐ問い合わせられない、その間に gfmd が再起動またはフェイルオーバーする。読み出し専用モードの間は確定できないので、その間の gfmd の再起動やフェイルオーバーでも同じことが起きます。このときは前の内容のチェックサムもメタデータに残ります（ケース 8）。保留中だったファイルは、停止前の gfmd のログから調べます。
+- **保留の状態は gfmd のメモリにだけあります。** 次の 3 つが重なると手動の復旧が必要になります（ケース 8）: 複製が 2 つ以上あるファイルで世代更新が失敗する、gfsd にすぐ問い合わせられない、その間に gfmd が再起動またはフェイルオーバーする。読み出し専用モードの間は確定できないので、その間の gfmd の再起動やフェイルオーバーでも同じことが起きます。このときは、まれに前の内容のチェックサムがメタデータに残ります（ケース 8）。保留中だったファイルは、停止前の gfmd のログから調べます。
 - **gfsd に問い合わせられないのは次の場合です。** 書き込みホストが停止している。または、別のクライアントがそのファイルを書き込みで開いたままにしている（最後の書き込みがクローズするまで問い合わせを待ちます）。
 - **保留中は読めません。** 読み出し、複製作成（`gfrep`、自動複製）は一時的にエラーになります。書き込みホストが停止している間は、追記など既存の内容を開いて書き込む操作もエラーになります（`no space` と表示されることがありますが、容量とは無関係です。新しい gfmd では `no filesystem node` になります）。削除、名前の変更、モードの変更はできます。`gfreg` のように内容を作り直す上書きもでき、成功するとその内容で確定します。
 - **前の内容に戻す処理が延期されることがあります。** 同じ世代の複製の削除が別のホストで残っている間は戻せません。削除先のホストが停止していると、そのホストが戻るまで読めない状態が続きます。データは失われません。

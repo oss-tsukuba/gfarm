@@ -4010,6 +4010,11 @@ inode_generation_uncertain_add(struct inode *inode, struct host *host,
 		 */
 		inode_cksum_remove_in_cache(inode);
 		u->cksum_remove_pending = 1;
+		gflog_notice(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: "
+		    "the checksum is removed only from memory in read_only "
+		    "mode, it remains in the metadata if gfmd is restarted "
+		    "before read_only mode is disabled", diag,
+		    (long long)inode->i_number, (long long)inode->i_gen);
 	}
 	u->since = time(NULL);
 	u->next_warning = u->since + GENERATION_UNCERTAIN_WARNING_INITIAL;

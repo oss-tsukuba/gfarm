@@ -46,8 +46,10 @@ wait_file() {
 
 wait_settled() {
 	i=0
+	# the replica may be already replicated to $OTHER_HOST again
 	until [ X"`get_stat Size`" = X"$new_size" ] &&
-	    [ X"`gfwhere -a $gfile 2>/dev/null`" = X"$GFSD_HOST_NAME" ]; do
+	    gfwhere -a $gfile 2>/dev/null | tr ' ' '\n' |
+	    grep "^$GFSD_HOST_NAME\$" >/dev/null; do
 		i=`expr $i + 1`
 		[ $i -gt $WAIT_MAX ] && return 1
 		sleep 1
