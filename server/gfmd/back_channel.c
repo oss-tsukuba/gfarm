@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <assert.h>
 #include <stdarg.h>
+#include <syslog.h>
 #include <stdlib.h>
 #include <unistd.h>
 #include <time.h>
@@ -342,7 +343,14 @@ gfs_client_status_request(void *arg)
 		    GFM_CLIENT_CHANNEL_TIMEOUT_INFINITY, GFS_PROTO_STATUS, "");
 	if (e != GFARM_ERR_NO_ERROR) {
 		host_status_reply_waiting_reset(host);
-		gflog_error(GFARM_MSG_1005083,
+		/*
+		 * the reason of a disconnection is logged by the one
+		 * which disconnected.
+		 * GFARM_ERR_PROTOCOL is not included, since it may be a bug.
+		 */
+		gflog_message(GFARM_MSG_1005083,
+		    IS_RETRIABLE_ERROR(e) ? LOG_INFO : LOG_ERR,
+		    __FILE__, __LINE__, __func__,
 		    "gfs_client_status_request(host=%s, %s): %s",
 		    host_name(host), diag, gfarm_error_string(e));
 	}
@@ -1117,12 +1125,12 @@ gfm_server_switch_back_channel_common(struct peer *peer, int from_client,
 		gflog_debug(GFARM_MSG_1000404, "gfp_xdr_flush_notimeout");
 	e2 = gfp_xdr_flush_notimeout(peer_get_conn(peer));
 	if (e2 != GFARM_ERR_NO_ERROR)
-		gflog_warning(GFARM_MSG_1000405,
+		gflog_notice(GFARM_MSG_1000405,
 		    "%s: protocol flush: %s",
 		    diag, gfarm_error_string(e2));
 	else if (e == GFARM_ERR_NO_ERROR) {
 		if (host_is_up(host)) /* throw away old connetion */ {
-			gflog_warning(GFARM_MSG_1002440,
+			gflog_notice(GFARM_MSG_1002440,
 			    "back_channel(%s): switching to new connection",
 			    host_name(host));
 			host_disconnect_request(host, NULL);

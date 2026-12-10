@@ -6667,7 +6667,7 @@ inode_fhclose_read(struct inode *inode, struct gfarm_timespec *atime)
 	static const char diag[] = "inode_fhclose_read";
 
 	if (!inode_is_file(inode)) {
-		gflog_error(GFARM_MSG_1003283, "%s: not a file", diag);
+		gflog_notice(GFARM_MSG_1003283, "%s: not a file", diag);
 		return (GFARM_ERR_STALE_FILE_HANDLE);
 	}
 	if (atime != NULL && !gfarm_read_only_mode())
@@ -8035,11 +8035,11 @@ inode_add_replica_internal(struct inode *inode, struct host *spool_host,
 	    copy = copy->host_next) {
 		if (copy->host == spool_host) {
 			if (FILE_COPY_IS_VALID(copy)) {
-				gflog_warning(GFARM_MSG_1001765,
+				gflog_notice(GFARM_MSG_1001765,
 				    "inode_add_replica: already exists");
 				return (GFARM_ERR_ALREADY_EXISTS);
 			} else if ((flags & FILE_COPY_VALID) == 0) {
-				gflog_warning(GFARM_MSG_1002484,
+				gflog_notice(GFARM_MSG_1002484,
 				    "inode_add_replica: %s",
 				    FILE_COPY_IS_BEING_REMOVED(copy) ?
 				    "replication while removal is ongoing" :
@@ -8048,7 +8048,7 @@ inode_add_replica_internal(struct inode *inode, struct host *spool_host,
 				    GFARM_ERR_DEVICE_BUSY /* dst is busy */ :
 				    GFARM_ERR_OPERATION_ALREADY_IN_PROGRESS);
 			} else if (FILE_COPY_IS_BEING_REMOVED(copy)) {
-				gflog_error(GFARM_MSG_1002485,
+				gflog_notice(GFARM_MSG_1002485,
 				    "inode_add_replica: "
 				    "replicated while removal is ongoing");
 				return (GFARM_ERR_DEVICE_BUSY); /*dst is busy*/

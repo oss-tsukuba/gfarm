@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <pthread.h>
 #include <string.h>
+#include <syslog.h>
 #include <stdlib.h>
 #include <stdarg.h>
 #include <unistd.h>
@@ -1172,7 +1173,7 @@ switch_gfmd_channel(struct peer *peer, int from_client,
 	giant_unlock();
 	if (e == GFARM_ERR_NO_ERROR) {
 		if (mdhost_is_up(mh)) { /* throw away old connection */
-			gflog_warning(GFARM_MSG_1002986,
+			gflog_notice(GFARM_MSG_1002986,
 			    "gfmd_channel(%s): switching to new connection",
 			    mdhost_get_name(mh));
 			mdhost_disconnect_request(mh, NULL);
@@ -1227,7 +1228,7 @@ gfm_server_switch_gfmd_channel(struct peer *peer, int from_client,
 		return (e);
 	}
 	if ((e = gfp_xdr_flush(peer_get_conn(peer))) != GFARM_ERR_NO_ERROR)
-		gflog_warning(GFARM_MSG_1002989,
+		gflog_notice(GFARM_MSG_1002989,
 		    "%s: protocol flush: %s",
 		    diag, gfarm_error_string(e));
 	if (debug_mode)
@@ -1288,7 +1289,13 @@ gfmdc_connect(void)
 		    service_user, &gfm_server, NULL, pwd, 1);
 		if (e == GFARM_ERR_NO_ERROR)
 			break;
-		gflog_error(GFARM_MSG_1002993,
+		/*
+		 * a connection error is retried, e.g. the master is down.
+		 * GFARM_ERR_PROTOCOL is not included, since it may be a bug.
+		 */
+		gflog_message(GFARM_MSG_1002993,
+		    IS_RETRIABLE_ERROR(e) ? LOG_NOTICE : LOG_ERR,
+		    __FILE__, __LINE__, __func__,
 		    "gfmd_channel(%s) : %s",
 		    hostname, gfarm_error_string(e));
 		if (sleep_interval < sleep_max_interval)
@@ -1335,7 +1342,7 @@ gfmdc_connect(void)
 	    &gfmd_knows_me))
 	    != GFARM_ERR_NO_ERROR) {
 		if (gfm_client_is_connection_error(e)) {
-			gflog_error(GFARM_MSG_1003427,
+			gflog_notice(GFARM_MSG_1003427,
 			    "gfmd_channel(%s) : %s",
 			    hostname, gfarm_error_string(e));
 		} else {
@@ -1730,7 +1737,7 @@ gfmdc_journal_syncsend_thread(void *closure)
 			break;
 		}
 		if (to_sn == 0) {
-			gflog_warning(GFARM_MSG_1003004,
+			gflog_info(GFARM_MSG_1003004,
 			    "%s: no journal record to send (seqnum=%llu)",
 			    mdhost_get_name(c->host),
 			    (unsigned long long)journal_sync_info.seqnum);

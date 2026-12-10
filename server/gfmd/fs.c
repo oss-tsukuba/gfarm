@@ -441,7 +441,7 @@ gfm_server_open_common(const char *diag, struct peer *peer, int from_client,
 				    "%s", gfarm_error_string(e));
 			}
 		} else { /* XXX FIXME */
-			gflog_warning(GFARM_MSG_1003289,
+			gflog_debug(GFARM_MSG_1003289,
 				"handling for path including '.' or '..' "
 				"haven't be implemented: %s",
 				gfarm_error_string(e));
@@ -481,7 +481,7 @@ gfm_server_open_common(const char *diag, struct peer *peer, int from_client,
 				return (e);
 			}
 		} else { /* XXX FIXME */
-			gflog_warning(GFARM_MSG_1003292,
+			gflog_debug(GFARM_MSG_1003292,
 			    "handling for path including '.' or '..' haven't be implemented: %s",
 			    gfarm_error_string(e));
 		}
@@ -804,7 +804,7 @@ close_error_check(struct peer *peer, gfarm_ino_t inum, gfarm_uint64_t igen,
 {
 	if (e == GFARM_ERR_NO_ERROR)
 		return;
-	gflog_warning(GFARM_MSG_1005069, "%s (%s@%s) %llu:%llu: %s", diag,
+	gflog_notice(GFARM_MSG_1005069, "%s (%s@%s) %llu:%llu: %s", diag,
 		peer_get_username(peer), peer_get_hostname(peer),
 		(unsigned long long)inum, (unsigned long long)igen,
 		gfarm_error_string(e));
@@ -1319,7 +1319,7 @@ acl_convert:
 			e_ret = gfp_xdr_send(client, "sb",
 			    px->name, px->size, px->value);
 			if (e_ret != GFARM_ERR_NO_ERROR) {
-				gflog_warning(GFARM_MSG_1002501,
+				gflog_notice(GFARM_MSG_1002501,
 				    "%s@%s: %s returing xattr: %s",
 				    peer_get_username(peer),
 				    peer_get_hostname(peer),
@@ -1808,7 +1808,7 @@ gfm_server_schedule_file_with_program(struct peer *peer, int from_client,
 	static const char diag[] = "GFM_PROTO_SCHEDULE_FILE_WITH_PROGRAM";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000385,
+	gflog_notice(GFARM_MSG_1000385,
 	    "schedule_file_with_program: not implemented");
 
 	e = gfm_server_get_request(
@@ -2634,7 +2634,7 @@ gfm_server_getdirents(struct peer *peer, int from_client, int skip)
 			e_ret = gfp_xdr_send(client, "sil",
 				p[i].name, p[i].type, p[i].inum);
 			if (e_ret != GFARM_ERR_NO_ERROR) {
-				gflog_warning(GFARM_MSG_1000386,
+				gflog_notice(GFARM_MSG_1000386,
 				    "%s@%s: getdirents: %s",
 				    peer_get_username(peer),
 				    peer_get_hostname(peer),
@@ -2734,7 +2734,7 @@ gfm_server_getdirentsplus(struct peer *peer, int from_client, int skip)
 			    st->st_mtimespec.tv_sec, st->st_mtimespec.tv_nsec,
 			    st->st_ctimespec.tv_sec, st->st_ctimespec.tv_nsec);
 			if (e_ret != GFARM_ERR_NO_ERROR) {
-				gflog_warning(GFARM_MSG_1000387,
+				gflog_notice(GFARM_MSG_1000387,
 				    "%s@%s: getdirentsplus: %s",
 				    peer_get_username(peer),
 				    peer_get_hostname(peer),
@@ -2923,7 +2923,7 @@ acl_convert:
 			    st->st_ctimespec.tv_sec, st->st_ctimespec.tv_nsec,
 			    (int)p[i].nxattrs);
 			if (e_ret != GFARM_ERR_NO_ERROR) {
-				gflog_warning(GFARM_MSG_1002508,
+				gflog_notice(GFARM_MSG_1002508,
 				    "%s@%s: getdirentsplusxattr: %s",
 				    peer_get_username(peer),
 				    peer_get_hostname(peer),
@@ -2935,7 +2935,7 @@ acl_convert:
 				e_ret = gfp_xdr_send(client, "sb",
 				    px->name, px->size, px->value);
 				if (e_ret != GFARM_ERR_NO_ERROR) {
-					gflog_warning(GFARM_MSG_1002509,
+					gflog_notice(GFARM_MSG_1002509,
 					    "%s@%s: getdirentsplusxattr: %s",
 					    peer_get_username(peer),
 					    peer_get_hostname(peer),
@@ -3764,7 +3764,7 @@ fhclose_write_resume(struct peer *peer, void *closure, int *suspendedp)
 		    "%s: peer_get_host() failed", diag);
 		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 	} else if (!inode_is_file(arg->inode)) {
-		gflog_warning(GFARM_MSG_1004028,
+		gflog_notice(GFARM_MSG_1004028,
 		    "%s: inode %lld:%lld: not a file",
 		    diag, (long long)inode_get_number(arg->inode),
 		    (long long)arg->old_gen);
@@ -3827,7 +3827,7 @@ gfm_server_fhclose_write_common(struct peer *peer, int from_client,
 		     "inode_lookup() failed");
 		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 	} else if (!inode_is_file(inode)) {
-		gflog_warning(GFARM_MSG_1004030,
+		gflog_notice(GFARM_MSG_1004030,
 		    "%s: inode %lld:%lld: not a file",
 		    diag, (long long)inum, (long long)*old_genp);
 		e = GFARM_ERR_STALE_FILE_HANDLE;
@@ -4277,7 +4277,7 @@ gfm_server_lock(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFM_PROTO_LOCK";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000388, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_1000388, "%s: not implemented", diag);
 
 	e = gfm_server_get_request(peer, diag, "llii",
 	    &start, &len, &type, &whence);
@@ -4301,7 +4301,7 @@ gfm_server_trylock(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFM_PROTO_TRYLOCK";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000389, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_1000389, "%s: not implemented", diag);
 
 	e = gfm_server_get_request(peer, diag, "llii",
 	    &start, &len, &type, &whence);
@@ -4325,7 +4325,7 @@ gfm_server_unlock(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFM_PROTO_UNLOCK";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000390, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_1000390, "%s: not implemented", diag);
 
 	e = gfm_server_get_request(peer, diag, "llii",
 	    &start, &len, &type, &whence);
@@ -4349,7 +4349,7 @@ gfm_server_lock_info(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFM_PROTO_LOCK_INFO";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000391, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_1000391, "%s: not implemented", diag);
 
 	e = gfm_server_get_request(peer, diag, "llii",
 	    &start, &len, &type, &whence);
@@ -4371,7 +4371,7 @@ gfm_server_glob(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFM_PROTO_GLOB";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000392, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_1000392, "%s: not implemented", diag);
 
 	e = gfm_server_put_reply(peer, diag,
 	    GFARM_ERR_FUNCTION_NOT_IMPLEMENTED, "");
@@ -4386,7 +4386,7 @@ gfm_server_schedule(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFM_PROTO_SCHEDULE";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000393, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_1000393, "%s: not implemented", diag);
 
 	e = gfm_server_put_reply(peer, diag,
 	    GFARM_ERR_FUNCTION_NOT_IMPLEMENTED, "");
@@ -4401,7 +4401,7 @@ gfm_server_pio_open(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFM_PROTO_PIO_OPEN";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000394, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_1000394, "%s: not implemented", diag);
 
 	e = gfm_server_put_reply(peer, diag,
 	    GFARM_ERR_FUNCTION_NOT_IMPLEMENTED, "");
@@ -4416,7 +4416,7 @@ gfm_server_pio_set_paths(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFM_PROTO_PIO_SET_PATHS";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000395, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_1000395, "%s: not implemented", diag);
 
 	e = gfm_server_put_reply(peer, diag,
 	    GFARM_ERR_FUNCTION_NOT_IMPLEMENTED, "");
@@ -4431,7 +4431,7 @@ gfm_server_pio_close(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFM_PROTO_PIO_CLOSE";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000396, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_1000396, "%s: not implemented", diag);
 
 	e = gfm_server_put_reply(peer, diag,
 	    GFARM_ERR_FUNCTION_NOT_IMPLEMENTED, "");
@@ -4446,7 +4446,7 @@ gfm_server_pio_visit(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFM_PROTO_PIO_VISIT";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000397, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_1000397, "%s: not implemented", diag);
 
 	e = gfm_server_put_reply(peer, diag,
 	    GFARM_ERR_FUNCTION_NOT_IMPLEMENTED, "");
@@ -4706,7 +4706,7 @@ gfm_server_replica_list_by_host(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFM_PROTO_REPLICA_LIST_BY_HOST";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000398, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_1000398, "%s: not implemented", diag);
 
 	e = gfm_server_get_request(peer, diag, "si",
 	    &host, &port);
@@ -4733,7 +4733,7 @@ gfm_server_replica_remove_by_host(struct peer *peer, int from_client, int skip)
 	static const char diag[] = "GFM_PROTO_REPLICA_REMOVE_BY_HOST";
 
 	/* XXX - NOT IMPLEMENTED */
-	gflog_error(GFARM_MSG_1000399, "%s: not implemented", diag);
+	gflog_notice(GFARM_MSG_1000399, "%s: not implemented", diag);
 
 	e = gfm_server_get_request(peer, diag, "si",
 	    &host, &port);
@@ -5690,7 +5690,7 @@ gfm_server_replica_get_my_entries_common(
 				e_ret = gfp_xdr_send(client, "ll",
 				    ents[i].inum, ents[i].gen);
 			if (e_ret != GFARM_ERR_NO_ERROR) {
-				gflog_warning(GFARM_MSG_1003494,
+				gflog_notice(GFARM_MSG_1003494,
 				    "replica_get_my_entries @%s: %s",
 				    peer_get_hostname(peer),
 				    gfarm_error_string(e_ret));

@@ -5,6 +5,7 @@
 #include <pthread.h>
 #include <assert.h>
 #include <stdio.h>
+#include <syslog.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -4246,7 +4247,10 @@ db_journal_ops_call(const struct db_ops *ops, gfarm_uint64_t seqnum,
 		return (e);
 	}
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_1003180,
+		/* the callers retry GFARM_ERR_DB_ACCESS_SHOULD_BE_RETRIED */
+		gflog_message(GFARM_MSG_1003180,
+		    e == GFARM_ERR_DB_ACCESS_SHOULD_BE_RETRIED ?
+		    LOG_INFO : LOG_ERR, __FILE__, __LINE__, __func__,
 		    "%s : seqnum=%llu ope=%s : %s",
 		    diag, (unsigned long long)seqnum,
 		    journal_operation_name(ope), gfarm_error_string(e));

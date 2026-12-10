@@ -385,6 +385,16 @@ gflog_put_fd_problem_full(int msg_no,
 	gflog_put_fd_problem_full(msg_no, __FILE__, __LINE__, __func__, \
 	    client, e, __VA_ARGS__)
 
+/*
+ * for an error of a request to gfmd:
+ * a connection error is recovered automatically by a reconnection,
+ * and does not require an action by an administrator.
+ * GFARM_ERR_PROTOCOL is not included, since it may be a bug.
+ */
+#define gflog_gfmd_problem(msg_no, e, ...) \
+	gflog_message(msg_no, IS_RETRIABLE_ERROR(e) ? LOG_NOTICE : LOG_ERR, \
+	    __FILE__, __LINE__, __func__, __VA_ARGS__)
+
 
 static int kill_master_gfsd;
 
@@ -2388,12 +2398,12 @@ gfm_client_compound_put_fd_request(gfarm_int32_t net_fd, const char *diag)
 
 	if ((e = gfm_client_compound_begin_request(gfm_server))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1002291,
+		gflog_gfmd_problem(GFARM_MSG_1002291, e,
 		    "gfmd protocol: compound_begin request error on %s: %s",
 		    diag, gfarm_error_string(e));
 	else if ((e = gfm_client_put_fd_request(gfm_server, net_fd))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1002292,
+		gflog_gfmd_problem(GFARM_MSG_1002292, e,
 		    "gfmd protocol: put_fd request error on %s: %s",
 		    diag, gfarm_error_string(e));
 
@@ -2408,7 +2418,7 @@ gfm_client_compound_put_fd_result(struct gfp_xdr *client, gfarm_int32_t net_fd,
 
 	if ((e = gfm_client_compound_end_request(gfm_server))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1002293,
+		gflog_gfmd_problem(GFARM_MSG_1002293, e,
 		    "gfmd protocol: compound_end request error on %s: %s",
 		    diag, gfarm_error_string(e));
 	else if ((e = gfm_client_compound_begin_result(gfm_server))
@@ -2432,7 +2442,7 @@ gfm_client_compound_end(const char *diag)
 
 	if ((e = gfm_client_compound_end_result(gfm_server))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1002296,
+		gflog_gfmd_problem(GFARM_MSG_1002296, e,
 		    "gfmd protocol: compound_end result error on %s: %s",
 		    diag, gfarm_error_string(e));
 
@@ -2455,17 +2465,17 @@ gfs_server_reopen(const char *diag, struct gfp_xdr *client,
 
 	if ((e = gfm_client_compound_put_fd_request(net_fd, diag))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1004117,
+		gflog_gfmd_problem(GFARM_MSG_1004117, e,
 		    "%s: compound_put_fd_request fd=%d: %s",
 		    diag, net_fd, gfarm_error_string(e));
 	else if ((e = gfm_client_reopen_request(gfm_server))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1004118,
+		gflog_gfmd_problem(GFARM_MSG_1004118, e,
 		    "%s: reopen_request fd=%d: %s",
 		    diag, net_fd, gfarm_error_string(e));
 	else if ((e = gfm_client_cksum_get_request(gfm_server))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003772,
+		gflog_gfmd_problem(GFARM_MSG_1003772, e,
 		    "%s cksum_get request: %s",
 		    diag, gfarm_error_string(e));
 	else if ((e = gfm_client_compound_put_fd_result(client, net_fd, diag))
@@ -2487,7 +2497,7 @@ gfs_server_reopen(const char *diag, struct gfp_xdr *client,
 		    diag, gfarm_error_string(e));
 	else if ((e = gfm_client_compound_end(diag))
 	    != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_1004120,
+		gflog_gfmd_problem(GFARM_MSG_1004120, e,
 		    "%s: compound_end fd=%d: %s",
 		    diag, net_fd, gfarm_error_string(e));
 	} else if (!GFARM_S_ISREG(mode)) {
@@ -2524,7 +2534,7 @@ gfm_client_replica_lost(gfarm_ino_t ino, gfarm_uint64_t gen)
 
 	if ((e = gfm_client_replica_lost_request(gfm_server, ino, gen))
 	     != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1004121,
+		gflog_gfmd_problem(GFARM_MSG_1004121, e,
 		    "%s: replica_lost_request ino=%lld gen=%lld: %s",
 		    diag, (unsigned long long)ino, (unsigned long long)gen,
 		    gfarm_error_string(e));
@@ -2546,12 +2556,12 @@ close_on_metadb_server(struct gfp_xdr *client, gfarm_int32_t fd,
 
 	if ((e = gfm_client_compound_put_fd_request(fd, diag))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1004123,
+		gflog_gfmd_problem(GFARM_MSG_1004123, e,
 		    "%s: compound_put_fd_request fd=%d: %s",
 		    diag, fd, gfarm_error_string(e));
 	else if ((e = gfm_client_close_request(gfm_server))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1004124,
+		gflog_gfmd_problem(GFARM_MSG_1004124, e,
 		    "%s: close_request fd=%d: %s",
 		    diag, fd, gfarm_error_string(e));
 	else if ((e = gfm_client_compound_put_fd_result(client, fd, diag))
@@ -2561,12 +2571,12 @@ close_on_metadb_server(struct gfp_xdr *client, gfarm_int32_t fd,
 		    diag, fd, gfarm_error_string(e));
 	else if ((e = gfm_client_close_result(gfm_server))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1004126,
+		gflog_gfmd_problem(GFARM_MSG_1004126, e,
 		    "%s: close_result() fd=%d: %s",
 		    diag, fd, gfarm_error_string(e));
 	else if ((e = gfm_client_compound_end(diag))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1004127,
+		gflog_gfmd_problem(GFARM_MSG_1004127, e,
 		    "%s: compound_end fd=%d: %s",
 		    diag, fd, gfarm_error_string(e));
 
@@ -3111,12 +3121,13 @@ is_not_modified(struct gfp_xdr *client, gfarm_int32_t fd, const char *diag)
 		e = GFARM_ERR_GFMD_FAILED_OVER;
 	else if ((e = gfm_client_compound_put_fd_request(fd, diag))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003776,
+		gflog_gfmd_problem(GFARM_MSG_1003776, e,
 		    "%s: compound_put_fd_request: %s",
 		    diag, gfarm_error_string(e));
 	else if ((e = gfm_client_cksum_get_request(gfm_server))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003777, "%s cksum_get request: %s",
+		gflog_gfmd_problem(GFARM_MSG_1003777, e,
+		    "%s cksum_get request: %s",
 		    diag, gfarm_error_string(e));
 	else if ((e = gfm_client_compound_put_fd_result(client, fd, diag))
 	    != GFARM_ERR_NO_ERROR)
@@ -3129,7 +3140,7 @@ is_not_modified(struct gfp_xdr *client, gfarm_int32_t fd, const char *diag)
 		gflog_info(GFARM_MSG_1003779, "%s cksum_get result: %s",
 		    diag, gfarm_error_string(e));
 	else if ((e = gfm_client_compound_end(diag)) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003780, "%s: compound_end: %s",
+		gflog_gfmd_problem(GFARM_MSG_1003780, e, "%s: compound_end: %s",
 		    diag, gfarm_error_string(e));
 	else if ((cksum_flags & (GFM_PROTO_CKSUM_GET_MAYBE_EXPIRED|
 	    GFM_PROTO_CKSUM_GET_EXPIRED)) == 0 && cksum_len > 0 &&
@@ -3338,7 +3349,7 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 
 	if ((e = gfm_client_compound_put_fd_request(fd, diag))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003337,
+		gflog_gfmd_problem(GFARM_MSG_1003337, e,
 		    "%s compound_put_fd_request: %s",
 		    diag, gfarm_error_string(e));
 	else if ((fe->flags & (FILE_FLAG_DIGEST_FINISH|FILE_FLAG_DIGEST_AVAIL|
@@ -3346,10 +3357,11 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 	    (e = gfm_client_cksum_set_request(gfm_server,
 	    fe->md_type_name, fe->md_strlen, fe->md_string, 0, 0, 0))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003782, "%s cksum_set request: %s",
+		gflog_gfmd_problem(GFARM_MSG_1003782, e,
+		    "%s cksum_set request: %s",
 		    diag, gfarm_error_string(e));
 	else if ((e = close_request(fe)) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1000488,
+		gflog_gfmd_problem(GFARM_MSG_1000488, e,
 		    "%s close request: %s", diag, gfarm_error_string(e));
 	else if ((e = gfm_client_compound_put_fd_result(client, fd, diag))
 	    != GFARM_ERR_NO_ERROR)
@@ -3370,7 +3382,7 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 			    gfarm_error_string(e));
 	} else if ((e = gfm_client_compound_end(diag))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003339,
+		gflog_gfmd_problem(GFARM_MSG_1003339, e,
 		    "%s compound_end: %s", diag, gfarm_error_string(e));
 
 	if (e != GFARM_ERR_NO_ERROR) {
@@ -3378,7 +3390,7 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 			if (e == GFARM_ERR_READ_ONLY_FILE_SYSTEM) {
 				/* will retry */
 			} else if (fe->new_gen != fe->gen)
-				gflog_error(GFARM_MSG_1003507,
+				gflog_gfmd_problem(GFARM_MSG_1003507, e,
 				    "inode %lld generation %lld -> %lld: "
 				    "error occurred during close operation "
 				    "for writing: %s",
@@ -3386,7 +3398,7 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 				    (long long)fe->new_gen,
 				    gfarm_error_string(e));
 			else
-				gflog_error(GFARM_MSG_1003508,
+				gflog_gfmd_problem(GFARM_MSG_1003508, e,
 				    "inode %lld generation %lld: "
 				    "error occurred during close operation "
 				    "for writing: %s",
@@ -3396,7 +3408,7 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 	} else if (gen_update_result != -1) {
 		if ((e2 = gfm_client_compound_put_fd_request(fd, diag))
 		    != GFARM_ERR_NO_ERROR)
-			gflog_error(GFARM_MSG_1003340,
+			gflog_gfmd_problem(GFARM_MSG_1003340, e2,
 			    "%s compound_put_fd_request: %s",
 			    diag, gfarm_error_string(e2));
 		else if ((fe->flags &
@@ -3406,14 +3418,14 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 		    (e2 = gfm_client_cksum_set_request(gfm_server,
 		    fe->md_type_name, fe->md_strlen, fe->md_string,
 		    0, 0, 0)) != GFARM_ERR_NO_ERROR)
-			gflog_error(GFARM_MSG_1003784,
+			gflog_gfmd_problem(GFARM_MSG_1003784, e2,
 			    "%s cksum_set request: %s",
 			    diag, gfarm_error_string(e2));
 		else if ((e2 = gfm_client_generation_updated_v2_8_request(
 		    gfm_server, gen_update_result, fe->size,
 		    fe->atime, fe->atimensec, fe->mtime, fe->mtimensec))
 		    != GFARM_ERR_NO_ERROR)
-			gflog_error(GFARM_MSG_1002301,
+			gflog_gfmd_problem(GFARM_MSG_1002301, e2,
 			    "%s generation_updated request: %s",
 			    diag, gfarm_error_string(e2));
 		else if ((e2 = gfm_client_compound_put_fd_result(client,
@@ -3427,17 +3439,18 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 		    fe->new_gen == fe->gen + 1 &&
 		    (e2 = gfm_client_cksum_set_result(gfm_server))
 		    != GFARM_ERR_NO_ERROR)
-			gflog_error(GFARM_MSG_1003785,
+			gflog_gfmd_problem(GFARM_MSG_1003785, e2,
 			    "%s cksum_set result: %s",
 			    diag, gfarm_error_string(e2));
 		else if ((e2 = gfm_client_generation_updated_v2_8_result(
 		    gfm_server)) != GFARM_ERR_NO_ERROR)
-			gflog_error(GFARM_MSG_1002302,
+			gflog_gfmd_problem(GFARM_MSG_1002302, e2,
 			    "%s generation_updated result: %s",
 			    diag, gfarm_error_string(e2));
 		else if ((e2 = gfm_client_compound_end(diag))
 		    != GFARM_ERR_NO_ERROR)
-			gflog_error(GFARM_MSG_1003342, "%s compound_end: %s",
+			gflog_gfmd_problem(GFARM_MSG_1003342, e2,
+			    "%s compound_end: %s",
 			    diag, gfarm_error_string(e2));
 		if (e == GFARM_ERR_NO_ERROR)
 			e = e2;
@@ -3478,19 +3491,23 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 	gfarm_int32_t gen_update_result = -1;
 
 	if ((e = fhclose_request(fe))!= GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003344,
+		gflog_gfmd_problem(GFARM_MSG_1003344, e,
 		   "%s: fhclose request: %s", diag, gfarm_error_string(e));
 	else if ((e = fhclose_result(fe, &cookie, &gen_update_result))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003345,
+		gflog_gfmd_problem(GFARM_MSG_1003345, e,
 		    "%s: fhclose result: %s", diag, gfarm_error_string(e));
 
 	if (e != GFARM_ERR_NO_ERROR) {
+		/*
+		 * a connection error is retried once by close_fd_somehow(),
+		 * which logs an error with the inode if the retry fails too.
+		 */
 		if (fe->flags & FILE_FLAG_WRITTEN) {
 			if (e == GFARM_ERR_READ_ONLY_FILE_SYSTEM) {
 				/* will retry */
 			} else if (fe->new_gen != fe->gen)
-				gflog_error(GFARM_MSG_1003509,
+				gflog_gfmd_problem(GFARM_MSG_1003509, e,
 				    "inode %lld generation %lld -> %lld: "
 				    "error occurred during close operation "
 				    "for writing after gfmd failover: %s",
@@ -3498,7 +3515,7 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 				    (long long)fe->new_gen,
 				    gfarm_error_string(e));
 			else
-				gflog_error(GFARM_MSG_1003510,
+				gflog_gfmd_problem(GFARM_MSG_1003510, e,
 				    "inode %lld generation %lld: "
 				    "error occurred during close operation "
 				    "for writing after gfmd failover: %s",
@@ -3618,8 +3635,11 @@ close_fd_somehow(struct gfp_xdr *client,
 				    "close_fd_somehow/fhclose_fd");
 				if ((e = fhclose_fd(client, fe, diag))
 				    != GFARM_ERR_NO_ERROR) {
-					gflog_error(GFARM_MSG_1004135,
-					    "fhclose_fd: %s",
+					gflog_error(GFARM_MSG_UNFIXED,
+					    "fhclose_fd: inode %lld "
+					    "generation %lld: %s",
+					    (long long)fe->ino,
+					    (long long)fe->gen,
 					    gfarm_error_string(e));
 				} else
 					failedover = 1;
@@ -4441,12 +4461,12 @@ replica_adding(struct gfp_xdr *client, gfarm_int32_t net_fd, char *src_host,
 
 	if ((e = gfm_client_compound_put_fd_request(net_fd, diag))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1004144,
+		gflog_gfmd_problem(GFARM_MSG_1004144, e,
 		    "%s: compound_put_fd_request request=%s: %s",
 		    diag, request, gfarm_error_string(e));
 	else if ((e = gfm_client_replica_adding_cksum_request(gfm_server,
 	    src_host)) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1004145,
+		gflog_gfmd_problem(GFARM_MSG_1004145, e,
 		    "%s: gfm_client_replica_adding_request request=%s: %s",
 		    diag, request, gfarm_error_string(e));
 	else if ((e = gfm_client_compound_put_fd_result(client, net_fd, diag))
@@ -4464,7 +4484,7 @@ replica_adding(struct gfp_xdr *client, gfarm_int32_t net_fd, char *src_host,
 			    gfarm_error_string(e));
 	} else if ((e = gfm_client_compound_end(diag))
 	    != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_1004146,
+		gflog_gfmd_problem(GFARM_MSG_1004146, e,
 		    "%s: compound_end request=%s: %s",
 		    diag, request, gfarm_error_string(e));
 		free(cksum_type);
@@ -4496,13 +4516,13 @@ replica_added(struct gfp_xdr *client, gfarm_int32_t net_fd,
 
 	if ((e = gfm_client_compound_put_fd_request(net_fd, diag))
 	    != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1004147,
+		gflog_gfmd_problem(GFARM_MSG_1004147, e,
 		    "%s: compound_put_fd_request request=%s: %s",
 		    diag, request, gfarm_error_string(e));
 	else if ((e = gfm_client_replica_added_cksum_request(gfm_server,
 	    src_err, dst_err, flags, filesize, cksum_type, cksum_len, cksum,
 	    cksum_result_flags)) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1004148,
+		gflog_gfmd_problem(GFARM_MSG_1004148, e,
 		    "%s: gfm_client_replica_added2_request request=%s: %s",
 		    diag, request, gfarm_error_string(e));
 	else if ((e = gfm_client_compound_put_fd_result(client, net_fd, diag))
@@ -4518,7 +4538,7 @@ replica_added(struct gfp_xdr *client, gfarm_int32_t net_fd,
 			    gfarm_error_string(e));
 	} else if ((e = gfm_client_compound_end(diag))
 	    != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_1004149,
+		gflog_gfmd_problem(GFARM_MSG_1004149, e,
 		    "%s: compound_end request=%s: %s",
 		    diag, request, gfarm_error_string(e));
 	}
@@ -6513,7 +6533,7 @@ server(int client_fd, char *client_name, struct sockaddr *client_addr)
 		case GFS_PROTO_RDMA_PWRITE:
 			gfs_server_rdma_pwrite(client); break;
 		default:
-			gflog_warning(GFARM_MSG_1000558, "unknown request %d",
+			gflog_notice(GFARM_MSG_1000558, "unknown request %d",
 			    (int)request);
 			gflog_info(GFARM_MSG_1005227, "last request: %d",
 			    (int)last_request);
@@ -6651,7 +6671,7 @@ gfs_udp_server_reply(int sock,
 	rv = sendto(sock, buffer, p - buffer, 0,
 	    client_addr, client_addr_size);
 	if (rv == -1) {
-		gflog_warning_errno(GFARM_MSG_1004167, "%s: sendto", diag);
+		gflog_notice_errno(GFARM_MSG_1004167, "%s: sendto", diag);
 	} else if (rv != p - buffer) {
 		gflog_error(GFARM_MSG_1004168,
 		    "%s: sentdo: short write: %d != %zd",
@@ -6683,7 +6703,7 @@ gfs_udp_server_failover_notify(int sock,
 	if (reqlen < GFS_UDP_PROTO_FAILOVER_NOTIFY_REQUEST_MIN_SIZE
 	    - GFS_UDP_RPC_HEADER_SIZE) {
 		/* XXX gfarm_sockaddr_to_name */
-		gflog_warning(GFARM_MSG_1004169,
+		gflog_notice(GFARM_MSG_1004169,
 		    "%s: too short: %d bytes", diag,
 		    GFS_UDP_RPC_HEADER_SIZE + reqlen);
 		e = GFARM_ERR_PROTOCOL_NOT_SUPPORTED;
@@ -6692,13 +6712,13 @@ gfs_udp_server_failover_notify(int sock,
 		got_master_name_len = ntohl(u32);
 
 		if (got_master_name_len > GFARM_MAXHOSTNAMELEN) {
-			gflog_warning(GFARM_MSG_1004170,
+			gflog_notice(GFARM_MSG_1004170,
 			    "UDP request: too long hostname: %d bytes",
 			    got_master_name_len);
 			e = GFARM_ERR_MESSAGE_TOO_LONG;
 		} else if (reqlen - (int)(p - request)
 		    != got_master_name_len + sizeof(got_master_port)) {
-			gflog_warning(GFARM_MSG_1004171,
+			gflog_notice(GFARM_MSG_1004171,
 			    "UDP request: invalid packet size: "
 			    "hostname: %d bytes vs packet %d bytes",
 			    got_master_name_len,
@@ -6760,7 +6780,7 @@ gfs_udp_server(int sock,
 
 	if (reqlen < GFS_UDP_RPC_HEADER_SIZE) {
 		gfarm_sockaddr_to_string(client_addr, addr_str, addr_strlen);
-		gflog_warning(GFARM_MSG_1004323, "UDP request: too short: "
+		gflog_notice(GFARM_MSG_1004323, "UDP request: too short: "
 		    "%d bytes from %s", reqlen, addr_str);
 		return;
 	}
@@ -6860,9 +6880,6 @@ gfs_udp_server(int sock,
 		    got_xid[0], got_xid[1], got_xid[2], got_xid[3],
 		    got_xid[4], got_xid[5], got_xid[6], got_xid[7],
 		    got_request_type);
-		gflog_warning(GFARM_MSG_1004180,
-		    "UDP request: unknown request: %d",
-		    got_request_type);
 		e = GFARM_ERR_PROTOCOL_NOT_SUPPORTED;
 	}
 
@@ -6905,7 +6922,7 @@ gfs_udp_server_old_loadav(int sock,
 	    client_addr, client_addr_size);
 	if (rv == -1) {
 		/* XXX gfarm_sockaddr_to_name */
-		gflog_warning_errno(GFARM_MSG_1004181,
+		gflog_notice_errno(GFARM_MSG_1004181,
 		    "UDP loadav: sendto");
 	}
 }
@@ -7012,12 +7029,16 @@ replication_result_notify(struct gfp_xdr *bc_conn,
 	gfsd_local_path(rep->ino, rep->gen, diag, &path);
 
 	if (stat(path, &st) == -1) {
-		gflog_error(GFARM_MSG_1005863,
-			"%s: stat failed for %lld:%lld: %s",
-			diag,
-			(long long)rep->ino,
-			(long long)rep->gen,
-			strerror(errno));
+		/* the file may not exist, if the replication failed */
+		if (errno != ENOENT || (rv == sz &&
+		    res.recv.e.src_errcode == GFARM_ERR_NO_ERROR &&
+		    res.recv.e.dst_errcode == GFARM_ERR_NO_ERROR))
+			gflog_error(GFARM_MSG_1005863,
+			    "%s: stat failed for %lld:%lld: %s",
+			    diag,
+			    (long long)rep->ino,
+			    (long long)rep->gen,
+			    strerror(errno));
 		st.st_size = 0;
 	}
 	free(path);
@@ -7215,7 +7236,7 @@ watch_fds(struct gfp_xdr *conn, gfp_xdr_async_peer_t async)
 		    poll(fds, n, gfarm_metadb_heartbeat_interval * 2 *
 		    GFARM_SECOND_BY_MILLISEC);
 		if (nfound == 0) {
-			gflog_error(GFARM_MSG_1003671,
+			gflog_warning(GFARM_MSG_1003671,
 			    "back channel: gfmd is down");
 			return (0); /* reconnect gfmd */
 		}
@@ -7230,7 +7251,7 @@ watch_fds(struct gfp_xdr *conn, gfp_xdr_async_peer_t async)
 			e = replication_result_notify(conn, async,
 			    fd_rep_map[i]->q);
 			if (e != GFARM_ERR_NO_ERROR) {
-				gflog_error(GFARM_MSG_1003673,
+				gflog_gfmd_problem(GFARM_MSG_1003673, e,
 				    "back channel: "
 				    "communication error: %s",
 				    gfarm_error_string(e));
@@ -7281,7 +7302,7 @@ watch_fds(struct gfp_xdr *conn, gfp_xdr_async_peer_t async)
 
 		nfound = select(max_fd + 1, &fds, NULL, NULL, &timeout);
 		if (nfound == 0) {
-			gflog_error(GFARM_MSG_1002304,
+			gflog_warning(GFARM_MSG_1002304,
 			    "back channel: gfmd is down");
 			return (0); /* reconnect gfmd */
 		}
@@ -7320,7 +7341,7 @@ watch_fds(struct gfp_xdr *conn, gfp_xdr_async_peer_t async)
 				e = replication_result_notify(conn, async,
 				    rep->q);
 				if (e != GFARM_ERR_NO_ERROR) {
-					gflog_error(GFARM_MSG_1002385,
+					gflog_gfmd_problem(GFARM_MSG_1002385, e,
 					    "back channel: "
 					    "communication error: %s",
 					    gfarm_error_string(e));
@@ -7404,7 +7425,7 @@ back_channel_server(void)
 		    (gfarm_int64_t)(getpid() + hack_to_make_cookie_not_work++),
 		    &gfmd_knows_me);
 		if (IS_CONNECTION_ERROR(e)) {
-			gflog_error(GFARM_MSG_1003685,
+			gflog_gfmd_problem(GFARM_MSG_1003685, e,
 			    "back channel disconnected, try to reconnect: %s",
 			    gfarm_error_string(e));
 			goto reconnect_backchannel;
@@ -7447,10 +7468,10 @@ back_channel_server(void)
 			    &type, &xid, &size);
 			if (e != GFARM_ERR_NO_ERROR) {
 				if (e == GFARM_ERR_UNEXPECTED_EOF) {
-					gflog_error(GFARM_MSG_1002386,
+					gflog_notice(GFARM_MSG_1002386,
 					    "back channel disconnected");
 				} else {
-					gflog_error(GFARM_MSG_1002387,
+					gflog_gfmd_problem(GFARM_MSG_1002387, e,
 					    "back channel RPC protocol error, "
 					    "reset: %s", gfarm_error_string(e));
 				}
@@ -7473,7 +7494,8 @@ back_channel_server(void)
 						break;
 					}
 				} else if (IS_CONNECTION_ERROR(rv)) {
-					gflog_error(GFARM_MSG_1002198,
+					gflog_gfmd_problem(
+					    GFARM_MSG_1002198, rv,
 					    "back channel result: %s",
 					    gfarm_error_string(rv));
 					break;
@@ -7488,10 +7510,10 @@ back_channel_server(void)
 			    &request);
 			if (e != GFARM_ERR_NO_ERROR) {
 				if (e == GFARM_ERR_UNEXPECTED_EOF) {
-					gflog_error(GFARM_MSG_1000564,
+					gflog_notice(GFARM_MSG_1000564,
 					    "back channel disconnected");
 				} else {
-					gflog_error(GFARM_MSG_1000565,
+					gflog_gfmd_problem(GFARM_MSG_1000565, e,
 					    "(back channel) request error, "
 					    "reset: %s", gfarm_error_string(e));
 				}
@@ -7541,7 +7563,7 @@ back_channel_server(void)
 				break;
 			}
 			if (e != GFARM_ERR_NO_ERROR) {
-				gflog_error(GFARM_MSG_1003675,
+				gflog_gfmd_problem(GFARM_MSG_1003675, e,
 				    "back channel disconnected "
 				    "during a reply: %s",
 				    gfarm_error_string(e));

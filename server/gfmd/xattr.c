@@ -1652,7 +1652,7 @@ quit:
 				    ctxp->entries[i].path,
 				    ctxp->entries[i].attrname);
 			if (e != GFARM_ERR_NO_ERROR) {
-				gflog_warning(GFARM_MSG_1000420,
+				gflog_notice(GFARM_MSG_1000420,
 				    "%s@%s: findxmlattr: %s",
 					peer_get_username(peer),
 					peer_get_hostname(peer),
