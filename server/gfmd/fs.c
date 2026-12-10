@@ -390,7 +390,8 @@ gfm_server_open_common(const char *diag, struct peer *peer, int from_client,
 					    diag)) != GFARM_ERR_NO_ERROR) {
 						gflog_error(GFARM_MSG_UNFIXED,
 						    "%s: fd %d: "
-						    "process_get_path_for_trace_log(): "
+						    "process_get_path_"
+						    "for_trace_log(): "
 						    "%s", diag, (int)cfd,
 						    gfarm_error_string(e));
 					} else {
