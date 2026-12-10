@@ -43,9 +43,18 @@ filepath()
 	''|*[!0-9]*)
 		echo >&2 "$PROGNAME: $inum: invalid inode number"
 		return 1;;
-	2)	echo /
-		return 0;;
 	esac
+	# 02 is 2
+	while :; do
+		case $inum in
+		0?*)	inum=${inum#0};;
+		*)	break;;
+		esac
+	done
+	if [ X"$inum" = X2 ]; then
+		echo /
+		return 0
+	fi
 	out=`query "
 with recursive p(sdir, sname, depth, dir, path) as (
 	select dirinumber, entryname, 0, dirinumber, cast(entryname as text)
