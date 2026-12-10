@@ -4,7 +4,8 @@
 # a written file is pending, and the gfsd process for the client dies
 # after the rename of the replica:
 # - the close fails
-# - the replicas of the previous generation are kept
+# - the replicas of the previous generation are kept, and the file
+#   cannot be read in read_only mode
 # - when read_only mode is disabled, gfmd asks the gfsd about the replica,
 #   and the file has what was written
 #
@@ -97,6 +98,9 @@ new_gen=`get_stat Gen`
 # the replica of the previous generation is held, not removed
 gfwhere -a $gfile | tr ' ' '\n' | grep "^$OTHER_HOST\$" >/dev/null ||
 	fail "the replica on $OTHER_HOST is not kept in read_only mode"
+
+gfexport $gfile >/dev/null 2>&1 &&
+	fail "the file can be read in read_only mode"
 
 read_only disable || fail "cannot disable read_only mode"
 wait_settled || fail "the file is not settled after read_only mode"

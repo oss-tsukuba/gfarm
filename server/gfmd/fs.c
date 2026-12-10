@@ -3166,6 +3166,7 @@ gfm_server_reopen(struct peer *peer, int from_client, int skip,
 	gfarm_int32_t mode = 0, flags = 0, to_create = 0;
 	struct reopen_resume_arg *arg;
 	int read_only, transaction = 0;
+	struct inode *uncertain_inode;
 
 	/* for gfarm_file_trace */
 	gfarm_error_t e2;
@@ -3201,6 +3202,24 @@ gfm_server_reopen(struct peer *peer, int from_client, int skip,
 		    diag, peer_get_username(peer), peer_get_hostname(peer),
 		    (long long)inum, (long long)gen, flags);
 		e = GFARM_ERR_READ_ONLY_FILE_SYSTEM;
+	} else if (read_only &&
+	    process_get_file_inode(process, peer, fd, &uncertain_inode, diag)
+	    == GFARM_ERR_NO_ERROR && inode_is_file(uncertain_inode) &&
+	    inode_generation_is_uncertain(uncertain_inode)) {
+		/*
+		 * the size (and the generation) cannot be fixed until
+		 * read_only mode is disabled, and a read would return
+		 * what was written up to the previous size,
+		 * see inode_generation_fhstat_result().
+		 * this must not be returned by process_reopen_file(),
+		 * since it means a pending generation update below.
+		 */
+		gflog_info(GFARM_MSG_UNFIXED, "%s (%s@%s): inode %lld:%lld: "
+		    "not settled until read_only mode is disabled", diag,
+		    peer_get_username(peer), peer_get_hostname(peer),
+		    (long long)inode_get_number(uncertain_inode),
+		    (long long)inode_get_gen(uncertain_inode));
+		e = GFARM_ERR_RESOURCE_TEMPORARILY_UNAVAILABLE;
 	} else {
 		if (!read_only && db_begin(diag) == GFARM_ERR_NO_ERROR)
 			transaction = 1;

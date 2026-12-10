@@ -421,7 +421,7 @@ gfs_client_fhstat_result(void *p, void *closure, size_t size)
 	gfarm_int64_t atime_sec, mtime_sec;
 	gfarm_int32_t atime_nsec, mtime_nsec;
 	struct gfarm_timespec atime, mtime;
-	int transaction = 0;
+	int transaction = 0, read_only;
 	static const char diag[] = "GFS_PROTO_FHSTAT";
 
 	e = gfs_client_recv_result(peer, arg->host, size, diag, "llili",
@@ -432,14 +432,22 @@ gfs_client_fhstat_result(void *p, void *closure, size_t size)
 		mtime.tv_sec = mtime_sec;
 		mtime.tv_nsec = mtime_nsec;
 		giant_lock();
-		if (db_begin(diag) == GFARM_ERR_NO_ERROR)
+		/*
+		 * db_begin() must not be called in read_only mode.
+		 * inode_generation_fhstat_result() only logs the reply
+		 * in that case, and the gfsd is asked again after
+		 * read_only mode is disabled.
+		 */
+		read_only = gfarm_read_only_mode();
+		if (!read_only && db_begin(diag) == GFARM_ERR_NO_ERROR)
 			transaction = 1;
 		inode_generation_fhstat_result(arg->ino, arg->gen, arg->host,
 		    e, filesize, &atime, &mtime);
 		if (transaction)
 			db_end(diag);
 		/* see dead_file_copy_host_connected() */
-		if (!inode_is_opened_for_writing_by_number(arg->ino))
+		if (!read_only &&
+		    !inode_is_opened_for_writing_by_number(arg->ino))
 			dead_file_copy_release_held_at_close(arg->ino);
 		giant_unlock();
 	} else {
@@ -449,13 +457,15 @@ gfs_client_fhstat_result(void *p, void *closure, size_t size)
 		atime.tv_sec = mtime.tv_sec = 0;
 		atime.tv_nsec = mtime.tv_nsec = 0;
 		giant_lock();
-		if (db_begin(diag) == GFARM_ERR_NO_ERROR)
+		read_only = gfarm_read_only_mode();
+		if (!read_only && db_begin(diag) == GFARM_ERR_NO_ERROR)
 			transaction = 1;
 		inode_generation_fhstat_result(arg->ino, arg->gen, arg->host,
 		    e, 0, &atime, &mtime);
 		if (transaction)
 			db_end(diag);
-		if (!inode_is_opened_for_writing_by_number(arg->ino))
+		if (!read_only &&
+		    !inode_is_opened_for_writing_by_number(arg->ino))
 			dead_file_copy_release_held_at_close(arg->ino);
 		giant_unlock();
 	}
