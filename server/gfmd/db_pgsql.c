@@ -417,7 +417,7 @@ pgsql_get_binary(PGresult *res, int row, const char *field_name, int *size)
  *	otherwise the caller of this function should call PQclear().
  */
 static int
-pgsql_should_retry(PGresult *res)
+pgsql_should_retry(PGresult *res, const char *diag)
 {
 	int retry = 0;
 	char *pge = PQresultErrorField(res, PG_DIAG_SQLSTATE);
@@ -427,12 +427,13 @@ pgsql_should_retry(PGresult *res)
 		 * the reconnection is automatic.  the transaction is
 		 * retried, if the metadata replication is enabled,
 		 * otherwise it may be lost (see below).
+		 * diag shows which operation it is.
 		 */
-		gflog_message(GFARM_MSG_1002331,
+		gflog_message(GFARM_MSG_UNFIXED,
 		    gfarm_get_metadb_replication_enabled() ?
 		    LOG_NOTICE : LOG_WARNING, __FILE__, __LINE__, __func__,
-		    "PostgreSQL connection is down: %s: %s",
-		    (pge != NULL) ? pge : "no SQL state",
+		    "PostgreSQL connection is down: %s: %s: %s",
+		    diag, (pge != NULL) ? pge : "no SQL state",
 		    PQresultErrorMessage(res));
 		PQclear(res);
 		for (;;) {
@@ -495,7 +496,7 @@ gfarm_pgsql_check_misc(PGresult *res, const char *command, const char *diag)
 
 	if (PQresultStatus(res) == PGRES_COMMAND_OK) {
 		e = GFARM_ERR_NO_ERROR;
-	} else if (pgsql_should_retry(res)) {
+	} else if (pgsql_should_retry(res, diag)) {
 		e = GFARM_ERR_DB_ACCESS_SHOULD_BE_RETRIED;
 	} else {
 		e = GFARM_ERR_UNKNOWN;
@@ -512,7 +513,7 @@ gfarm_pgsql_check_select(PGresult *res, const char *command, const char *diag)
 
 	if (PQresultStatus(res) == PGRES_TUPLES_OK) {
 		e = GFARM_ERR_NO_ERROR;
-	} else if (pgsql_should_retry(res)) {
+	} else if (pgsql_should_retry(res, diag)) {
 		e = GFARM_ERR_DB_ACCESS_SHOULD_BE_RETRIED;
 	} else {
 		e = GFARM_ERR_UNKNOWN;
@@ -530,7 +531,7 @@ gfarm_pgsql_check_insert(PGresult *res,
 
 	if (PQresultStatus(res) == PGRES_COMMAND_OK) {
 		e = GFARM_ERR_NO_ERROR;
-	} else if (pgsql_should_retry(res)) {
+	} else if (pgsql_should_retry(res, diag)) {
 		e = GFARM_ERR_DB_ACCESS_SHOULD_BE_RETRIED;
 	} else {
 		char *err = PQresultErrorField(res, PG_DIAG_SQLSTATE);
@@ -562,7 +563,7 @@ gfarm_pgsql_check_update_or_delete0(PGresult *res,
 	char *pge;
 
 	if (PQresultStatus(res) != PGRES_COMMAND_OK) {
-		if (pgsql_should_retry(res))
+		if (pgsql_should_retry(res, diag))
 			return (GFARM_ERR_DB_ACCESS_SHOULD_BE_RETRIED);
 		else if ((pge = PQresultErrorField(res, PG_DIAG_SQLSTATE))
 		    != NULL &&
@@ -673,7 +674,7 @@ gfarm_pgsql_exec_params_with_retry(const char *command,
 		    paramTypes, paramValues, paramLengths, paramFormats,
 		    resultFormat);
 	} while (PQresultStatus(res) != PGRES_COMMAND_OK &&
-	    pgsql_should_retry(res));
+	    pgsql_should_retry(res, command)); /* no diag here */
 	return (res);
 }
 
@@ -694,7 +695,7 @@ gfarm_pgsql_start(const char *diag)
 
 	if (PQresultStatus(res) != PGRES_COMMAND_OK) {
 		/* a lost connection is logged by pgsql_should_retry() */
-		if (pgsql_should_retry(res))
+		if (pgsql_should_retry(res, diag))
 			return (GFARM_ERR_DB_ACCESS_SHOULD_BE_RETRIED);
 		gflog_error(GFARM_MSG_1003244, "%s transaction BEGIN: %s",
 		    diag, PQresultErrorMessage(res));
@@ -723,7 +724,7 @@ gfarm_pgsql_start_with_retry(const char *diag)
 	do {
 		res = PQexec(conn, "START TRANSACTION");
 	} while (PQresultStatus(res) != PGRES_COMMAND_OK &&
-	    pgsql_should_retry(res));
+	    pgsql_should_retry(res, diag));
 	if (PQresultStatus(res) != PGRES_COMMAND_OK) {
 		gflog_error(GFARM_MSG_1000428, "%s transaction BEGIN: %s",
 		    diag, PQresultErrorMessage(res));
@@ -1336,7 +1337,7 @@ gfarm_pgsql_generic_load(
 	do {
 		res = PQexec(conn, command);
 	} while (PQresultStatus(res) != PGRES_COPY_OUT &&
-	    pgsql_should_retry(res));
+	    pgsql_should_retry(res, diag));
 	if (PQresultStatus(res) != PGRES_COPY_OUT) {
 		gflog_error(GFARM_MSG_1000434, "%s: %s: %s", diag, command,
 		    PQresultErrorMessage(res));
