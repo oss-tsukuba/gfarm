@@ -329,8 +329,10 @@ gfm_server_open_common(const char *diag, struct peer *peer, int from_client,
 			gettimeofday(&tv, NULL);
 			if ((e = process_get_path_for_trace_log(process, peer,
 			    cfd, &parent_path, diag)) != GFARM_ERR_NO_ERROR) {
-				gflog_error(GFARM_MSG_1003286,
-				    "process_get_path_for_trace_log() failed: %s",
+				gflog_error(GFARM_MSG_UNFIXED,
+				    "%s: fd %d: "
+				    "process_get_path_for_trace_log(): "
+				    "%s", diag, (int)cfd,
 				    gfarm_error_string(e));
 			} else {
 				peer_get_port(peer, &peer_port);
@@ -386,8 +388,10 @@ gfm_server_open_common(const char *diag, struct peer *peer, int from_client,
 					if ((e = process_get_path_for_trace_log(
 					    process, peer, cfd, &parent_path,
 					    diag)) != GFARM_ERR_NO_ERROR) {
-						gflog_error(GFARM_MSG_1003287,
-						    "process_get_path_for_trace_log() failed: %s",
+						gflog_error(GFARM_MSG_UNFIXED,
+						    "%s: fd %d: "
+						    "process_get_path_for_trace_log(): "
+						    "%s", diag, (int)cfd,
 						    gfarm_error_string(e));
 					} else {
 						peer_get_port(peer,
@@ -436,9 +440,11 @@ gfm_server_open_common(const char *diag, struct peer *peer, int from_client,
 			if ((e = process_get_path_for_trace_log(
 			    process, peer, cfd, &parent_path, diag))
 			    != GFARM_ERR_NO_ERROR) {
-				gflog_error(GFARM_MSG_1003288,
-				    "process_get_path_for_trace_log() failed: "
-				    "%s", gfarm_error_string(e));
+				gflog_error(GFARM_MSG_UNFIXED,
+				    "%s: fd %d: "
+				    "process_get_path_for_trace_log(): "
+				    "%s", diag, (int)cfd,
+				    gfarm_error_string(e));
 			}
 		} else { /* XXX FIXME */
 			gflog_debug(GFARM_MSG_1003289,
@@ -471,8 +477,10 @@ gfm_server_open_common(const char *diag, struct peer *peer, int from_client,
 				if ((e = process_set_path_for_trace_log(
 				    process, peer, fd, child_path, diag))
 				    != GFARM_ERR_NO_ERROR) {
-					gflog_error(GFARM_MSG_1003291,
-					    "process_set_path_for_trace_log() failed: %s",
+					gflog_error(GFARM_MSG_UNFIXED,
+					    "%s: fd %d: "
+					    "process_set_path_for_trace_log(): "
+					    "%s", diag, (int)fd,
 					    gfarm_error_string(e));
 					free(child_path);
 					return (e);
@@ -1297,9 +1305,13 @@ acl_convert:
 			e_rpc = acl_convert_for_getxattr(
 			    inode, px->name, &px->value, &px->size);
 			if (e_rpc != GFARM_ERR_NO_ERROR) {
-				gflog_warning(GFARM_MSG_1002852,
-				 "acl_convert_for_getxattr() failed: %s",
-				 gfarm_error_string(e_rpc));
+				gflog_warning(GFARM_MSG_UNFIXED,
+				    "%s: inode %lld:%lld xattr %s: "
+				    "acl_convert_for_getxattr() failed: %s",
+				    diag,
+				    (long long)inode_get_number(inode),
+				    (long long)inode_get_gen(inode),
+				    px->name, gfarm_error_string(e_rpc));
 				break;
 			}
 		}
@@ -1909,8 +1921,10 @@ gfm_server_remove(struct peer *peer, int from_client, int skip)
 	    !GFARM_S_ISDIR(inodet.imode)) {
 		if ((e = process_get_path_for_trace_log(process, peer, cfd,
 		    &path, diag)) != GFARM_ERR_NO_ERROR) {
-			gflog_error(GFARM_MSG_1003296,
-			    "process_get_path_for_trace_log() failed: %s",
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "%s: fd %d: "
+			    "process_get_path_for_trace_log(): "
+			    "%s", diag, (int)cfd,
 			    gfarm_error_string(e));
 		} else {
 			peer_get_port(peer, &peer_port);
@@ -2028,13 +2042,17 @@ gfm_server_rename(struct peer *peer, int from_client, int skip)
 	    !GFARM_S_ISDIR(srct.imode)) {
 		if ((e = process_get_path_for_trace_log(process, peer, sfd,
 		    &spath, diag)) != GFARM_ERR_NO_ERROR) {
-			gflog_error(GFARM_MSG_1003298,
-			    "process_get_path_for_trace_log() failed: %s",
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "%s: fd %d: "
+			    "process_get_path_for_trace_log(): "
+			    "%s", diag, (int)sfd,
 			    gfarm_error_string(e));
 		} else if ((e = process_get_path_for_trace_log(
 		    process, peer, dfd, &dpath, diag)) != GFARM_ERR_NO_ERROR) {
-			gflog_error(GFARM_MSG_1003299,
-			    "process_get_path_for_trace_log() failed: %s",
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "%s: fd %d: "
+			    "process_get_path_for_trace_log(): "
+			    "%s", diag, (int)dfd,
 			    gfarm_error_string(e));
 			free(spath);
 		} else {
@@ -2167,13 +2185,17 @@ gfm_server_flink(struct peer *peer, int from_client, int skip)
 	if (gfarm_ctxp->file_trace && e == GFARM_ERR_NO_ERROR) {
 		if ((e = process_get_path_for_trace_log(process, peer, sfd,
 		    &spath, diag)) != GFARM_ERR_NO_ERROR) {
-			gflog_error(GFARM_MSG_1003302,
-			    "process_get_path_for_trace_log() failed: %s",
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "%s: fd %d: "
+			    "process_get_path_for_trace_log(): "
+			    "%s", diag, (int)sfd,
 			    gfarm_error_string(e));
 		} else if ((e = process_get_path_for_trace_log(process, peer,
 		    dfd, &dpath, diag)) != GFARM_ERR_NO_ERROR) {
-			gflog_error(GFARM_MSG_1003303,
-			    "process_get_path_for_trace_log() failed: %s",
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "%s: fd %d: "
+			    "process_get_path_for_trace_log(): "
+			    "%s", diag, (int)dfd,
 			    gfarm_error_string(e));
 			free(spath);
 		} else {
@@ -2337,8 +2359,10 @@ gfm_server_symlink(struct peer *peer, int from_client, int skip)
 		gettimeofday(&tv, NULL);
 		if ((e = process_get_path_for_trace_log(process, peer, cfd,
 		    &dpath, diag)) != GFARM_ERR_NO_ERROR) {
-			gflog_error(GFARM_MSG_1003305,
-			    "process_get_path_for_trace_log() failed: %s",
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "%s: fd %d: "
+			    "process_get_path_for_trace_log(): "
+			    "%s", diag, (int)cfd,
 			    gfarm_error_string(e));
 		} else {
 			peer_get_port(peer, &peer_port);
@@ -4155,8 +4179,10 @@ generation_updated_by_cookie_common(struct peer *peer, int from_client,
 		}
 	} else if (!peer_remove_pending_new_generation_by_cookie(
 	    peer, cookie, &inode, &old_size)) {
-		gflog_error(GFARM_MSG_1004032,
-		    "%s: unknown cookie %lld", diag, (long long)cookie);
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "%s (%s@%s): unknown cookie %lld", diag,
+		    peer_get_username(peer), peer_get_hostname(peer),
+		    (long long)cookie);
 		e = GFARM_ERR_BAD_COOKIE;
 	} else {
 		if (close_mode == INODE_CLOSE_V2_4) {
@@ -5450,7 +5476,8 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 	giant_unlock();
 	if (e == GFARM_ERR_NO_ERROR) {
 		gflog_warning(GFARM_MSG_1003485,
-		    "inode %lld:%lld on %s: invalid metadata deleted",
+		    "inode %lld:%lld on %s: "
+		    "replica lost, replica metadata removed",
 		    (long long)inum, (long long)gen, host_name(spool_host));
 	}
 
@@ -5571,16 +5598,20 @@ gfm_server_replica_add(struct peer *peer, int from_client, int skip)
 #endif
 			e = GFARM_ERR_ALREADY_EXISTS; /* correct file */
 		} else {
-			gflog_warning(GFARM_MSG_1003557,
-			    "%lld:%lld on %s: invalid file replica",
+			gflog_warning(GFARM_MSG_UNFIXED,
+			    "%lld:%lld on %s: invalid file replica: "
+			    "size %lld, but %lld is expected",
 			    (long long)inum, (long long)gen,
-			    host_name(spool_host));
+			    host_name(spool_host), (long long)size,
+			    (long long)inode_get_size(inode));
 			e = GFARM_ERR_INVALID_FILE_REPLICA; /* invalid file */
 		}
 	} else if (inode_get_size(inode) != size) {
-		gflog_notice(GFARM_MSG_1003558,
-		    "%lld:%lld on %s: invalid file replica, rejected",
-		    (long long)inum, (long long)gen, host_name(spool_host));
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "%lld:%lld on %s: invalid file replica, rejected: "
+		    "size %lld, but %lld is expected",
+		    (long long)inum, (long long)gen, host_name(spool_host),
+		    (long long)size, (long long)inode_get_size(inode));
 		e = GFARM_ERR_INVALID_FILE_REPLICA; /* invalid file */
 	} else if (gfarm_read_only_mode()) {
 		gflog_debug(GFARM_MSG_1005211, "%s (%s@%s) for "

@@ -622,8 +622,9 @@ gfm_server_dirset_info_set(struct peer *peer, int from_client, int skip)
 		quota_metadata_memory_convert_to_db(&ds->dq.qmm, &q);
 		e = db_quota_dirset_add(user_tenant_name(u), dirsetname, &q);
 		if (e != GFARM_ERR_NO_ERROR)
-			gflog_error(GFARM_MSG_1004690,
-			    "failed to store dirset '%s:%s' to backend DB: %s",
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "%s: failed to store dirset '%s:%s' "
+			    "to backend DB: %s", diag,
 			    username, dirsetname, gfarm_error_string(e));
 	}
 
@@ -968,8 +969,9 @@ gfm_server_quota_dirset_set(struct peer *peer, int from_client, int skip)
 		e = db_quota_dirset_modify(user_tenant_name(u), dirsetname,
 		    &q);
 		if (e != GFARM_ERR_NO_ERROR)
-			gflog_error(GFARM_MSG_1004696,
-			    "failed to store dirset '%s:%s' to backend DB: %s",
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "%s: failed to store dirset '%s:%s' "
+			    "to backend DB: %s", diag,
 			    username, dirsetname, gfarm_error_string(e));
 	}
 

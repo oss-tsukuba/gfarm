@@ -522,8 +522,9 @@ deal_with_invalid_file(const char *file, struct stat *stp, int valid_inum_gen,
 	case GFARM_SPOOL_CHECK_LEVEL_DELETE:
 		e = unlink_file(file);
 		if (e != GFARM_ERR_NO_ERROR)
-			gflog_warning(GFARM_MSG_1000604,
-			    "%s: cannot delete", file);
+			gflog_warning(GFARM_MSG_UNFIXED,
+			    "%s: cannot delete: %s", file,
+			    gfarm_error_string(e));
 		else
 			gflog_notice(GFARM_MSG_1000605,
 			    "%s: deleted", file);

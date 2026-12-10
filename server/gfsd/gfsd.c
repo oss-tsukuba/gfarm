@@ -222,11 +222,13 @@ cleanup_accepting(int sighandler)
 
 	for (i = 0; i < accepting.local_socks_count; i++) {
 		if (unlink(accepting.local_socks[i].name) == -1 && !sighandler)
-			gflog_warning(GFARM_MSG_1002378,
-			    "unlink(%s)", accepting.local_socks[i].name);
+			gflog_warning(GFARM_MSG_UNFIXED,
+			    "unlink(%s): %s", accepting.local_socks[i].name,
+			    strerror(errno));
 		if (rmdir(accepting.local_socks[i].dir) == -1 && !sighandler)
-			gflog_warning(GFARM_MSG_1002379,
-			    "rmdir(%s)", accepting.local_socks[i].dir);
+			gflog_warning(GFARM_MSG_UNFIXED,
+			    "rmdir(%s): %s", accepting.local_socks[i].dir,
+			    strerror(errno));
 	}
 }
 
@@ -2211,7 +2213,8 @@ gfsd_local_path2(gfarm_ino_t inum, gfarm_uint64_t gen, const char *diag,
 		if (gfarm_spool_root_num == 1)
 			break;
 		if (statvfs(r, &fsb))
-			gflog_fatal_errno(GFARM_MSG_1004478, "%d %s", i, r);
+			gflog_fatal_errno(GFARM_MSG_1004478,
+			    "spool %d: statvfs(%s)", i, r);
 		if (gfsd_is_readonly_mode(i)) {
 			/* pretend to be disk full to make gfsd read-only */
 			fsb.f_bavail = fsb.f_bfree = 0;
@@ -3185,9 +3188,11 @@ digest_finish(struct gfp_xdr *client, gfarm_int32_t fd, const char *diag)
 	} else if (memcmp(md_string, fe->md_string, fe->md_strlen) != 0 &&
 	    is_not_modified(client, fd, diag)) {
 		e = GFARM_ERR_CHECKSUM_MISMATCH;
-		gflog_error(GFARM_MSG_1003781, "%lld:%lld: %s",
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "%lld:%lld: %s: calculated <%.*s>, expected <%.*s>",
 		    (long long)fe->ino, (long long)fe->gen,
-		    gfarm_error_string(e));
+		    gfarm_error_string(e), (int)md_strlen, md_string,
+		    (int)fe->md_strlen, fe->md_string);
 		fe->flags &= ~FILE_FLAG_DIGEST_CALC; /* invalidate */
 		if (gfarm_spool_digest_error_check)
 			fe->flags |= FILE_FLAG_DIGEST_ERROR;
@@ -3296,7 +3301,9 @@ replica_lost_move_to_lost_found(gfarm_ino_t ino, gfarm_uint64_t gen,
 			break;
 		free_gfm_server();
 		if ((e = connect_gfm_server(diag)) != GFARM_ERR_NO_ERROR)
-			fatal(GFARM_MSG_1004386, "die");
+			fatal(GFARM_MSG_UNFIXED,
+			    "%s: cannot connect to gfmd: %s, die",
+			    diag, gfarm_error_string(e));
 	}
 	if (e == GFARM_ERR_NO_SUCH_OBJECT) {
 		gflog_notice(GFARM_MSG_1004481,
@@ -3644,8 +3651,11 @@ close_fd_somehow(struct gfp_xdr *client,
 				} else
 					failedover = 1;
 			} else if (e != GFARM_ERR_NO_ERROR) {
-				gflog_error(GFARM_MSG_1004136,
-				    "fhclose_fd: %s", gfarm_error_string(e));
+				gflog_error(GFARM_MSG_UNFIXED,
+				    "fhclose_fd: inode %lld generation %lld: "
+				    "%s", (long long)fe->ino,
+				    (long long)fe->gen,
+				    gfarm_error_string(e));
 			}
 		}
 	}
@@ -4385,7 +4395,8 @@ gfsd_statfs_all(int ronly_behaves_disk_full, gfarm_int32_t *bsizep,
 		err = gfsd_statfs_readonly(i, &bsize,
 		    &blocks, &bfree, &bavail, &files, &ffree, &favail, &ronly);
 		if (err)
-			gflog_fatal_errno(GFARM_MSG_1004482, "statfs");
+			gflog_fatal(GFARM_MSG_UNFIXED, "statfs(%s): %s",
+			    gfarm_spool_root[i], strerror(err));
 		if (ronly && ronly_behaves_disk_full) {
 			/* pretend to be disk full to make gfsd read-only */
 			bavail = bfree = 0;
@@ -5075,8 +5086,8 @@ gfs_async_server_status(struct gfp_xdr *conn, gfp_xdr_xid_t xid, size_t size,
 	/* die if save_errno != 0 since the gfmd disconnects the connection */
 	if (save_errno != 0) {
 		kill_master_gfsd = 1;
-		fatal(GFARM_MSG_1003684, "%s: %s, die", diag,
-		    strerror(save_errno));
+		fatal(GFARM_MSG_UNFIXED,
+		    "%s: cannot get load average, die", diag);
 	}
 	return (e);
 }
@@ -5364,11 +5375,15 @@ replicator_main(int req_fd, int res_fd,
 		rv = write(res_fd, &res, sz);
 
 		if (rv < 0) {
-			gflog_error(GFARM_MSG_1005838,
-				"write error: %s", strerror(errno));
+			gflog_error(GFARM_MSG_UNFIXED,
+				"%s: replicator for %s:%d: "
+				"write error: %s",
+				diag, host, port, strerror(errno));
 		} else if (rv != sz) {
-			gflog_error(GFARM_MSG_1005839,
-				"partial write: %zd < %zu", rv, sz);
+			gflog_error(GFARM_MSG_UNFIXED,
+				"%s: replicator for %s:%d: "
+				"partial write: %zd < %zu",
+				diag, host, port, rv, sz);
 		}
 
 		_exit(1);
@@ -5395,14 +5410,18 @@ replicator_main(int req_fd, int res_fd,
 		if (rv < 0) {
 			if (errno == EINTR)
 				continue;
-			gflog_error(GFARM_MSG_1005841,
-				"read error: %s", strerror(errno));
+			gflog_error(GFARM_MSG_UNFIXED,
+				"%s: replicator for %s:%d: "
+				"read error: %s",
+				diag, host, port, strerror(errno));
 			break;
 		}
 
 		if (rv != sizeof(req)) {
-			gflog_error(GFARM_MSG_1005842,
-				"partial read");
+			gflog_error(GFARM_MSG_UNFIXED,
+				"%s: replicator for %s:%d: "
+				"partial read: %zd < %zu",
+				diag, host, port, rv, sizeof(req));
 			break;
 		}
 
@@ -5467,12 +5486,18 @@ replicator_main(int req_fd, int res_fd,
 
 		rv = write(res_fd, &res, sz);
 		if (rv < 0) {
-			gflog_error(GFARM_MSG_1005846,
-				"write error: %s", strerror(errno));
+			gflog_error(GFARM_MSG_UNFIXED,
+				"%s: replicator for %s:%d: %lld:%lld: "
+				"write error: %s", diag, host, port,
+				(long long)req.ino, (long long)req.gen,
+				strerror(errno));
 			break;
 		} else if (rv != sz) {
-			gflog_error(GFARM_MSG_1005847,
-				"%s: partial write: %zd < %zu", diag, rv, sz);
+			gflog_error(GFARM_MSG_UNFIXED,
+				"%s: replicator for %s:%d: %lld:%lld: "
+				"partial write: %zd < %zu", diag, host, port,
+				(long long)req.ino, (long long)req.gen,
+				rv, sz);
 			break;
 		}
     }
@@ -5578,9 +5603,10 @@ try_replication(struct gfp_xdr *conn, struct gfarm_hash_entry *q)
 			gfp_conn_hash_hostname(q),
 			gfp_conn_hash_port(q),
 			&peer_addr, NULL)) != GFARM_ERR_NO_ERROR) {
-			gflog_error(GFARM_MSG_1005850,
-				"%s: cannot get host address: %s",
-				diag, gfp_conn_hash_hostname(q));
+			gflog_error(GFARM_MSG_UNFIXED,
+				"%s: cannot get host address: %s: %s",
+				diag, gfp_conn_hash_hostname(q),
+				gfarm_error_string(dst_err));
 			close(c2p[0]);
 			close(c2p[1]);
 			free(user);
@@ -5687,8 +5713,13 @@ try_replication(struct gfp_xdr *conn, struct gfarm_hash_entry *q)
 		qd->replicator->busy = 1;
 		w = write(qd->replicator->write_fd, rep, sizeof(*rep));
 		if (w < 0) {
-			gflog_error(GFARM_MSG_1005856,
-				"write to worker failed: %s", strerror(errno));
+			gflog_error(GFARM_MSG_UNFIXED,
+				"%s: %s:%d: %lld:%lld: "
+				"write to worker failed: %s", diag,
+				gfp_conn_hash_hostname(q),
+				gfp_conn_hash_port(q),
+				(long long)rep->ino, (long long)rep->gen,
+				strerror(errno));
 
 			rep->ongoing_prev->ongoing_next = rep->ongoing_next;
 			rep->ongoing_next->ongoing_prev = rep->ongoing_prev;
@@ -5701,8 +5732,12 @@ try_replication(struct gfp_xdr *conn, struct gfarm_hash_entry *q)
 			remove_head = 1;
 
 		} else if (w != sizeof(*rep)) {
-			gflog_error(GFARM_MSG_1005857,
-				"partial write to worker: %zd < %zu",
+			gflog_error(GFARM_MSG_UNFIXED,
+				"%s: %s:%d: %lld:%lld: "
+				"partial write to worker: %zd < %zu", diag,
+				gfp_conn_hash_hostname(q),
+				gfp_conn_hash_port(q),
+				(long long)rep->ino, (long long)rep->gen,
 				w, sizeof(*rep));
 
 			rep->ongoing_prev->ongoing_next = rep->ongoing_next;
@@ -6405,7 +6440,9 @@ server(int client_fd, char *client_name, struct sockaddr *client_addr)
 	(void)gfarm_proctitle_set("client");
 
 	if ((e = connect_gfm_server("gfsd-for-client")) != GFARM_ERR_NO_ERROR)
-		fatal(GFARM_MSG_1003361, "die");
+		fatal(GFARM_MSG_UNFIXED,
+		    "%s: cannot connect to gfmd: %s, die",
+		    "gfsd-for-client", gfarm_error_string(e));
 
 	if (client_name == NULL) { /* i.e. not UNIX domain socket case */
 		char *s;
@@ -6554,7 +6591,9 @@ server(int client_fd, char *client_name, struct sockaddr *client_addr)
 			free_gfm_server();
 			if ((e = connect_gfm_server(client_name))
 			    != GFARM_ERR_NO_ERROR)
-				fatal(GFARM_MSG_1003362, "die");
+				fatal(GFARM_MSG_UNFIXED,
+				    "%s: cannot connect to gfmd: %s, die",
+				    client_name, gfarm_error_string(e));
 		}
 		last_request = request;
 	}
@@ -6993,13 +7032,14 @@ replicator_stop(struct replication_queue_data *qd)
 	w = write(qd->replicator->write_fd, &exit_req, sizeof(exit_req));
 
 	if (w < 0) {
-		gflog_error(GFARM_MSG_1005861,
-		    "write EXIT command failed: %s",
-		    strerror(errno));
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "write EXIT command to replicator pid %ld failed: %s",
+		    (long)qd->replicator->pid, strerror(errno));
 	} else if (w != sizeof(exit_req)) {
-		gflog_error(GFARM_MSG_1005862,
-		    "partial write EXIT command: %zd < %zu",
-		    w, sizeof(exit_req));
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "partial write EXIT command to replicator pid %ld: "
+		    "%zd < %zu",
+		    (long)qd->replicator->pid, w, sizeof(exit_req));
 	}
 
 	if (waitpid(qd->replicator->pid, &status, 0) == -1) {
@@ -7414,7 +7454,9 @@ back_channel_server(void)
 	for (;;) {
 		if ((e = connect_gfm_server("back channel"))
 		    != GFARM_ERR_NO_ERROR)
-			fatal(GFARM_MSG_1003364, "die");
+			fatal(GFARM_MSG_UNFIXED,
+			    "%s: cannot connect to gfmd: %s, die",
+			    "back channel", gfarm_error_string(e));
 		back_channel = gfm_server;
 		bc_conn = gfm_client_connection_conn(gfm_server);
 		(void)gfarm_proctitle_set("back_channel %s:%d",
@@ -7456,7 +7498,9 @@ back_channel_server(void)
 		gfm_server = NULL;
 		if ((e = connect_gfm_server("back channel supplement"))
 		    != GFARM_ERR_NO_ERROR)
-			fatal(GFARM_MSG_1003363, "die");
+			fatal(GFARM_MSG_UNFIXED,
+			    "%s: cannot connect to gfmd: %s, die",
+			    "back channel supplement", gfarm_error_string(e));
 
 		gflog_debug(GFARM_MSG_1000563, "back channel mode");
 		for (;;) {
@@ -8116,7 +8160,9 @@ main(int argc, char **argv)
 	gfarm_set_auth_id_role(GFARM_AUTH_ID_ROLE_SPOOL_HOST);
 	e = connect_gfm_server_at_first("listener");
 	if (e != GFARM_ERR_NO_ERROR)
-		fatal(GFARM_MSG_1003365, "die");
+		fatal(GFARM_MSG_UNFIXED,
+		    "%s: cannot connect to gfmd: %s, die",
+		    "listener", gfarm_error_string(e));
 
 	/*
 	 * in case of canonical_self_name != NULL, get_canonical_self_name()

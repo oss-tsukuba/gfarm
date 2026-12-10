@@ -21,6 +21,23 @@
 #include "user.h"
 #include "peer.h"
 
+/* the peer may not be authenticated yet */
+static const char *
+rpc_peer_username(struct peer *peer)
+{
+	const char *s = peer_get_username(peer);
+
+	return (s != NULL ? s : "<unknown user>");
+}
+
+static const char *
+rpc_peer_hostname(struct peer *peer)
+{
+	const char *s = peer_get_hostname(peer);
+
+	return (s != NULL ? s : "<unknown host>");
+}
+
 gfarm_error_t
 gfm_server_get_request(struct peer *peer, const char *diag,
 	const char *format, ...)
@@ -38,14 +55,17 @@ gfm_server_get_request(struct peer *peer, const char *diag,
 	va_end(ap);
 
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_notice(GFARM_MSG_1000226,
-		    "%s receiving request: %s", diag, gfarm_error_string(e));
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "(%s@%s) %s receiving request: %s",
+		    rpc_peer_username(peer), rpc_peer_hostname(peer),
+		    diag, gfarm_error_string(e));
 		peer_record_protocol_error(peer);
 		return (e);
 	}
 	if (eof) {
-		gflog_notice(GFARM_MSG_1000227,
-		    "%s receiving request: missing RPC argument", diag);
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "(%s@%s) %s receiving request: missing RPC argument",
+		    rpc_peer_username(peer), rpc_peer_hostname(peer), diag);
 		peer_record_protocol_error(peer);
 		return (GFARM_ERR_PROTOCOL);
 	}
@@ -72,8 +92,10 @@ gfm_server_put_reply(struct peer *peer, const char *diag,
 	e = gfp_xdr_send(client, "i", (gfarm_int32_t)ecode);
 	if (e != GFARM_ERR_NO_ERROR) {
 		va_end(ap);
-		gflog_notice(GFARM_MSG_1000230,
-		    "%s sending reply: %s", diag, gfarm_error_string(e));
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "(%s@%s) %s sending reply: %s",
+		    rpc_peer_username(peer), rpc_peer_hostname(peer),
+		    diag, gfarm_error_string(e));
 		peer_record_protocol_error(peer);
 		return (e);
 	}
@@ -81,8 +103,9 @@ gfm_server_put_reply(struct peer *peer, const char *diag,
 		e = gfp_xdr_vsend(client, 1, &format, &ap); /* do timeout */
 		if (e != GFARM_ERR_NO_ERROR) {
 			va_end(ap);
-			gflog_notice(GFARM_MSG_1000231,
-			    "%s sending reply: %s",
+			gflog_notice(GFARM_MSG_UNFIXED,
+			    "(%s@%s) %s sending reply: %s",
+			    rpc_peer_username(peer), rpc_peer_hostname(peer),
 			    diag, gfarm_error_string(e));
 			peer_record_protocol_error(peer);
 			return (e);

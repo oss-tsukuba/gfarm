@@ -275,7 +275,8 @@ quota_update_usage_user(void *closure, struct user *u)
 	struct quota *q = user_quota(u);
 	struct gfarm_quota_subject_info *usage_tmp = user_usage_tmp(u);
 
-	usage_to_quota(usage_tmp, q, "user", user_tenant_name(u));
+	usage_to_quota(usage_tmp, q, "user",
+	    user_tenant_name_even_invalid(u));
 	quota_softlimit_exceed_user(q, u);
 
 #if 0 /* this is OK since gfarm-2.7.17 */
@@ -295,7 +296,8 @@ quota_update_usage_group(void *closure, struct group *g)
 	struct quota *q = group_quota(g);
 	struct gfarm_quota_subject_info *usage_tmp = group_usage_tmp(g);
 
-	usage_to_quota(usage_tmp, q, "group", group_tenant_name(g));
+	usage_to_quota(usage_tmp, q, "group",
+	    group_tenant_name_even_invalid(g));
 	quota_softlimit_exceed_group(q, g);
 
 #if 0 /* this is OK since gfarm-2.7.17 */

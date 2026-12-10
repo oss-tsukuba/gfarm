@@ -1496,7 +1496,7 @@ gfmdc_journal_asyncsend(struct mdhost *mh, struct peer *peer, int *exist_recsp)
 	if (c == NULL) {
 		e = GFARM_ERR_NO_MEMORY;
 		gflog_error(GFARM_MSG_1002999,
-		    "%s", gfarm_error_string(e));
+		    "gfmdc_journal_asyncsend: %s", gfarm_error_string(e));
 		return (e);
 	}
 	if ((e = gfmdc_client_journal_asyncsend(peer, c, &to_sn))

@@ -1898,9 +1898,9 @@ gfm_server_user_info_modify(struct peer *peer, int from_client, int skip)
 		    DB_USER_MOD_REALNAME|DB_USER_MOD_HOMEDIR|
 		    DB_USER_MOD_GSI_DN);
 		if (e != GFARM_ERR_NO_ERROR) {
-			gflog_error(GFARM_MSG_1003464,
-			    "%s: db_user_modify: %s", diag,
-			    gfarm_error_string(e));
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "%s: db_user_modify(%s): %s", diag,
+			    u->ui.username, gfarm_error_string(e));
 			/* XXX - need to revert the change in memory? */
 		}
 		already_free = 1;
@@ -1988,9 +1988,9 @@ gfm_server_user_info_remove(struct peer *peer, int from_client, int skip)
 				free(name);
 			}
 			if (e2 != GFARM_ERR_NO_ERROR)
-				gflog_error(GFARM_MSG_1000240,
-				    "%s: db_user_remove: %s",
-				    diag, gfarm_error_string(e2));
+				gflog_error(GFARM_MSG_UNFIXED,
+				    "%s: db_user_remove(%s): %s",
+				    diag, username, gfarm_error_string(e2));
 		}
 	}
 	free(username);

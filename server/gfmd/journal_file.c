@@ -1429,14 +1429,16 @@ journal_file_reader_init(struct journal_file *jf, int fd,
 	if (lseek(fd, pos, SEEK_SET) == -1) {
 		e = gfarm_errno_to_error(errno);
 		gflog_error(GFARM_MSG_1002888,
-		    "%s", gfarm_error_string(e));
+		    "journal_file_reader_init: lseek: %s",
+		    gfarm_error_string(e));
 		return (e);
 	}
 	if ((e = gfp_xdr_new(&journal_iobuffer_ops, reader, fd,
 	    GFP_XDR_NEW_RECV|GFP_XDR_NEW_AUTO_RECV_EXPANSION, &xdr))) {
 		free(reader);
 		gflog_error(GFARM_MSG_1002889,
-		    "%s", gfarm_error_string(e));
+		    "journal_file_reader_init: gfp_xdr_new: %s",
+		    gfarm_error_string(e));
 		return (e);
 	}
 
@@ -1472,7 +1474,7 @@ journal_file_reader_new(struct journal_file *jf, int fd,
 	if (reader == NULL) {
 		e = GFARM_ERR_NO_MEMORY;
 		gflog_error(GFARM_MSG_1002890,
-		    "%s", gfarm_error_string(e));
+		    "journal_file_reader_new: %s", gfarm_error_string(e));
 		return (e);
 	}
 	if ((e = journal_file_reader_init(jf, fd, pos, lap, block_writer,
@@ -1508,7 +1510,7 @@ journal_file_open(const char *path, size_t max_size,
 	if (jf == NULL) {
 		e = GFARM_ERR_NO_MEMORY;
 		gflog_error(GFARM_MSG_1002891,
-		    "%s", gfarm_error_string(e));
+		    "journal_file_open: %s", gfarm_error_string(e));
 		return (e);
 	}
 	memset(jf, 0, sizeof(*jf));
@@ -1519,18 +1521,18 @@ journal_file_open(const char *path, size_t max_size,
 	if (rv == -1) {
 		if (save_errno != ENOENT) {
 			e = gfarm_errno_to_error(save_errno);
-			gflog_error(GFARM_MSG_1002892,
-			    "stat : %s",
-			    gfarm_error_string(e));
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "stat(%s): %s",
+			    path, gfarm_error_string(e));
 			goto error;
 		}
 	} else {
 		cur_size = st.st_size;
 		if (cur_size < JOURNAL_FILE_HEADER_SIZE) {
 			e = GFARM_ERR_INTERNAL_ERROR;
-			gflog_warning(GFARM_MSG_1002893,
-			    "invalid journal file size : %lu",
-			    (unsigned long)cur_size);
+			gflog_warning(GFARM_MSG_UNFIXED,
+			    "%s: invalid journal file size : %lu",
+			    path, (unsigned long)cur_size);
 			gfarm_privilege_lock(diag);
 			rv = unlink(path);
 			save_errno = errno;
@@ -1575,9 +1577,9 @@ open_files:
 		gfarm_privilege_unlock(diag);
 		if (wfd < 0) {
 			e = gfarm_errno_to_error(save_errno);
-			gflog_error(GFARM_MSG_1002897,
-			    "open for write: %s",
-			    gfarm_error_string(e));
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "%s: open for write: %s",
+			    path, gfarm_error_string(e));
 			goto error;
 		}
 		fsync(wfd);
@@ -1588,9 +1590,9 @@ open_files:
 	gfarm_privilege_unlock(diag);
 	if (rfd < 0) {
 		e = gfarm_errno_to_error(save_errno);
-		gflog_error(GFARM_MSG_1002898,
-		    "open for read: %s",
-		    gfarm_error_string(e));
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "%s: open for read: %s",
+		    path, gfarm_error_string(e));
 		goto error;
 	}
 	if (cur_size > 0) {
@@ -2337,7 +2339,8 @@ journal_file_read_serialized(struct journal_file_reader *reader,
 	if (rec == NULL) {
 		e = GFARM_ERR_NO_MEMORY;
 		gflog_error(GFARM_MSG_1002921,
-		    "%s", gfarm_error_string(e));
+		    "journal_file_read_serialized: record: %s",
+		    gfarm_error_string(e));
 		goto error;
 	}
 	e = gfp_xdr_recv_partial(xdr, 0, rec + header_size, data_len2, &rlen);

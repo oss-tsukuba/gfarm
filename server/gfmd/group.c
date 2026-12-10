@@ -1388,9 +1388,9 @@ gfm_server_group_info_remove(struct peer *peer, int from_client, int skip)
 				free(name);
 			}
 			if (e2 != GFARM_ERR_NO_ERROR)
-				gflog_error(GFARM_MSG_1000258,
-				    "%s: db_group_remove: %s",
-				    diag, gfarm_error_string(e2));
+				gflog_error(GFARM_MSG_UNFIXED,
+				    "%s: db_group_remove(%s): %s",
+				    diag, groupname, gfarm_error_string(e2));
 		}
 	}
 	free(groupname);
