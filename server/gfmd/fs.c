@@ -4644,6 +4644,7 @@ gfm_server_config_set(struct peer *peer, int from_client, int skip)
 
 		if (read_only_disabled) {
 			mdhost_read_only_disabled();
+			inode_generation_uncertain_read_only_disabled();
 			gfarm_read_only_disabled_broadcast(diag);
 		}
 	}
