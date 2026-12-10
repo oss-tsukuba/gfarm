@@ -88,7 +88,6 @@ main(int argc, char **argv)
 	gfarm_error_t e;
 	int c, r = 0, op = 0;
 
-	gflog_set_message_verbose(99);
 	if (argc > 0)
 		program_name = basename(argv[0]);
 
