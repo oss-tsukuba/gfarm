@@ -92,7 +92,20 @@ gffilepath \- inode番号に対応する Gfarm のパス名を表示する
 .RS 4
 .\}
 .nf
-	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber);
+	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber)
+	    WHERE entryName <> \*(Aq\&.\*(Aq AND entryName <> \*(Aq\&.\&.\*(Aq;
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+"\&." と "\&.\&." のエントリはこのコマンドでは検索しないため，索引から除いています． この索引があると，ファイルの作成，削除，名前変更の際の， gfmd によるバックエンドデータベースの更新が少し遅くなります． このため，常に作成しておく必要はありません． このコマンドが必要なときに作成し，使い終わったら以下のように削除する運用もできます．
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+	DROP INDEX DirEntryByEntryINumber;
 .fi
 .if n \{\
 .RE

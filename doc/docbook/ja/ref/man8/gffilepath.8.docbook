@@ -108,7 +108,18 @@ gfsd のスプール・ディレクトリでのパス名を表示する例です
 以下の索引を作成すると，検索にその索引が使われます．
 </para>
 <literallayout format="linespecific" class="normal">
-	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber);
+	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber)
+	    WHERE entryName &lt;&gt; '.' AND entryName &lt;&gt; '..';
+</literallayout>
+<para>
+"." と ".." のエントリはこのコマンドでは検索しないため，索引から除いています．
+この索引があると，ファイルの作成，削除，名前変更の際の，
+gfmd によるバックエンドデータベースの更新が少し遅くなります．
+このため，常に作成しておく必要はありません．
+このコマンドが必要なときに作成し，使い終わったら以下のように削除する運用もできます．
+</para>
+<literallayout format="linespecific" class="normal">
+	DROP INDEX DirEntryByEntryINumber;
 </literallayout>
 <para>
 削除済みでオープン中のファイルにはパス名がないため，見つかりません．

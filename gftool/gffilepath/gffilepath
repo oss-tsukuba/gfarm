@@ -3,7 +3,12 @@
 # this program is slow on a large file system without an additional index
 # on direntry table:
 #
-# create index direntrybyentryinode on direntry (entryinumber);
+# create index direntrybyentryinumber on direntry (entryinumber)
+#	where entryname <> '.' and entryname <> '..';
+#
+# it may be dropped after the use, since it makes updates of direntry slower:
+#
+# drop index direntrybyentryinumber;
 
 ${DEBUG:="false"} && set -xu
 PROGNAME=`basename $0`

@@ -87,7 +87,20 @@ This command searches the DirEntry table by the inode number of the entry\&. Sin
 .RS 4
 .\}
 .nf
-	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber);
+	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber)
+	    WHERE entryName <> \*(Aq\&.\*(Aq AND entryName <> \*(Aq\&.\&.\*(Aq;
+.fi
+.if n \{\
+.RE
+.\}
+.PP
+The entries of "\&." and "\&.\&." are excluded from the index, since this command does not search them\&. The index makes updates of the backend database by gfmd a little slower at creation, removal and rename of a file\&. Therefore, it does not have to be kept; it may be created when this command is necessary, and be dropped after that as follows\&.
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+	DROP INDEX DirEntryByEntryINumber;
 .fi
 .if n \{\
 .RE

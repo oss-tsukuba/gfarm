@@ -111,7 +111,20 @@ which has many files.
 The following index is used for the search, if it is created.
 </para>
 <literallayout format="linespecific" class="normal">
-	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber);
+	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber)
+	    WHERE entryName &lt;&gt; '.' AND entryName &lt;&gt; '..';
+</literallayout>
+<para>
+The entries of "." and ".." are excluded from the index,
+since this command does not search them.
+The index makes updates of the backend database by gfmd a little slower
+at creation, removal and rename of a file.
+Therefore, it does not have to be kept;
+it may be created when this command is necessary,
+and be dropped after that as follows.
+</para>
+<literallayout format="linespecific" class="normal">
+	DROP INDEX DirEntryByEntryINumber;
 </literallayout>
 <para>
 A file which was removed but is still opened does not have a pathname,
