@@ -295,6 +295,9 @@ set_default_backend_prefix_$BACKEND_TYPE
 set_first_defaults_$BACKEND_TYPE
 sysdep_defaults
 
+# referred by set_last_defaults_$BACKEND_TYPE
+: ${RUN_DIR:="$CONFIG_PREFIX/var/run"}
+
 : ${DISPLAY_PARAMS:=false}
 : ${START_SERVICE:=true}
 : ${UPDATE:=false}
