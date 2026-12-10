@@ -116,9 +116,15 @@ set_default_backend_prefix_postgresql()
 		IFS=$OIFS
 		for d
 		do
-			if [ -x "$d/pg_config" ]; then
+			# pg_config may be that of another PostgreSQL than
+			# the server, e.g. pg_config of libpq-devel of the OS
+			# with the server of PGDG.  do not use it,
+			# unless initdb is in its bindir.
+			if [ -x "$d/pg_config" ] &&
+			    _p=`$d/pg_config --bindir 2>/dev/null` &&
+			    [ -n "$_p" ] && [ -x "$_p/initdb" ]; then
 				BACKEND_PREFIX=`dirname "$d"`
-				: ${PGSQL_BINDIR:=`$d/pg_config --bindir`}
+				: ${PGSQL_BINDIR:="$_p"}
 				break
 			fi
 
