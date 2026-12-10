@@ -119,6 +119,7 @@ display_params()
         echo "metadata journal directory   [-j]: $METADATA_JOURNAL_DIR"
     fi
     echo "digest                       [-d]: $DIGEST_TYPE"
+    status=0
     exit 0
 }
 

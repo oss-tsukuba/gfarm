@@ -224,6 +224,7 @@ display_plain_params()
 	echo "backend pid file                 : $BACKEND_PID_FILE"
     fi
     sanity
+    status=0
     exit 0
 }
 
@@ -263,6 +264,7 @@ display_script_params()
 	echo     "BACKEND_RC=$RC_BACKEND"
     fi
     sanity
+    status=0
     exit 0
 }
 
