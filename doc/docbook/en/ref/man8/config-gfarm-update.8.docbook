@@ -213,6 +213,16 @@ passes the given option to <command moreinfo="none">psql</command>.
 This option is ignored when also <option>--update</option> option
 is specified.
 </para>
+<para>
+The given option is split by white spaces, so an option of
+<command moreinfo="none">psql</command> whose argument includes
+a white space cannot be specified.
+The exit status of <command moreinfo="none">psql</command> becomes
+the exit status of <command moreinfo="none">config-gfarm-update</command>;
+note that <command moreinfo="none">psql</command> exits with 0
+even if an SQL statement read from the standard input fails,
+unless ON_ERROR_STOP is set.
+</para>
 </listitem>
 </varlistentry>
 

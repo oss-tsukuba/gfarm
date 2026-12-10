@@ -1,7 +1,7 @@
 '\" t
 .\"     Title: config-gfarm-update
-.\"    Author: [FIXME: author] [see http://docbook.sf.net/el/author]
-.\" Generator: DocBook XSL Stylesheets v1.78.1 <http://docbook.sf.net/>
+.\"    Author: [FIXME: author] [see http://www.docbook.org/tdg5/en/html/author]
+.\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
 .\"      Date: 2 Feb 2015
 .\"    Manual: Gfarm
 .\"    Source: Gfarm
@@ -162,6 +162,11 @@ PREFIX/etc/gfmd\&.confを読み込みます。 デフォルトでは、
 このオプションを付与した場合、
 \fBconfig\-gfarm\-update\fRがPostgreSQLへの フロントエンドターミナルとして\fBpsql\fRを実行する際、
 \fBconfig\-gfarm\-update\fRは 与えられたオプションを\fBpsql\fRに渡します。 ただし、\fB\-\-update\fRオプションが指定されている場合、 このオプションは無視されます。
+.sp
+与えられたオプションは空白で分割されるため、 引数に空白を含む\fBpsql\fRのオプションは指定できません。
+\fBpsql\fRの終了ステータスが、そのまま
+\fBconfig\-gfarm\-update\fRの終了ステータスになります。 ただし、標準入力から読んだSQL文が失敗しても、ON_ERROR_STOPを設定していない限り、
+\fBpsql\fRは 0 で終了します。
 .RE
 .PP
 \fB\-j\fR \fIジャーナルファイル用ディレクトリ\fR

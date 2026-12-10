@@ -224,6 +224,14 @@ digest type                  [-d]: md5
 ただし、<option>--update</option>オプションが指定されている場合、
 このオプションは無視されます。
 </para>
+<para>
+与えられたオプションは空白で分割されるため、
+引数に空白を含む<command>psql</command>のオプションは指定できません。
+<command>psql</command>の終了ステータスが、そのまま
+<command moreinfo="none">config-gfarm-update</command>の終了ステータスになります。
+ただし、標準入力から読んだSQL文が失敗しても、ON_ERROR_STOPを設定していない限り、
+<command>psql</command>は 0 で終了します。
+</para>
 </listitem>
 </varlistentry>
 
