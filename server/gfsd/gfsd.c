@@ -6571,8 +6571,10 @@ server(int client_fd, char *client_name, struct sockaddr *client_addr)
 		case GFS_PROTO_RDMA_PWRITE:
 			gfs_server_rdma_pwrite(client); break;
 		default:
-			gflog_notice(GFARM_MSG_1000558, "unknown request %d",
-			    (int)request);
+			gflog_notice(GFARM_MSG_UNFIXED,
+			    "(%s@%s) unknown request %d",
+			    username != NULL ? username : "<unknown user>",
+			    client_name, (int)request);
 			gflog_info(GFARM_MSG_1005227, "last request: %d",
 			    (int)last_request);
 			cleanup(0);
