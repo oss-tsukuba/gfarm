@@ -1,0 +1,104 @@
+'\" t
+.\"     Title: gffilepath
+.\"    Author: [FIXME: author] [see http://www.docbook.org/tdg5/en/html/author]
+.\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
+.\"      Date: 10 Dec 2026
+.\"    Manual: Gfarm
+.\"    Source: Gfarm
+.\"  Language: English
+.\"
+.TH "GFFILEPATH" "8" "10 Dec 2026" "Gfarm" "Gfarm"
+.\" -----------------------------------------------------------------
+.\" * Define some portability stuff
+.\" -----------------------------------------------------------------
+.\" ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.\" http://bugs.debian.org/507673
+.\" http://lists.gnu.org/archive/html/groff/2009-02/msg00013.html
+.\" ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.ie \n(.g .ds Aq \(aq
+.el       .ds Aq '
+.\" -----------------------------------------------------------------
+.\" * set default formatting
+.\" -----------------------------------------------------------------
+.\" disable hyphenation
+.nh
+.\" disable justification (adjust text to left margin only)
+.ad l
+.\" -----------------------------------------------------------------
+.\" * MAIN CONTENT STARTS HERE *
+.\" -----------------------------------------------------------------
+.SH "NAME"
+gffilepath \- display a pathname in Gfarm of an inode number
+.SH "SYNOPSIS"
+.HP \w'\fBgffilepath\fR\ 'u
+\fBgffilepath\fR [\-\-prefix\ \fIprefix\fR] [\-P\ \fIbackend_prefix\fR] [\-l\ \fImetadata_directory\fR] \fIinode_number\fR...
+.SH "DESCRIPTION"
+.PP
+This command displays the pathname in Gfarm of a file or a directory which has the inode number specified in the command argument\&. Inode numbers are displayed in log messages of gfmd and gfsd, and by
+\fBgfstat\fR
+and
+\fBgfls \-i\fR\&.
+.PP
+This command does not ask gfmd, but searches the backend database by
+\fBconfig\-gfarm\-update\fR\&. Therefore, it has to be invoked on the metadata server host with the root privilege, and only the PostgreSQL backend is supported\&.
+.SH "OPTIONS"
+.PP
+\fB\-\-prefix\fR \fIprefix\fR
+.RS 4
+Specifies the directory which was specified by the
+\fB\-\-prefix\fR
+option of
+\fBconfig\-gfarm\fR\&. This option is passed to
+\fBconfig\-gfarm\-update\fR\&.
+.RE
+.PP
+\fB\-P\fR \fIbackend_prefix\fR
+.RS 4
+Specifies the installation prefix of the backend database\&. This option is passed to
+\fBconfig\-gfarm\-update\fR\&.
+.RE
+.PP
+\fB\-l\fR \fImetadata_directory\fR
+.RS 4
+Specifies the data directory of the backend database\&. This option is passed to
+\fBconfig\-gfarm\-update\fR\&.
+.RE
+.SH "EXAMPLES"
+.PP
+The following displays the pathname in Gfarm of the inode number 4696, and the pathname of its replica of the generation number 19 in a spool directory of gfsd\&.
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+	# gffilepath 4696
+	/home/user1/file1
+	# gfspoolpath \-I 4696:19
+	data/00000000/00/00/12/580000000000000013
+.fi
+.if n \{\
+.RE
+.\}
+.SH "NOTES"
+.PP
+This command searches the DirEntry table by the inode number of the entry\&. Since there is no index for that by default, it takes long time on a file system which has many files\&. The following index makes it fast\&.
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber);
+.fi
+.if n \{\
+.RE
+.\}
+.SH "BUGS"
+.PP
+If a file has multiple hard links, only one of them is displayed\&.
+.PP
+If there is no file or directory of the inode number, an error message and an empty line are displayed, and the exit status is still 0\&. A file which was removed but is still opened, and the root directory (the inode number 2) are not found\&.
+.SH "SEE ALSO"
+.PP
+\fBgfstat\fR(1),
+\fBconfig-gfarm-update\fR(8),
+\fBgfspoolpath\fR(8)

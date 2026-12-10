@@ -1,0 +1,62 @@
+'\" t
+.\"     Title: gfspoolpath
+.\"    Author: [FIXME: author] [see http://www.docbook.org/tdg5/en/html/author]
+.\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
+.\"      Date: 10 Dec 2026
+.\"    Manual: Gfarm
+.\"    Source: Gfarm
+.\"  Language: English
+.\"
+.TH "GFSPOOLPATH" "8" "10 Dec 2026" "Gfarm" "Gfarm"
+.\" -----------------------------------------------------------------
+.\" * Define some portability stuff
+.\" -----------------------------------------------------------------
+.\" ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.\" http://bugs.debian.org/507673
+.\" http://lists.gnu.org/archive/html/groff/2009-02/msg00013.html
+.\" ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.ie \n(.g .ds Aq \(aq
+.el       .ds Aq '
+.\" -----------------------------------------------------------------
+.\" * set default formatting
+.\" -----------------------------------------------------------------
+.\" disable hyphenation
+.nh
+.\" disable justification (adjust text to left margin only)
+.ad l
+.\" -----------------------------------------------------------------
+.\" * MAIN CONTENT STARTS HERE *
+.\" -----------------------------------------------------------------
+.SH "NAME"
+gfspoolpath \- display a pathname on a filesystem node about a Gfarm file
+.SH "SYNOPSIS"
+.HP \w'\fBgfspoolpath\fR\ 'u
+\fBgfspoolpath\fR [\-s\ \fIspool_directory\fR] [\fIpath\fR...]
+.HP \w'\fBgfspoolpath\fR\ 'u
+\fBgfspoolpath\fR [\-I] [\fIinode_number:generation_number\fR...]
+.SH "DESCRIPTION"
+.PP
+This command displays a pathname of a concrete file on a filesystem node, which is corresponding to a Gfarm file specified in the command argument\&. The pathname is relative to the top directory of a spool directory of gfsd\&.
+.SH "OPTIONS"
+.PP
+\fB\-I\fR
+.RS 4
+If this option is specified, inode_numbers and generation_numbers which are separated by colon (:) are expected as arguments\&. In this case, the pathname is calculated only from the arguments, and the metadata server is not accessed\&. The inode number of a pathname in Gfarm is displayed by
+\fBgfstat\fR, and the pathname in Gfarm of an inode number is displayed by
+\fBgffilepath\fR\&.
+.RE
+.PP
+\fB\-s\fR \fIspool_directory\fR
+.RS 4
+If this command is invoked with a privilege which can access gfsd spool directory, and if
+\fB\-I\fR
+is not specified, the gfspoolpath command will check whether the file size of metadata and the size of the concrete file are same or not, and displays warning when they are different\&. This option specifies the pathname of the gfsd spool directory for the check\&. If this option is not specified, /var/gfarm\-spool is assumed\&. If there isn\*(Aqt enough privilege, this check is simply skipped\&.
+.RE
+.SH "BUGS"
+.PP
+No error is reported, if the command argument refers a directory\&.
+.SH "SEE ALSO"
+.PP
+\fBgfstat\fR(1),
+\fBgffilepath\fR(8),
+\fBgfsd\fR(8)

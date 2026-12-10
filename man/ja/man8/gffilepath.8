@@ -1,0 +1,109 @@
+'\" t
+.\"     Title: gffilepath
+.\"    Author: [FIXME: author] [see http://www.docbook.org/tdg5/en/html/author]
+.\" Generator: DocBook XSL Stylesheets vsnapshot <http://docbook.sf.net/>
+.\"      Date: 10 Dec 2026
+.\"    Manual: Gfarm
+.\"    Source: Gfarm
+.\"  Language: English
+.\"
+.TH "GFFILEPATH" "8" "10 Dec 2026" "Gfarm" "Gfarm"
+.\" -----------------------------------------------------------------
+.\" * Define some portability stuff
+.\" -----------------------------------------------------------------
+.\" ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.\" http://bugs.debian.org/507673
+.\" http://lists.gnu.org/archive/html/groff/2009-02/msg00013.html
+.\" ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+.ie \n(.g .ds Aq \(aq
+.el       .ds Aq '
+.\" -----------------------------------------------------------------
+.\" * set default formatting
+.\" -----------------------------------------------------------------
+.\" disable hyphenation
+.nh
+.\" disable justification (adjust text to left margin only)
+.ad l
+.\" -----------------------------------------------------------------
+.\" * MAIN CONTENT STARTS HERE *
+.\" -----------------------------------------------------------------
+.SH "NAME"
+gffilepath \- inode番号に対応する Gfarm のパス名を表示する
+.SH "SYNOPSIS"
+.HP \w'\fBgffilepath\fR\ 'u
+\fBgffilepath\fR [\-\-prefix\ \fIprefix\fR] [\-P\ \fIバックエンドのprefix\fR] [\-l\ \fIメタデータ・ディレクトリ\fR] \fIinode番号\fR...
+.SH "DESCRIPTION"
+.PP
+引数に指定したinode番号を持つファイルまたはディレクトリの， Gfarm でのパス名を表示します． inode番号は，gfmd や gfsd のログメッセージ，
+\fBgfstat\fR
+コマンド，
+\fBgfls \-i\fR
+コマンドで表示されます．
+.PP
+このコマンドは gfmd に問い合わせるのではなく，
+\fBconfig\-gfarm\-update\fR
+コマンドを用いて バックエンドデータベースを検索します． このため，メタデータサーバのホスト上で root 権限で実行する必要があります． また，バックエンドデータベースが PostgreSQL の場合だけ利用できます．
+.SH "OPTIONS"
+.PP
+\fB\-\-prefix\fR \fIprefix\fR
+.RS 4
+\fBconfig\-gfarm\fR
+コマンドの
+\fB\-\-prefix\fR
+オプションで指定したディレクトリを指定します． このオプションは
+\fBconfig\-gfarm\-update\fR
+コマンドにそのまま渡されます．
+.RE
+.PP
+\fB\-P\fR \fIバックエンドのprefix\fR
+.RS 4
+バックエンドデータベースのインストールプレフィックスを指定します． このオプションは
+\fBconfig\-gfarm\-update\fR
+コマンドにそのまま渡されます．
+.RE
+.PP
+\fB\-l\fR \fIメタデータ・ディレクトリ\fR
+.RS 4
+バックエンドデータベースのデータディレクトリを指定します． このオプションは
+\fBconfig\-gfarm\-update\fR
+コマンドにそのまま渡されます．
+.RE
+.SH "EXAMPLES"
+.PP
+以下は，inode番号 4696 の Gfarm でのパス名と，その世代番号 19 の複製の， gfsd のスプール・ディレクトリでのパス名を表示する例です．
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+	# gffilepath 4696
+	/home/user1/file1
+	# gfspoolpath \-I 4696:19
+	data/00000000/00/00/12/580000000000000013
+.fi
+.if n \{\
+.RE
+.\}
+.SH "NOTES"
+.PP
+このコマンドは DirEntry テーブルをエントリのinode番号で検索します． 標準ではそのための索引がないため，ファイル数の多いファイルシステムでは 時間がかかります．以下の索引を作成すると高速になります．
+.sp
+.if n \{\
+.RS 4
+.\}
+.nf
+	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber);
+.fi
+.if n \{\
+.RE
+.\}
+.SH "BUGS"
+.PP
+ハードリンクが複数あるファイルでは，そのうちの一つだけを表示します．
+.PP
+指定したinode番号のファイルやディレクトリがない場合， エラーメッセージと空行を表示しますが，終了ステータスは 0 のままです． 削除済みでオープン中のファイルと，ルートディレクトリ (inode番号 2) は 見つかりません．
+.SH "SEE ALSO"
+.PP
+\fBgfstat\fR(1),
+\fBconfig-gfarm-update\fR(8),
+\fBgfspoolpath\fR(8)

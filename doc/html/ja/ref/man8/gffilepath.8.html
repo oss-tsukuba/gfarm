@@ -1,0 +1,103 @@
+<html>
+<head>
+<meta charset="UTF-8">
+<title>gffilepath</title>
+<meta name="generator" content="DocBook XSL Stylesheets Vsnapshot">
+</head>
+<body bgcolor="white" text="black" link="#0000FF" vlink="#840084" alink="#0000FF"><div class="refentry">
+<a name="gffilepath.8"></a><div class="titlepage"></div>
+<div class="refnamediv">
+<a name="name"></a><h2>Name</h2>
+<p>gffilepath — inode番号に対応する Gfarm のパス名を表示する</p>
+</div>
+<div class="refsynopsisdiv">
+<a name="synopsis"></a><h2>Synopsis</h2>
+<div class="cmdsynopsis"><p><code class="command">gffilepath</code>  [--prefix <em class="replaceable"><code>prefix</code></em>] [-P <em class="replaceable"><code>バックエンドのprefix</code></em>] [-l <em class="replaceable"><code>メタデータ・ディレクトリ</code></em>]  <em class="replaceable"><code>inode番号</code></em>... </p></div>
+</div>
+<div class="refsect1">
+<a name="description"></a><h2>DESCRIPTION</h2>
+<p>
+引数に指定したinode番号を持つファイルまたはディレクトリの，
+Gfarm でのパス名を表示します．
+inode番号は，gfmd や gfsd のログメッセージ，
+<span class="command"><strong>gfstat</strong></span> コマンド，
+<span class="command"><strong>gfls -i</strong></span> コマンドで表示されます．
+</p>
+<p>
+このコマンドは gfmd に問い合わせるのではなく，
+<span class="command"><strong>config-gfarm-update</strong></span> コマンドを用いて
+バックエンドデータベースを検索します．
+このため，メタデータサーバのホスト上で root 権限で実行する必要があります．
+また，バックエンドデータベースが PostgreSQL の場合だけ利用できます．
+</p>
+</div>
+<div class="refsect1">
+<a name="options"></a><h2>OPTIONS</h2>
+<div class="variablelist"><dl class="variablelist">
+<dt><span class="term"><code class="option">--prefix</code> <em class="parameter"><code>prefix</code></em></span></dt>
+<dd><p>
+<span class="command"><strong>config-gfarm</strong></span> コマンドの
+<code class="option">--prefix</code> オプションで指定したディレクトリを指定します．
+このオプションは <span class="command"><strong>config-gfarm-update</strong></span>
+コマンドにそのまま渡されます．
+</p></dd>
+<dt><span class="term"><code class="option">-P</code> <em class="parameter"><code>バックエンドのprefix</code></em></span></dt>
+<dd><p>
+バックエンドデータベースのインストールプレフィックスを指定します．
+このオプションは <span class="command"><strong>config-gfarm-update</strong></span>
+コマンドにそのまま渡されます．
+</p></dd>
+<dt><span class="term"><code class="option">-l</code> <em class="parameter"><code>メタデータ・ディレクトリ</code></em></span></dt>
+<dd><p>
+バックエンドデータベースのデータディレクトリを指定します．
+このオプションは <span class="command"><strong>config-gfarm-update</strong></span>
+コマンドにそのまま渡されます．
+</p></dd>
+</dl></div>
+</div>
+<div class="refsect1">
+<a name="examples"></a><h2>EXAMPLES</h2>
+<p>
+以下は，inode番号 4696 の Gfarm でのパス名と，その世代番号 19 の複製の，
+gfsd のスプール・ディレクトリでのパス名を表示する例です．
+</p>
+<div class="literallayout"><p><br>
+	# gffilepath 4696<br>
+	/home/user1/file1<br>
+	# gfspoolpath -I 4696:19<br>
+	data/00000000/00/00/12/580000000000000013<br>
+</p></div>
+</div>
+<div class="refsect1">
+<a name="notes"></a><h2>NOTES</h2>
+<p>
+このコマンドは DirEntry テーブルをエントリのinode番号で検索します．
+標準ではそのための索引がないため，ファイル数の多いファイルシステムでは
+時間がかかります．以下の索引を作成すると高速になります．
+</p>
+<div class="literallayout"><p><br>
+	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber);<br>
+</p></div>
+</div>
+<div class="refsect1">
+<a name="bugs"></a><h2>BUGS</h2>
+<p>
+ハードリンクが複数あるファイルでは，そのうちの一つだけを表示します．
+</p>
+<p>
+指定したinode番号のファイルやディレクトリがない場合，
+エラーメッセージと空行を表示しますが，終了ステータスは 0 のままです．
+削除済みでオープン中のファイルと，ルートディレクトリ (inode番号 2) は
+見つかりません．
+</p>
+</div>
+<div class="refsect1">
+<a name="see-also"></a><h2>SEE ALSO</h2>
+<p>
+  <span class="citerefentry"><span class="refentrytitle">gfstat</span>(1)</span>,
+  <span class="citerefentry"><span class="refentrytitle">config-gfarm-update</span>(8)</span>,
+  <span class="citerefentry"><span class="refentrytitle">gfspoolpath</span>(8)</span>
+</p>
+</div>
+</div></body>
+</html>

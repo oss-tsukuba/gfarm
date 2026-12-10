@@ -1,0 +1,105 @@
+<html>
+<head>
+<meta charset="UTF-8">
+<title>gffilepath</title>
+<meta name="generator" content="DocBook XSL Stylesheets Vsnapshot">
+</head>
+<body bgcolor="white" text="black" link="#0000FF" vlink="#840084" alink="#0000FF"><div class="refentry">
+<a name="gffilepath.8"></a><div class="titlepage"></div>
+<div class="refnamediv">
+<a name="name"></a><h2>Name</h2>
+<p>gffilepath — display a pathname in Gfarm of an inode number</p>
+</div>
+<div class="refsynopsisdiv">
+<a name="synopsis"></a><h2>Synopsis</h2>
+<div class="cmdsynopsis"><p><code class="command">gffilepath</code>  [--prefix <em class="replaceable"><code>prefix</code></em>] [-P <em class="replaceable"><code>backend_prefix</code></em>] [-l <em class="replaceable"><code>metadata_directory</code></em>]  <em class="replaceable"><code>inode_number</code></em>... </p></div>
+</div>
+<div class="refsect1">
+<a name="description"></a><h2>DESCRIPTION</h2>
+<p>
+This command displays the pathname in Gfarm of a file or a directory
+which has the inode number specified in the command argument.
+Inode numbers are displayed in log messages of gfmd and gfsd,
+and by <span class="command"><strong>gfstat</strong></span> and
+<span class="command"><strong>gfls -i</strong></span>.
+</p>
+<p>
+This command does not ask gfmd, but searches the backend database
+by <span class="command"><strong>config-gfarm-update</strong></span>.
+Therefore, it has to be invoked on the metadata server host
+with the root privilege,
+and only the PostgreSQL backend is supported.
+</p>
+</div>
+<div class="refsect1">
+<a name="options"></a><h2>OPTIONS</h2>
+<div class="variablelist"><dl class="variablelist">
+<dt><span class="term"><code class="option">--prefix</code> <em class="parameter"><code>prefix</code></em></span></dt>
+<dd><p>
+Specifies the directory which was specified by the <code class="option">--prefix</code>
+option of <span class="command"><strong>config-gfarm</strong></span>.
+This option is passed to
+<span class="command"><strong>config-gfarm-update</strong></span>.
+</p></dd>
+<dt><span class="term"><code class="option">-P</code> <em class="parameter"><code>backend_prefix</code></em></span></dt>
+<dd><p>
+Specifies the installation prefix of the backend database.
+This option is passed to
+<span class="command"><strong>config-gfarm-update</strong></span>.
+</p></dd>
+<dt><span class="term"><code class="option">-l</code> <em class="parameter"><code>metadata_directory</code></em></span></dt>
+<dd><p>
+Specifies the data directory of the backend database.
+This option is passed to
+<span class="command"><strong>config-gfarm-update</strong></span>.
+</p></dd>
+</dl></div>
+</div>
+<div class="refsect1">
+<a name="examples"></a><h2>EXAMPLES</h2>
+<p>
+The following displays the pathname in Gfarm of the inode number 4696,
+and the pathname of its replica of the generation number 19
+in a spool directory of gfsd.
+</p>
+<div class="literallayout"><p><br>
+	# gffilepath 4696<br>
+	/home/user1/file1<br>
+	# gfspoolpath -I 4696:19<br>
+	data/00000000/00/00/12/580000000000000013<br>
+</p></div>
+</div>
+<div class="refsect1">
+<a name="notes"></a><h2>NOTES</h2>
+<p>
+This command searches the DirEntry table by the inode number of the entry.
+Since there is no index for that by default, it takes long time
+on a file system which has many files.
+The following index makes it fast.
+</p>
+<div class="literallayout"><p><br>
+	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber);<br>
+</p></div>
+</div>
+<div class="refsect1">
+<a name="bugs"></a><h2>BUGS</h2>
+<p>
+If a file has multiple hard links, only one of them is displayed.
+</p>
+<p>
+If there is no file or directory of the inode number, an error message
+and an empty line are displayed, and the exit status is still 0.
+A file which was removed but is still opened, and the root directory
+(the inode number 2) are not found.
+</p>
+</div>
+<div class="refsect1">
+<a name="see-also"></a><h2>SEE ALSO</h2>
+<p>
+  <span class="citerefentry"><span class="refentrytitle">gfstat</span>(1)</span>,
+  <span class="citerefentry"><span class="refentrytitle">config-gfarm-update</span>(8)</span>,
+  <span class="citerefentry"><span class="refentrytitle">gfspoolpath</span>(8)</span>
+</p>
+</div>
+</div></body>
+</html>
