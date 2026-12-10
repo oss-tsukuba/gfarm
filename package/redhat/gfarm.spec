@@ -112,6 +112,9 @@ Summary: Metadata server for Gfarm file system
 Provides: %{pkg}-server = %{pkgver}-%{rel}
 %endif
 Requires: %{package_name}-libs = %{pkgver}, %{package_name}-client = %{pkgver}
+# config-gfarm, config-gfarm-update and gffilepath invoke commands of
+# PostgreSQL, e.g. initdb, pg_ctl and psql
+Requires: postgresql-server
 
 %package ganglia
 Summary: Gfarm performance monitoring plugin for Ganglia
