@@ -3499,11 +3499,15 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 		    "%s: fhclose result: %s", diag, gfarm_error_string(e));
 
 	if (e != GFARM_ERR_NO_ERROR) {
+		/*
+		 * a connection error is retried once by close_fd_somehow(),
+		 * which logs an error with the inode if the retry fails too.
+		 */
 		if (fe->flags & FILE_FLAG_WRITTEN) {
 			if (e == GFARM_ERR_READ_ONLY_FILE_SYSTEM) {
 				/* will retry */
 			} else if (fe->new_gen != fe->gen)
-				gflog_error(GFARM_MSG_1003509,
+				gflog_gfmd_problem(GFARM_MSG_1003509, e,
 				    "inode %lld generation %lld -> %lld: "
 				    "error occurred during close operation "
 				    "for writing after gfmd failover: %s",
@@ -3511,7 +3515,7 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 				    (long long)fe->new_gen,
 				    gfarm_error_string(e));
 			else
-				gflog_error(GFARM_MSG_1003510,
+				gflog_gfmd_problem(GFARM_MSG_1003510, e,
 				    "inode %lld generation %lld: "
 				    "error occurred during close operation "
 				    "for writing after gfmd failover: %s",
@@ -3631,8 +3635,11 @@ close_fd_somehow(struct gfp_xdr *client,
 				    "close_fd_somehow/fhclose_fd");
 				if ((e = fhclose_fd(client, fe, diag))
 				    != GFARM_ERR_NO_ERROR) {
-					gflog_error(GFARM_MSG_1004135,
-					    "fhclose_fd: %s",
+					gflog_error(GFARM_MSG_UNFIXED,
+					    "fhclose_fd: inode %lld "
+					    "generation %lld: %s",
+					    (long long)fe->ino,
+					    (long long)fe->gen,
 					    gfarm_error_string(e));
 				} else
 					failedover = 1;
