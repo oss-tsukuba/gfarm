@@ -5386,7 +5386,7 @@ inode_dir_check_and_repair_dotdot(struct inode *dir_inode,
 
 	if (entry == NULL) {
 		inode_dir_reparent_ini(dir_inode, NULL, new_parent);
-		gflog_notice(GFARM_MSG_1002813,
+		gflog_warning(GFARM_MSG_1002813,
 		    "inode %llu: dotdot didn't exist: fixed to %llu",
 		    (unsigned long long)inode_get_number(dir_inode),
 		    (unsigned long long)inode_get_number(new_parent));
@@ -5397,7 +5397,7 @@ inode_dir_check_and_repair_dotdot(struct inode *dir_inode,
 		if (old_parent != new_parent) {
 			inode_dir_reparent_ini(dir_inode,
 			    old_parent, new_parent);
-			gflog_notice(GFARM_MSG_1002814,
+			gflog_warning(GFARM_MSG_1002814,
 			    "inode %llu: dotdot pointed %llu: fixed to %llu",
 			    (unsigned long long)inode_get_number(dir_inode),
 			    (unsigned long long)inode_get_number(old_parent),
@@ -9669,11 +9669,11 @@ inode_dir_check_and_repair_dot(struct inode *dir_inode)
 		inode_increment_nlink_ini(dir_inode);
 
 		if (old == NULL)
-			gflog_notice(GFARM_MSG_1002835,
+			gflog_warning(GFARM_MSG_1002835,
 			    "inode %llu: dot didn't exist: fixed",
 			    (unsigned long long)inode_get_number(dir_inode));
 		else
-			gflog_notice(GFARM_MSG_1002836,
+			gflog_warning(GFARM_MSG_1002836,
 			    "inode %llu: dot pointed %llu: fixed",
 			    (unsigned long long)inode_get_number(dir_inode),
 			    (unsigned long long)inode_get_number(old));
@@ -9769,7 +9769,7 @@ inode_check_and_repair_nlink(void *closure, struct inode *inode)
 
 	if (inode_get_nlink(inode) != inode_get_nlink_ini(inode)) {
 		if (!inode_is_dir(inode) || !dir_reported) {
-			gflog_notice(GFARM_MSG_1005173,
+			gflog_warning(GFARM_MSG_1005173,
 			    "inode %llu:%llu nlink %llu should be %llu: fixed",
 			    (unsigned long long)inode_get_number(inode),
 			    (unsigned long long)inode_get_gen(inode),
@@ -9777,7 +9777,7 @@ inode_check_and_repair_nlink(void *closure, struct inode *inode)
 			    (unsigned long long)inode_get_nlink_ini(inode));
 			if (inode_is_dir(inode)) { /* too noisy */
 				dir_reported = 1;
-				gflog_notice(GFARM_MSG_1002840,
+				gflog_warning(GFARM_MSG_1002840,
 				    "suppress nlink reports "
 				    "for other directories");
 			}

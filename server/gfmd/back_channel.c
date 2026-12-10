@@ -345,10 +345,11 @@ gfs_client_status_request(void *arg)
 		host_status_reply_waiting_reset(host);
 		/*
 		 * the reason of a disconnection is logged by the one
-		 * which disconnected
+		 * which disconnected.
+		 * GFARM_ERR_PROTOCOL is not included, since it may be a bug.
 		 */
 		gflog_message(GFARM_MSG_1005083,
-		    IS_CONNECTION_ERROR(e) ? LOG_INFO : LOG_ERR,
+		    IS_RETRIABLE_ERROR(e) ? LOG_INFO : LOG_ERR,
 		    __FILE__, __LINE__, __func__,
 		    "gfs_client_status_request(host=%s, %s): %s",
 		    host_name(host), diag, gfarm_error_string(e));

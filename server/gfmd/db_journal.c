@@ -302,7 +302,7 @@ db_journal_lock_dir(void)
 			    "%s: another gfmd is running with the journal "
 			    "directory %s, waiting up to %d seconds",
 			    path, journal_dir, JOURNAL_LOCK_WAIT);
-		sleep(1);
+		gfarm_sleep(1);
 		waited++;
 	}
 	if (waited > 0)

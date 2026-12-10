@@ -919,8 +919,8 @@ gfm_server_channel_main(void *arg,
 				 * GFARM_ERR_PROTOCOL may be a bug.
 				 */
 				gflog_message(GFARM_MSG_1002785,
-				    e == GFARM_ERR_PROTOCOL ?
-				    LOG_ERR : LOG_NOTICE,
+				    IS_RETRIABLE_ERROR(e) ?
+				    LOG_NOTICE : LOG_ERR,
 				    __FILE__, __LINE__, __func__,
 				    "%s(%s): "
 				    "request error, reset: %s",
