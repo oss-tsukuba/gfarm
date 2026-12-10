@@ -206,7 +206,7 @@ mdcluster_enter(const char *name, struct mdcluster **cpp)
 	if (name2 == NULL || c == NULL) {
 		e = GFARM_ERR_NO_MEMORY;
 		gflog_error(GFARM_MSG_1003012,
-		    "%s", gfarm_error_string(e));
+		    "mdcluster_enter: %s", gfarm_error_string(e));
 		free(name2);
 		return (e);
 	}
@@ -221,7 +221,7 @@ mdcluster_enter(const char *name, struct mdcluster **cpp)
 		free(name2);
 		e = GFARM_ERR_NO_MEMORY;
 		gflog_error(GFARM_MSG_1003013,
-		    "%s", gfarm_error_string(e));
+		    "mdcluster_enter: hash entry: %s", gfarm_error_string(e));
 		return (e);
 	}
 	if (!created) {
@@ -319,7 +319,8 @@ mdcluster_init(void)
 		gfarm_hash_strptr, gfarm_hash_key_equal_strptr);
 	if (mdcluster_hashtab == NULL)
 		gflog_fatal(GFARM_MSG_1003017,
-		    "%s", gfarm_error_string(GFARM_ERR_NO_MEMORY));
+		    "mdcluster_init: mdcluster_hashtab: %s",
+		    gfarm_error_string(GFARM_ERR_NO_MEMORY));
 	gfarm_mutex_init(&mdcluster_hash_mutex, diag,
 		 MDCLUSTER_HASH_MUTEX_DIAG);
 }

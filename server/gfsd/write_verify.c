@@ -745,7 +745,9 @@ write_verify_calc_cksum(gfarm_int64_t ino, gfarm_uint64_t gen)
 			break;
 		free_gfm_server();
 		if ((e = connect_gfm_server(diag)) != GFARM_ERR_NO_ERROR)
-			fatal(GFARM_MSG_1004419, "die");
+			fatal(GFARM_MSG_UNFIXED,
+			    "%s: cannot connect to gfmd: %s, die",
+			    diag, gfarm_error_string(e));
 	}
 	if (e != GFARM_ERR_NO_ERROR) {
 		if (e == GFARM_ERR_NO_SUCH_OBJECT) { /* already removed */
@@ -841,7 +843,9 @@ write_verify_calc_cksum(gfarm_int64_t ino, gfarm_uint64_t gen)
 			free_gfm_server();
 			if ((e = connect_gfm_server(diag))
 			    != GFARM_ERR_NO_ERROR)
-				fatal(GFARM_MSG_1004425, "die");
+				fatal(GFARM_MSG_UNFIXED,
+				    "%s: cannot connect to gfmd: %s, die",
+				    diag, gfarm_error_string(e));
 		}
 		if (e == GFARM_ERR_FILE_BUSY) {
 			gflog_info(GFARM_MSG_1004426,
@@ -907,7 +911,9 @@ write_verify_calc_cksum(gfarm_int64_t ino, gfarm_uint64_t gen)
 			break;
 		free_gfm_server();
 		if ((e = connect_gfm_server(diag)) != GFARM_ERR_NO_ERROR)
-			fatal(GFARM_MSG_1004431, "die");
+			fatal(GFARM_MSG_UNFIXED,
+			    "%s: cannot connect to gfmd: %s, die",
+			    diag, gfarm_error_string(e));
 	}
 	if (e != GFARM_ERR_NO_ERROR) {
 		if (e == GFARM_ERR_NO_SUCH_OBJECT) { /* generation updated */
@@ -962,7 +968,9 @@ write_verify(void)
 	static const char diag[] = "write_verify";
 
 	if ((e = connect_gfm_server("write_verify")) != GFARM_ERR_NO_ERROR)
-		fatal(GFARM_MSG_1004436, "die");
+		fatal(GFARM_MSG_UNFIXED,
+		    "%s: cannot connect to gfmd: %s, die",
+		    diag, gfarm_error_string(e));
 
 	for (;;) {
 		wait_fd_with_failover_pipe(
@@ -1190,8 +1198,9 @@ write_verify_state_init(void)
 	}
 	if (fd == -1) {
 		if (gfsd_create_ancestor_dir(write_verify_state_file) == -1) {
-			gflog_error(GFARM_MSG_1004455,
-			    "write_verify is disabled");
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "write_verify is disabled: cannot create "
+			    "the directory of %s", write_verify_state_file);
 			gfarm_write_verify = 0;
 			free(tmpfile);
 			return;

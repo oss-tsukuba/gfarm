@@ -376,8 +376,9 @@ db_journal_apply_inode_size_modify(gfarm_uint64_t seqnum,
 
 	if ((e = db_journal_inode_lookup(arg->inum, &n,
 	    "db_journal_apply_inode_size_modify")) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003221,
-		    "inum=%llu : %s",
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "seqnum=%llu inum=%llu : %s",
+		    (unsigned long long)seqnum,
 		    (unsigned long long)arg->inum, gfarm_error_string(e));
 	else
 		inode_set_size_in_cache(n, arg->uint64);
@@ -393,8 +394,9 @@ db_journal_apply_inode_mode_modify(gfarm_uint64_t seqnum,
 
 	if ((e = db_journal_inode_lookup(arg->inum, &n,
 	    "db_journal_apply_inode_mode_modify")) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003222,
-		    "inum=%llu : %s",
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "seqnum=%llu inum=%llu : %s",
+		    (unsigned long long)seqnum,
 		    (unsigned long long)arg->inum, gfarm_error_string(e));
 	else
 		inode_set_mode_in_cache(n, arg->uint32);
@@ -410,8 +412,9 @@ db_journal_apply_inode_user_modify(gfarm_uint64_t seqnum,
 
 	if ((e = db_journal_inode_lookup(arg->inum, &n,
 	    "db_journal_apply_inode_user_modify")) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003223,
-		    "inum=%llu : %s",
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "seqnum=%llu inum=%llu : %s",
+		    (unsigned long long)seqnum,
 		    (unsigned long long)arg->inum, gfarm_error_string(e));
 	else
 		inode_set_user_by_name_in_cache(n, arg->string);
@@ -427,8 +430,9 @@ db_journal_apply_inode_group_modify(gfarm_uint64_t seqnum,
 
 	if ((e = db_journal_inode_lookup(arg->inum, &n,
 	    "db_journal_apply_inode_group_modify")) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003224,
-		    "inum=%llu : %s",
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "seqnum=%llu inum=%llu : %s",
+		    (unsigned long long)seqnum,
 		    (unsigned long long)arg->inum, gfarm_error_string(e));
 	else
 		inode_set_group_by_name_in_cache(n, arg->string);
@@ -444,8 +448,9 @@ db_journal_apply_inode_atime_modify(gfarm_uint64_t seqnum,
 
 	if ((e = db_journal_inode_lookup(arg->inum, &n,
 	    "db_journal_apply_inode_atime_modify")) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003225,
-		    "inum=%llu : %s",
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "seqnum=%llu inum=%llu : %s",
+		    (unsigned long long)seqnum,
 		    (unsigned long long)arg->inum, gfarm_error_string(e));
 	else
 		inode_set_atime_in_cache(n, &arg->time);
@@ -461,8 +466,9 @@ db_journal_apply_inode_mtime_modify(gfarm_uint64_t seqnum,
 
 	if ((e = db_journal_inode_lookup(arg->inum, &n,
 	    "db_journal_apply_inode_mtime_modify")) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003226,
-		    "inum=%llu : %s",
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "seqnum=%llu inum=%llu : %s",
+		    (unsigned long long)seqnum,
 		    (unsigned long long)arg->inum, gfarm_error_string(e));
 	else
 		inode_set_mtime_in_cache(n, &arg->time);
@@ -478,8 +484,9 @@ db_journal_apply_inode_ctime_modify(gfarm_uint64_t seqnum,
 
 	if ((e = db_journal_inode_lookup(arg->inum, &n,
 	    "db_journal_apply_inode_ctime_modify")) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003227,
-		    "inum=%llu : %s",
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "seqnum=%llu inum=%llu : %s",
+		    (unsigned long long)seqnum,
 		    (unsigned long long)arg->inum, gfarm_error_string(e));
 	else
 		inode_set_ctime_in_cache(n, &arg->time);
@@ -498,8 +505,9 @@ db_journal_apply_inode_cksum_add(gfarm_uint64_t seqnum,
 
 	if ((e = db_journal_inode_lookup(arg->inum, &n,
 	    "db_journal_apply_inode_cksum_add")) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003766,
-		    "inum=%llu : %s",
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "seqnum=%llu inum=%llu : %s",
+		    (unsigned long long)seqnum,
 		    (unsigned long long)arg->inum, gfarm_error_string(e));
 	else if ((e = inode_cksum_set_in_cache(n,
 	    arg->type, arg->len, arg->sum)) != GFARM_ERR_NO_ERROR)
@@ -518,8 +526,9 @@ db_journal_apply_inode_cksum_remove(gfarm_uint64_t seqnum,
 
 	if ((e = db_journal_inode_lookup(arg->inum, &n,
 	    "db_journal_apply_inode_cksum_remove")) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003768,
-		    "inum=%llu : %s",
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "seqnum=%llu inum=%llu : %s",
+		    (unsigned long long)seqnum,
 		    (unsigned long long)arg->inum, gfarm_error_string(e));
 	else
 		inode_cksum_remove_in_cache(n);
@@ -542,8 +551,9 @@ db_journal_apply_filecopy_add(gfarm_uint64_t seqnum,
 		/* nothing to do */
 	} else if ((host = host_lookup(arg->hostname)) == NULL) {
 		e = GFARM_ERR_NO_SUCH_OBJECT;
-		gflog_error(GFARM_MSG_1003228,
-		    "inum=%llu hostname=%s : %s",
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "seqnum=%llu inum=%llu hostname=%s : %s",
+		    (unsigned long long)seqnum,
 		    (unsigned long long)arg->inum, arg->hostname,
 		    gfarm_error_string(e));
 	} else if ((e = inode_add_file_copy_in_cache(n,
@@ -558,8 +568,9 @@ db_journal_apply_filecopy_add(gfarm_uint64_t seqnum,
 			return (GFARM_ERR_NO_ERROR); /* ignore this error */
 		}
 #endif
-		gflog_error(GFARM_MSG_1003229,
-		    "inum=%llu hostname=%s : %s",
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "seqnum=%llu inum=%llu hostname=%s : %s",
+		    (unsigned long long)seqnum,
 		    (unsigned long long)arg->inum, arg->hostname,
 		    gfarm_error_string(e));
 	}
@@ -584,8 +595,9 @@ db_journal_apply_filecopy_remove(gfarm_uint64_t seqnum,
 		 * SF.net #860 may send stale GFM_JOURNAL_FILECOPY_REMOVE
 		 */
 		e = GFARM_ERR_NO_ERROR;
-		gflog_notice(GFARM_MSG_1004259,
-		    "inum=%llu hostname=%s : %s",
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "seqnum=%llu inum=%llu hostname=%s : %s",
+		    (unsigned long long)seqnum,
 		    (unsigned long long)arg->inum, arg->hostname,
 		    "stale host");
 	} else if ((e = inode_remove_replica_in_cache(n,
@@ -597,13 +609,15 @@ db_journal_apply_filecopy_remove(gfarm_uint64_t seqnum,
 			 * stale GFM_JOURNAL_FILECOPY_REMOVE
 			 */
 			e = GFARM_ERR_NO_ERROR;
-			gflog_notice(GFARM_MSG_1004260,
-			    "inum=%llu hostname=%s : %s",
+			gflog_notice(GFARM_MSG_UNFIXED,
+			    "seqnum=%llu inum=%llu hostname=%s : %s",
+			    (unsigned long long)seqnum,
 			    (unsigned long long)arg->inum, arg->hostname,
 			    "stale filecopy");
 		} else {
-			gflog_error(GFARM_MSG_1003231,
-			    "inum=%llu hostname=%s : %s",
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "seqnum=%llu inum=%llu hostname=%s : %s",
+			    (unsigned long long)seqnum,
 			    (unsigned long long)arg->inum, arg->hostname,
 			    gfarm_error_string(e));
 		}

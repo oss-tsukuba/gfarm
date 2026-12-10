@@ -104,7 +104,7 @@ reconnect_to_ldap_server()
 	gfarm_error_t error;
 	int i, wait_msec = LDAP_RECONNECT_WAIT_MIN_MSEC;
 
-	gflog_notice(GFARM_MSG_1000726, "reconnect");
+	gflog_notice(GFARM_MSG_1000726, "reconnecting to the LDAP server");
 	error = gfarm_ldap_terminate();
 	if (error != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1002115,
@@ -296,7 +296,7 @@ gfarm_ldap_new_default_ctx(SSL_CTX **ctxp)
 error:
 	SSL_CTX_free(ctx);
 	if (ERR_peek_error()) {
-		gflog_error(GFARM_MSG_1000738, "because:", e);
+		gflog_error(GFARM_MSG_1000738, "because:");
 		do {
 			gflog_error(GFARM_MSG_1000739, "%s", ERR_error_string(
 			    ERR_get_error(), NULL));
@@ -1060,8 +1060,9 @@ gfarm_ldap_generic_info_get_foreach_withattrs(
 	/* search for entries asynchronously */
 	msgid = ldap_search(gfarm_ldap_server, dn, scope, query, attrs, 0);
 	if (msgid == -1) {
-		gflog_error(GFARM_MSG_1000759,
-		    "ldap_search(%s) - for each", dn);
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "ldap_search(%s) - for each: %s", dn,
+		    gfarm_ldap_session_error());
 		return (GFARM_ERR_UNKNOWN);
 	}
 
@@ -1166,8 +1167,9 @@ gfarm_ldap_generic_info_get_foreach_withattrs(
 	if (error != GFARM_ERR_NO_ERROR)
 		return (error);
 	if (rv == -1) {
-		gflog_error(GFARM_MSG_1000760,
-		    "ldap_search(%s) - for each - failed", dn);
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "ldap_search(%s) - for each - failed: %s", dn,
+		    gfarm_ldap_session_error());
 		return (GFARM_ERR_UNKNOWN);
 	}
 

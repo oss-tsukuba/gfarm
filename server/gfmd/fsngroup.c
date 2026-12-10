@@ -166,8 +166,11 @@ fsngroup_schedule_replication(
 
 	e = gfarm_repattr_parse_cached(repattr, &reps, &nreps);
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_1004051,
-		    "%s: %s", diag, gfarm_error_string(e));
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld:%lld: repattr '%s': %s", diag,
+		    (long long)inode_get_number(inode),
+		    (long long)inode_get_gen(inode), repattr,
+		    gfarm_error_string(e));
 		return (e);
 	}
 	if (nreps == 0) {

@@ -298,9 +298,10 @@ quota_dir_add_one(
 	}
 	e = quota_dir_enter(inum, ds, NULL);
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_1004648,
-		    "%s: cannot enter inode %lld to dirset %s:%s", diag,
-		    (long long)inum, dirset->username, dirset->dirsetname);
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "%s: cannot enter inode %lld to dirset %s:%s: %s", diag,
+		    (long long)inum, dirset->username, dirset->dirsetname,
+		    gfarm_error_string(e));
 		return;
 	}
 

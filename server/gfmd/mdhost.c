@@ -1064,13 +1064,14 @@ mdhost_enter_internal(struct gfarm_metadb_server *ms, struct mdhost **mpp)
 	if (mh == NULL) {
 		e = GFARM_ERR_NO_MEMORY;
 		gflog_error(GFARM_MSG_1002928,
-		    "%s", gfarm_error_string(e));
+		    "mdhost_enter: mdhost_new: %s", gfarm_error_string(e));
 		return (e);
 	}
 	if (gfarm_get_metadb_replication_enabled() &&
 	    (e = mdcluster_get_or_create_by_mdhost(mh)) != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_1002929,
-		    "%s", gfarm_error_string(e));
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "mdhost_enter(%s): cluster %s: %s", mh->ms.name,
+		    mh->ms.clustername, gfarm_error_string(e));
 		free(mh);
 		return (e);
 	}
@@ -1082,7 +1083,7 @@ mdhost_enter_internal(struct gfarm_metadb_server *ms, struct mdhost **mpp)
 		mdhost_table_rwlock_unlock(diag);
 		e = GFARM_ERR_NO_MEMORY;
 		gflog_error(GFARM_MSG_1002930,
-		    "%s", gfarm_error_string(e));
+		    "mdhost_enter: hash entry: %s", gfarm_error_string(e));
 		free(mh);
 		return (e);
 	}
@@ -1115,8 +1116,9 @@ mdhost_enter(struct gfarm_metadb_server *ms, struct mdhost **mpp)
 		return (e);
 
 	if ((e = mdhost_updated()) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1005079,
-		    "%s", gfarm_error_string(e));
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "mdhost_enter(%s): mdhost_updated: %s",
+		    ms->name, gfarm_error_string(e));
 	return (e);
 }
 
@@ -1279,7 +1281,8 @@ mdhost_update_replication_type(struct mdhost *mh,
 		if (to_sync_array == NULL) {
 			mdhost_table_rwlock_unlock(diag);
 			e = GFARM_ERR_NO_MEMORY;
-			gflog_error(GFARM_MSG_1004225, "%s",
+			gflog_error(GFARM_MSG_1004225,
+			    "mdhost_update_replication_type: %s",
 			    gfarm_error_string(e));
 			return (e);
 		}
@@ -1287,7 +1290,8 @@ mdhost_update_replication_type(struct mdhost *mh,
 		if (to_async_array == NULL) {
 			mdhost_table_rwlock_unlock(diag);
 			e = GFARM_ERR_NO_MEMORY;
-			gflog_error(GFARM_MSG_1004226, "%s",
+			gflog_error(GFARM_MSG_1004226,
+			    "mdhost_update_replication_type: %s",
 			    gfarm_error_string(e));
 			free(to_sync_array);
 			return (e);
@@ -1393,7 +1397,9 @@ mdhost_modify_in_cache_internal(
 	if (new_clustername == NULL) {
 		mdhost_mutex_unlock(mh, diag);
 		e = GFARM_ERR_NO_MEMORY;
-		gflog_error(GFARM_MSG_1003682, "%s", gfarm_error_string(e));
+		gflog_error(GFARM_MSG_1003682,
+		    "mdhost_modify_in_cache: clustername: %s",
+		    gfarm_error_string(e));
 		goto end;
 	}
 	old_clustername = mh->ms.clustername;
@@ -1431,8 +1437,9 @@ mdhost_modify_in_cache(struct mdhost *mh, struct gfarm_metadb_server *ms)
 		return (e);
 
 	if ((e = mdhost_updated()) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1005080,
-		    "%s", gfarm_error_string(e));
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "mdhost_modify_in_cache(%s): mdhost_updated: %s",
+		    mdhost_get_name(mh), gfarm_error_string(e));
 	return (e);
 }
 
@@ -1472,8 +1479,9 @@ mdhost_remove_in_cache(const char *name)
 	mdhost_mutex_unlock(m, diag);
 
 	if ((e = mdhost_updated()) != GFARM_ERR_NO_ERROR)
-		gflog_error(GFARM_MSG_1003434,
-		    "%s", gfarm_error_string(e));
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "mdhost_remove_in_cache(%s): mdhost_updated: %s",
+		    name, gfarm_error_string(e));
 	return (e);
 }
 
@@ -1555,7 +1563,7 @@ metadb_server_get0(struct peer *peer, int (*match_op)(
 	if (match == NULL) {
 		e = GFARM_ERR_NO_MEMORY;
 		gflog_error(GFARM_MSG_1002934,
-		    "%s", gfarm_error_string(e));
+		    "metadb_server_get: %s", gfarm_error_string(e));
 	} else {
 		i = 0;
 		FOREACH_MDHOST(it) {
@@ -2213,13 +2221,14 @@ mdhost_init(void)
 		gfarm_hash_strptr, gfarm_hash_key_equal_strptr);
 	if (mdhost_hashtab == NULL)
 		gflog_fatal(GFARM_MSG_1002970,
-		    "%s", gfarm_error_string(GFARM_ERR_NO_MEMORY));
+		    "mdhost_init: mdhost_hashtab: %s",
+		    gfarm_error_string(GFARM_ERR_NO_MEMORY));
 
 	if (gfarm_get_metadb_replication_enabled()) {
 		e = db_mdhost_load(NULL, mdhost_add_one);
 		if (e != GFARM_ERR_NO_ERROR && e != GFARM_ERR_NO_SUCH_OBJECT)
 			gflog_fatal(GFARM_MSG_1002971,
-			    "%s", gfarm_error_string(e));
+			    "db_mdhost_load: %s", gfarm_error_string(e));
 	}
 }
 

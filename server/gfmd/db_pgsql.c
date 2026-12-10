@@ -1546,9 +1546,9 @@ gfarm_pgsql_check_scheme(const char *tablename,
 
 	res = PQexec(conn, sql);
 	if (res == NULL) {
-		gflog_error(GFARM_MSG_1004087,
-			"A PostgreSQL query result is NULL: %s",
-			PQerrorMessage(conn));
+		gflog_error(GFARM_MSG_UNFIXED,
+			"table %s: a PostgreSQL query result is NULL: %s",
+			tablename, PQerrorMessage(conn));
 		goto bailout;
 	}
 	/*
@@ -1573,11 +1573,13 @@ gfarm_pgsql_check_scheme(const char *tablename,
 		emsg = PQresultErrorMessage(res);
 		dbe = gfarm_pgsql_sql_error_to_gfarm_rdbms_error(res);
 		if (dbe != RDBMS_ERROR_ANY_OTHERS)
-			gflog_error(GFARM_MSG_1004088,
-				"SQL related error: %s", emsg);
+			gflog_error(GFARM_MSG_UNFIXED,
+				"table %s: SQL related error: %s",
+				tablename, emsg);
 		else
-			gflog_error(GFARM_MSG_1004089,
-				"Unexpected PostgreSQL error: %s", emsg);
+			gflog_error(GFARM_MSG_UNFIXED,
+				"table %s: unexpected PostgreSQL error: %s",
+				tablename, emsg);
 		break;
 	default:
 		/* PGRES_EMPTY_QUERY
@@ -3426,7 +3428,9 @@ gfarm_pgsql_xattr_remove(gfarm_uint64_t seqnum, struct db_xattr_arg *arg)
 	/* XXX FIXME - workaround for SourceForge #549 */
 	if (gfarm_get_metadb_replication_enabled() &&
 	    arg->xmlMode && e != GFARM_ERR_NO_ERROR) {
-		gflog_notice(GFARM_MSG_1004096, "%s: attr %s: %s", diag,
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld attr %s: %s", diag,
+		    (long long)arg->inum,
 		    (char *)arg->attrname, gfarm_error_string(e));
 		invalid_XML_value = 1;
 		e = GFARM_ERR_NO_ERROR;

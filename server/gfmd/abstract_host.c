@@ -923,7 +923,7 @@ gfm_server_channel_main(void *arg,
 				    LOG_NOTICE : LOG_ERR,
 				    __FILE__, __LINE__, __func__,
 				    "%s(%s): "
-				    "request error, reset: %s",
+				    "request error, disconnecting: %s",
 				     back_channel_type_name(peer),
 				     abstract_host_get_name(host),
 				     gfarm_error_string(e));

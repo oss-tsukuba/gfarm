@@ -67,10 +67,12 @@ acl_convert_for_setxattr_internal(
 	if (check_validity) {
 		e = gfs_acl_check(acl, NULL, &acl_check_err);
 		if (e != GFARM_ERR_NO_ERROR) {
-			gflog_notice(GFARM_MSG_1002855,
-				    "gfs_acl_check() failed by %s: %s",
-				     user_tenant_name(inode_get_user(inode)),
-				    gfs_acl_error(acl_check_err));
+			gflog_notice(GFARM_MSG_UNFIXED,
+			    "inode %lld:%lld (owner %s): invalid ACL: %s",
+			    (long long)inode_get_number(inode),
+			    (long long)inode_get_gen(inode),
+			    user_tenant_name(inode_get_user(inode)),
+			    gfs_acl_error(acl_check_err));
 			gfs_acl_free(acl);
 			return (e);
 		}

@@ -1600,8 +1600,12 @@ update_replicas(struct inode *inode, struct host *spool_host,
 			e = file_replicating_new(inode, copy->host, spool_host,
 			    deferred_cleanup, tdirset, &fr);
 			if (e != GFARM_ERR_NO_ERROR) {
-				gflog_notice(GFARM_MSG_1002245,
-				    "replication before removal: host %s: %s",
+				gflog_notice(GFARM_MSG_UNFIXED,
+				    "replication before removal: "
+				    "inode %lld:%lld from %s to %s: %s",
+				    (long long)inode_get_number(inode),
+				    (long long)inode_get_gen(inode),
+				    host_name(spool_host),
 				    host_name(copy->host),
 				    gfarm_error_string(e));
 				/*
@@ -2013,7 +2017,11 @@ inode_get_ncopy_common(struct inode *inode, int is_valid, int is_up)
 	gfarm_int64_t n = 0;
 
 	if (!inode_is_file(inode)) {
-		gflog_error(GFARM_MSG_1004333, "internal error: not a file");
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "internal error: inode_get_ncopy: "
+		    "inode %lld:%lld: not a file",
+		    (long long)inode_get_number(inode),
+		    (long long)inode_get_gen(inode));
 		return (0);
 	}
 	for (copy = inode->u.c.s.f.copies; copy != NULL;
@@ -2866,8 +2874,11 @@ inode_new_generation_by_cookie_start(struct inode *inode,
 	    &inode->u.c.activity, TDIRSET_IS_UNKNOWN);
 
 	if (ia == NULL) {
-		gflog_error(GFARM_MSG_1004019,
-		    "unable to track inode generation");
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "inode %lld:%lld: unable to track inode generation: "
+		    "no memory",
+		    (long long)inode_get_number(inode),
+		    (long long)inode_get_gen(inode));
 		return (GFARM_ERR_NO_MEMORY);
 	}
 	ia->u.f.event_type = EVENT_GEN_UPDATED_BY_COOKIE;
@@ -2880,11 +2891,17 @@ static gfarm_error_t
 inode_new_generation_finish_precondition(struct inode *inode, const char *diag)
 {
 	if (!inode_is_file(inode)) {
-		gflog_error(GFARM_MSG_1002249, "%s: not a file", diag);
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld:%lld: not a file", diag,
+		    (long long)inode_get_number(inode),
+		    (long long)inode_get_gen(inode));
 		return (GFARM_ERR_BAD_FILE_DESCRIPTOR);
 	}
 	if (inode->u.c.activity == NULL) {
-		gflog_error(GFARM_MSG_1002250, "%s: not opened", diag);
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld:%lld: not opened", diag,
+		    (long long)inode_get_number(inode),
+		    (long long)inode_get_gen(inode));
 		return (GFARM_ERR_BAD_FILE_DESCRIPTOR);
 	}
 	return (GFARM_ERR_NO_ERROR);
@@ -4066,16 +4083,21 @@ inode_new_generation_by_fd_finish(struct inode *inode, struct peer *peer,
 
 	ia = inode->u.c.activity;
 	if (ia->u.f.event_type != EVENT_GEN_UPDATED) {
-		gflog_warning(GFARM_MSG_1004020,
-		    "%s: not pending generation update: %d",
-		    diag, ia->u.f.event_type);
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld:%lld: "
+		    "not pending generation update: %d", diag,
+		    (long long)inode_get_number(inode),
+		    (long long)inode_get_gen(inode), ia->u.f.event_type);
 		return (GFARM_ERR_OPERATION_NOT_PERMITTED);
 	}
 	assert(ia->u.f.event_source != NULL);
 	if (peer == NULL) {
 		peer = ia->u.f.event_source;
 	} else if (peer != ia->u.f.event_source) {
-		gflog_warning(GFARM_MSG_1002252, "%s: different peer", diag);
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld:%lld: different peer", diag,
+		    (long long)inode_get_number(inode),
+		    (long long)inode_get_gen(inode));
 		return (GFARM_ERR_OPERATION_NOT_PERMITTED);
 	}
 
@@ -4181,16 +4203,21 @@ inode_new_generation_by_cookie_finish(struct inode *inode,
 
 	ia = inode->u.c.activity;
 	if (ia->u.f.event_type != EVENT_GEN_UPDATED_BY_COOKIE) {
-		gflog_warning(GFARM_MSG_1004021,
-		    "%s: not pending generation update by cookie: %d",
-		    diag, ia->u.f.event_type);
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld:%lld: "
+		    "not pending generation update by cookie: %d", diag,
+		    (long long)inode_get_number(inode),
+		    (long long)inode_get_gen(inode), ia->u.f.event_type);
 		return (GFARM_ERR_OPERATION_NOT_PERMITTED);
 	}
 	assert(ia->u.f.event_source != NULL);
 	if (peer == NULL) {
 		peer = ia->u.f.event_source;
 	} else if (peer != ia->u.f.event_source) {
-		gflog_warning(GFARM_MSG_1005961, "%s: different peer", diag);
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld:%lld: different peer", diag,
+		    (long long)inode_get_number(inode),
+		    (long long)inode_get_gen(inode));
 		return (GFARM_ERR_OPERATION_NOT_PERMITTED);
 	}
 

@@ -346,9 +346,9 @@ db_journal_init(void (*disconnect_request)(struct peer *))
 	if (e == GFARM_ERR_EXPIRED)
 		return (e);
 	else if (e != GFARM_ERR_NO_ERROR) {
-		gflog_fatal(GFARM_MSG_1003041,
-		    "journal_file_open : %s",
-		    gfarm_error_string(e));
+		gflog_fatal(GFARM_MSG_UNFIXED,
+		    "journal_file_open(%s) : %s",
+		    path, gfarm_error_string(e));
 	}
 #ifdef DEBUG_JOURNAL
 	gfarm_gettimerval(&t2);
@@ -727,23 +727,30 @@ db_journal_write(gfarm_uint64_t seqnum, enum journal_operation ope,
 		journal_seqnum_pre = seqnum - 2;
 		if ((e = db_journal_write_begin0(seqnum - 1))
 		    != GFARM_ERR_NO_ERROR) {
-			gflog_error(GFARM_MSG_1003051,
-			    "%s", gfarm_error_string(e));
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "db_journal_write: writing BEGIN of "
+			    "seqnum=%llu: %s",
+			    (unsigned long long)(seqnum - 1),
+			    gfarm_error_string(e));
 			return (e);
 		}
 	}
 	journal_seqnum_pre = seqnum;
 	if ((e = journal_file_write(self_jf, seqnum, ope, arg, size_add_op,
 	    send_op)) != GFARM_ERR_NO_ERROR) {
-		gflog_error(GFARM_MSG_1003052,
-		    "%s", gfarm_error_string(e));
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "db_journal_write: seqnum=%llu ope=%s: %s",
+		    (unsigned long long)seqnum, journal_operation_name(ope),
+		    gfarm_error_string(e));
 		db_journal_fail_store_op();
 		return (e);
 	}
 	if (ope == GFM_JOURNAL_END && db_journal_sync_op) {
 		if ((e = db_journal_sync_op(seqnum)) != GFARM_ERR_NO_ERROR)
-			gflog_error(GFARM_MSG_1003053,
-			    "%s", gfarm_error_string(e));
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "db_journal_write: sync of seqnum=%llu: %s",
+			    (unsigned long long)seqnum,
+			    gfarm_error_string(e));
 	}
 	return (e);
 }
@@ -4300,7 +4307,7 @@ db_journal_apply_op(void *op_arg, gfarm_uint64_t seqnum,
 	if (ai == NULL) {
 		e = GFARM_ERR_NO_MEMORY;
 		gflog_error(GFARM_MSG_1003181,
-		    "%s", gfarm_error_string(e));
+		    "db_journal_apply_op: %s", gfarm_error_string(e));
 		return (e);
 	}
 	ai->seqnum = seqnum;
@@ -4414,7 +4421,8 @@ db_journal_add_rec(void *op_arg, gfarm_uint64_t seqnum,
 	GFARM_MALLOC(rec);
 	if (rec == NULL) {
 		gflog_error(GFARM_MSG_1003184,
-		    "%s", gfarm_error_string(GFARM_ERR_NO_MEMORY));
+		    "db_journal_add_rec: %s",
+		    gfarm_error_string(GFARM_ERR_NO_MEMORY));
 		return (GFARM_ERR_NO_MEMORY);
 	}
 	rec->seqnum = seqnum;
@@ -4473,8 +4481,12 @@ db_journal_store_thread(void *arg)
 			rec = GFARM_STAILQ_LAST(&recs, db_journal_rec, next);
 			if (first) {
 				if (rec->ope != GFM_JOURNAL_BEGIN)
-					gflog_fatal(GFARM_MSG_1003186,
-					    "invalid journal record");
+					gflog_fatal(GFARM_MSG_UNFIXED,
+					    "invalid journal record: "
+					    "seqnum=%llu ope=%s, "
+					    "but BEGIN is expected",
+					    (unsigned long long)rec->seqnum,
+					    journal_operation_name(rec->ope));
 					    /* exit */
 				else
 					first = 0;
@@ -5094,8 +5106,9 @@ db_journal_recvq_thread(void *arg)
 	for (;;) {
 		if ((e = db_journal_recvq_proc(&canceled))
 		    != GFARM_ERR_NO_ERROR)
-			gflog_fatal(GFARM_MSG_1003201,
-			    "%s", gfarm_error_string(e)); /* exit */
+			gflog_fatal(GFARM_MSG_UNFIXED,
+			    "db_journal_recvq_thread: %s",
+			    gfarm_error_string(e)); /* exit */
 		if (canceled)
 			break;
 	}
