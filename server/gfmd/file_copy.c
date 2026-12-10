@@ -144,7 +144,7 @@ file_copy_defer_db_removal(gfarm_ino_t inum, char *hostname)
 		    (unsigned long long)inum, hostname);
 		free(hostname);
 	} else {
-		gflog_notice(GFARM_MSG_1002826,
+		gflog_warning(GFARM_MSG_1002826,
 		    "file_copy %llu host:%s: removing orphan data",
 		    (unsigned long long)inum, hostname);
 	}
