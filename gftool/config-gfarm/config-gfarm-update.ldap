@@ -49,4 +49,5 @@ update_ldap()
 update_access_db_ldap()
 {
 	echo >&2 "${PROGNAME}: ldap backend is not supported yet"
+	return 1
 }

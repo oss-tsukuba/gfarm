@@ -1,8 +1,8 @@
 <html>
 <head>
-<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<meta charset="UTF-8">
 <title>config-gfarm-update</title>
-<meta name="generator" content="DocBook XSL Stylesheets V1.78.1">
+<meta name="generator" content="DocBook XSL Stylesheets Vsnapshot">
 </head>
 <body bgcolor="white" text="black" link="#0000FF" vlink="#840084" alink="#0000FF"><div class="refentry">
 <a name="config-gfarm-update.8"></a><div class="titlepage"></div>
@@ -122,7 +122,7 @@ If this option is omitted,
 <span class="command"><strong>config-gfarm-update</strong></span> searches directories
 listed in the environment variable <code class="envar">PATH</code> for the commands.
 </p></dd>
-<dt><span class="term"><code class="option">-l</code></span></dt>
+<dt><span class="term"><code class="option">-l</code> <em class="parameter"><code>path</code></em></span></dt>
 <dd>
 <p>
 Specify a path to the directory where the backend database puts files to
@@ -149,14 +149,26 @@ This option is ignored when also <code class="option">--update</code> option is
 specified.
 </p></dd>
 <dt><span class="term"><code class="option">-o</code> <em class="parameter"><code>option</code></em></span></dt>
-<dd><p>
+<dd>
+<p>
 When <span class="command"><strong>config-gfarm-update</strong></span> invokes
 <span class="command"><strong>psql</strong></span> as a front-end terminal to
 PostgreSQL, <span class="command"><strong>config-gfarm-update</strong></span> also
 passes the given option to <span class="command"><strong>psql</strong></span>.
 This option is ignored when also <code class="option">--update</code> option
 is specified.
-</p></dd>
+</p>
+<p>
+The given option is split by white spaces, so an option of
+<span class="command"><strong>psql</strong></span> whose argument includes
+a white space cannot be specified.
+The exit status of <span class="command"><strong>psql</strong></span> becomes
+the exit status of <span class="command"><strong>config-gfarm-update</strong></span>;
+note that <span class="command"><strong>psql</strong></span> exits with 0
+even if an SQL statement read from the standard input fails,
+unless ON_ERROR_STOP is set.
+</p>
+</dd>
 <dt><span class="term"><code class="option">-j</code> <em class="parameter"><code>file</code></em></span></dt>
 <dd><p>
 Specify a path to the directory where <span class="command"><strong>gfmd</strong></span>

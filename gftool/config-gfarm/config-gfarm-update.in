@@ -145,7 +145,7 @@ update_digest()
 {
     if [ X"$DIGEST_TYPE" != X ]; then
 	tmp=`mktemp` || ABORT "cannot create a tmp file to update $GFMD_CONF"
-	egrep -v '^digest ' $GFMD_CONF > $tmp &&
+	egrep -v '^[ 	]*digest[ 	]' $GFMD_CONF > $tmp &&
 	echo "digest $DIGEST_TYPE" >> $tmp &&
 	mv $tmp $GFMD_CONF || {
 	    rm -f $tmp
@@ -317,13 +317,16 @@ update_postprocess_$BACKEND_TYPE || ABORT "aborted"
 
 #
 if $UPDATE; then
+	# update_$BACKEND_TYPE sets this to 1, if it is incomplete
+	update_status=0
 	update_metadata_replication
 	update_digest
 	update_$BACKEND_TYPE
 	update_gfmd_failover_conf
+	status=$update_status
 else
 	update_access_db_$BACKEND_TYPE $BACKEND_OPTIONS
+	status=$?
 fi
 
-status=0
 # trap action automatically returns this $status as exit code
