@@ -111,7 +111,10 @@ Summary: Metadata server for Gfarm file system
 %if "%{pkg_suffix}" != ""
 Provides: %{pkg}-server = %{pkgver}-%{rel}
 %endif
-Requires: %{package_name}-libs = %{pkgver}
+Requires: %{package_name}-libs = %{pkgver}, %{package_name}-client = %{pkgver}
+# config-gfarm, config-gfarm-update and gffilepath invoke commands of
+# PostgreSQL, e.g. initdb, pg_ctl and psql
+Requires: postgresql-server
 
 %package ganglia
 Summary: Gfarm performance monitoring plugin for Ganglia
@@ -451,7 +454,6 @@ fi
 %{man_prefix}/man1/gfssh.1*
 %endif
 %{man_prefix}/man1/gfsetfacl.1*
-%{man_prefix}/man1/gfspoolpath.1*
 %{man_prefix}/man1/gfstat.1*
 %{man_prefix}/man1/gfstatus.1*
 %{man_prefix}/man1/gfsudo.1*
@@ -571,7 +573,9 @@ fi
 %{man_prefix}/man5/gfservice.conf.5*
 %{man_prefix}/man7/gfarm_environ.7*
 %{man_prefix}/man8/gfdump.postgresql.8*
+%{man_prefix}/man8/gffilepath.8*
 %{man_prefix}/man8/gfmd.8*
+%{man_prefix}/man8/gfspoolpath.8*
 %{man_prefix}/man8/gfsd.8*
 %{man_prefix}/man8/config-gfarm-update.8*
 %{man_prefix}/man8/config-gfarm.8*
@@ -644,7 +648,6 @@ fi
 %{man_prefix}/ja/man1/gfssh.1*
 %endif
 %{man_prefix}/ja/man1/gfsetfacl.1*
-%{man_prefix}/ja/man1/gfspoolpath.1*
 %{man_prefix}/ja/man1/gfstat.1*
 %{man_prefix}/ja/man1/gfstatus.1*
 %{man_prefix}/ja/man1/gfsudo.1*
@@ -741,7 +744,9 @@ fi
 %{man_prefix}/ja/man5/gfservice.conf.5*
 %{man_prefix}/ja/man7/gfarm_environ.7*
 %{man_prefix}/ja/man8/gfdump.postgresql.8*
+%{man_prefix}/ja/man8/gffilepath.8*
 %{man_prefix}/ja/man8/gfmd.8*
+%{man_prefix}/ja/man8/gfspoolpath.8*
 %{man_prefix}/ja/man8/gfsd.8*
 %{man_prefix}/ja/man8/config-gfarm-update.8*
 %{man_prefix}/ja/man8/config-gfarm.8*
@@ -814,7 +819,6 @@ fi
 %{html_prefix}/en/ref/man1/gfsetdir.1.html
 %endif
 %{html_prefix}/en/ref/man1/gfsetfacl.1.html
-%{html_prefix}/en/ref/man1/gfspoolpath.1.html
 %{html_prefix}/en/ref/man1/gfstat.1.html
 %{html_prefix}/en/ref/man1/gfstatus.1.html
 %{html_prefix}/en/ref/man1/gfsudo.1.html
@@ -934,7 +938,9 @@ fi
 %{html_prefix}/en/ref/man5/gfservice.conf.5.html
 %{html_prefix}/en/ref/man7/gfarm_environ.7.html
 %{html_prefix}/en/ref/man8/gfdump.postgresql.8.html
+%{html_prefix}/en/ref/man8/gffilepath.8.html
 %{html_prefix}/en/ref/man8/gfmd.8.html
+%{html_prefix}/en/ref/man8/gfspoolpath.8.html
 %{html_prefix}/en/ref/man8/gfsd.8.html
 %{html_prefix}/en/ref/man8/config-gfarm-update.8.html
 %{html_prefix}/en/ref/man8/config-gfarm.8.html
@@ -1022,7 +1028,6 @@ fi
 %{html_prefix}/ja/ref/man1/gfsetdir.1.html
 %endif
 %{html_prefix}/ja/ref/man1/gfsetfacl.1.html
-%{html_prefix}/ja/ref/man1/gfspoolpath.1.html
 %{html_prefix}/ja/ref/man1/gfstat.1.html
 %{html_prefix}/ja/ref/man1/gfstatus.1.html
 %{html_prefix}/ja/ref/man1/gfsudo.1.html
@@ -1119,7 +1124,9 @@ fi
 %{html_prefix}/ja/ref/man5/gfservice.conf.5.html
 %{html_prefix}/ja/ref/man7/gfarm_environ.7.html
 %{html_prefix}/ja/ref/man8/gfdump.postgresql.8.html
+%{html_prefix}/ja/ref/man8/gffilepath.8.html
 %{html_prefix}/ja/ref/man8/gfmd.8.html
+%{html_prefix}/ja/ref/man8/gfspoolpath.8.html
 %{html_prefix}/ja/ref/man8/gfsd.8.html
 %{html_prefix}/ja/ref/man8/config-gfarm-update.8.html
 %{html_prefix}/ja/ref/man8/config-gfarm.8.html
@@ -1230,7 +1237,6 @@ fi
 %{prefix}/bin/gfdirquota
 %{prefix}/bin/gfedquota
 %{prefix}/bin/gfexport
-%{prefix}/bin/gffilepath
 %{prefix}/bin/gffindxmlattr
 %{prefix}/bin/gfgetfacl
 %{prefix}/bin/gfgroup
@@ -1371,6 +1377,7 @@ fi
 %{prefix}/sbin/gfmd
 %{prefix}/bin/config-gfarm
 %{prefix}/bin/config-gfarm-update
+%{prefix}/bin/gffilepath
 %{prefix}/bin/gfdump.postgresql
 %{prefix}/bin/gfjournal
 %{prefix}/bin/gfjournaladmin

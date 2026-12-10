@@ -1,0 +1,164 @@
+<?xml version="1.0"?>
+<!DOCTYPE refentry PUBLIC "-//OASIS//DTD DocBook V4.1.2//EN"
+  "http://www.oasis-open.org/docbook/xml/4.1.2/docbookx.dtd">
+
+<refentry id="gffilepath.8">
+
+<refentryinfo><date>10 Dec 2026</date></refentryinfo>
+
+<refmeta>
+<refentrytitle>gffilepath</refentrytitle>
+<manvolnum>8</manvolnum>
+<refmiscinfo>Gfarm</refmiscinfo>
+</refmeta>
+
+<refnamediv id="name">
+<refname>gffilepath</refname>
+<refpurpose>display a pathname in Gfarm of an inode number</refpurpose>
+</refnamediv>
+
+<refsynopsisdiv id="synopsis">
+<cmdsynopsis sepchar=" ">
+  <command moreinfo="none">gffilepath</command>
+    <arg choice="opt" rep="norepeat">--prefix <replaceable>prefix</replaceable></arg>
+    <arg choice="opt" rep="norepeat">-P <replaceable>backend_prefix</replaceable></arg>
+    <arg choice="opt" rep="norepeat">-l <replaceable>metadata_directory</replaceable></arg>
+    <arg choice="plain" rep="repeat"><replaceable>inode_number</replaceable></arg>
+</cmdsynopsis>
+</refsynopsisdiv>
+
+<!-- body begins here -->
+
+<refsect1 id="description"><title>DESCRIPTION</title>
+<para>
+This command displays the pathname in Gfarm of a file or a directory
+which has the inode number specified in the command argument.
+If a file has multiple hard links, all the pathnames are displayed,
+one pathname per line.
+Inode numbers are displayed in log messages of gfmd and gfsd,
+and by <command moreinfo="none">gfstat</command> and
+<command moreinfo="none">gfls -i</command>.
+</para>
+<para>
+This command does not ask gfmd, but searches the backend database
+by <command moreinfo="none">config-gfarm-update</command>.
+Therefore, it has to be invoked on the metadata server host
+with the root privilege,
+and only the PostgreSQL backend is supported.
+</para>
+</refsect1>
+
+<refsect1 id="options"><title>OPTIONS</title>
+<variablelist>
+
+<varlistentry>
+<term><option>--prefix</option> <parameter moreinfo="none">prefix</parameter></term>
+<listitem>
+<para>
+Specifies the directory which was specified by the <option>--prefix</option>
+option of <command moreinfo="none">config-gfarm</command>.
+This option is passed to
+<command moreinfo="none">config-gfarm-update</command>.
+</para>
+</listitem>
+</varlistentry>
+
+<varlistentry>
+<term><option>-P</option> <parameter moreinfo="none">backend_prefix</parameter></term>
+<listitem>
+<para>
+Specifies the installation prefix of the backend database.
+This option is passed to
+<command moreinfo="none">config-gfarm-update</command>.
+</para>
+</listitem>
+</varlistentry>
+
+<varlistentry>
+<term><option>-l</option> <parameter moreinfo="none">metadata_directory</parameter></term>
+<listitem>
+<para>
+Specifies the data directory of the backend database.
+This option is passed to
+<command moreinfo="none">config-gfarm-update</command>.
+</para>
+</listitem>
+</varlistentry>
+
+</variablelist>
+</refsect1>
+
+<refsect1 id="examples"><title>EXAMPLES</title>
+<para>
+The following displays the pathname in Gfarm of the inode number 4696,
+and the pathname of its replica of the generation number 19
+in a spool directory of gfsd.
+</para>
+<literallayout format="linespecific" class="normal">
+	# gffilepath 4696
+	/home/user1/file1
+	# gfspoolpath -I 4696:19
+	data/00000000/00/00/12/580000000000000013
+</literallayout>
+</refsect1>
+
+<refsect1 id="notes"><title>NOTES</title>
+<para>
+This command searches the DirEntry table by the inode number of the entry.
+Since there is no index for that by default, the whole table is scanned
+for each inode number, which takes long time on a file system
+which has many files.
+The following index is used for the search, if it is created.
+</para>
+<literallayout format="linespecific" class="normal">
+	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber)
+	    WHERE entryName &lt;&gt; '.' AND entryName &lt;&gt; '..';
+</literallayout>
+<para>
+The entries of "." and ".." are excluded from the index,
+since this command does not search them.
+The index makes updates of the backend database by gfmd a little slower
+at creation, removal and rename of a file.
+Therefore, it does not have to be kept;
+it may be created when this command is necessary,
+and be dropped after that as follows.
+</para>
+<literallayout format="linespecific" class="normal">
+	DROP INDEX DirEntryByEntryINumber;
+</literallayout>
+<para>
+The pathnames of an inode number are searched by one query,
+so they are consistent even if a file or a directory is renamed
+at the same time.
+But gfmd updates the backend database asynchronously;
+a change just before the invocation may not be seen.
+</para>
+<para>
+A file which was removed but is still opened does not have a pathname,
+and is not found.
+</para>
+</refsect1>
+
+<refsect1 id="exit-status"><title>EXIT STATUS</title>
+<para>
+The exit status is 0 if the pathnames of all the inode numbers are displayed,
+1 if there is an inode number which is invalid or is not found,
+and 2 if the backend database cannot be accessed.
+</para>
+</refsect1>
+
+<refsect1 id="see-also"><title>SEE ALSO</title>
+<para>
+  <citerefentry>
+  <refentrytitle>gfstat</refentrytitle><manvolnum>1</manvolnum>
+  </citerefentry>,
+  <citerefentry>
+  <refentrytitle>config-gfarm-update</refentrytitle><manvolnum>8</manvolnum>
+  </citerefentry>,
+  <citerefentry>
+  <refentrytitle>gfspoolpath</refentrytitle><manvolnum>8</manvolnum>
+  </citerefentry>
+</para>
+</refsect1>
+
+</refentry>

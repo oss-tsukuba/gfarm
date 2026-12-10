@@ -1,11 +1,18 @@
 #!/bin/sh
 #
-# this program requires additional index on direntry table:
+# this program is slow on a large file system without an additional index
+# on direntry table:
 #
-# create index direntrybyentryinode on direntry (entryinumber);
+# create index direntrybyentryinumber on direntry (entryinumber)
+#	where entryname <> '.' and entryname <> '..';
+#
+# it may be dropped after the use, since it makes updates of direntry slower:
+#
+# drop index direntrybyentryinumber;
 
 ${DEBUG:="false"} && set -xu
 PROGNAME=`basename $0`
+options=
 
 usage()
 {
@@ -14,39 +21,82 @@ usage()
 	exit 1
 }
 
-dirpath()
+# the exit status is that of psql via config-gfarm-update
+query()
 {
-	inum=$1
-	if [ X"$inum" = X2 ]; then
-		fullpath="/$fullpath"
-		return
-	fi
-	pinum=`echo "select entryinumber from direntry where dirinumber = $inum and entryname = '..'" | config-gfarm-update -o '-tAF/' $options`
-	if [ X"$pinum" = X ]; then
-		echo >&2 "$pinum: no such object"
-	else
-		name=`echo "select entryname from direntry where dirinumber = $pinum and entryinumber = $inum" | config-gfarm-update -o '-tAF/' $options`
-		if [ X"$name" = X ]; then
-			echo >&2 "$name: no such object"
-		else
-			fullpath="$name/$fullpath"
-			dirpath $pinum
-		fi
-	fi
+	printf '%s\n' "$1" | config-gfarm-update \
+	    -o '-tA -v ON_ERROR_STOP=1' $options
 }
 
+# display all pathnames (i.e. all hard links) of the inode $1
+#
+# the directories are traced up to the root directory (the inode number 2)
+# by one recursive query, to see a consistent snapshot of the database.
+# each row of the result is either
+#	P/<pathname>		- a pathname
+#	E<dirinumber>/<name>	- an entry in a directory which cannot be
+#				  traced up to the root directory
 filepath()
 {
 	inum=$1
-	out=`echo "select dirinumber, entryname from direntry where entryinumber = $inum and entryname != '.' and entryname != '..' limit 1" | config-gfarm-update -o '-tAF/' $options`
-	if [ X"$out" = X ]; then
-		echo >&2 "$inum: no such object"
-	else
-		inum=`echo $out | awk -F/ '{ printf $1 }'`
-		name=`echo $out | awk -F/ '{ printf $2 }'`
-		fullpath="$name"
-		dirpath $inum
+	case $inum in
+	''|*[!0-9]*)
+		echo >&2 "$PROGNAME: $inum: invalid inode number"
+		return 1;;
+	esac
+	# 02 is 2
+	while :; do
+		case $inum in
+		0?*)	inum=${inum#0};;
+		*)	break;;
+		esac
+	done
+	if [ X"$inum" = X2 ]; then
+		echo /
+		return 0
 	fi
+	out=`query "
+with recursive p(sdir, sname, depth, dir, path) as (
+	select dirinumber, entryname, 0, dirinumber, cast(entryname as text)
+	from direntry
+	where entryinumber = $inum
+	and entryname <> '.' and entryname <> '..'
+    union all
+	select p.sdir, p.sname, p.depth + 1, pp.entryinumber,
+		n.entryname || '/' || p.path
+	from p, direntry pp, direntry n
+	where p.dir <> 2 and p.depth < 1024
+	and pp.dirinumber = p.dir and pp.entryname = '..'
+	and n.dirinumber = pp.entryinumber and n.entryinumber = p.dir
+	and n.entryname <> '.' and n.entryname <> '..'
+)
+select case when r.path is null then 'E' || s.sdir || '/' || s.sname
+	else 'P/' || r.path end
+from (select sdir, sname from p where depth = 0) s
+left join (select sdir, sname, path from p where dir = 2) r
+on s.sdir = r.sdir and s.sname = r.sname
+order by 1"`
+	if [ $? -ne 0 ]; then
+		echo >&2 "$PROGNAME: cannot access the backend database"
+		return 2
+	fi
+	if [ X"$out" = X ]; then
+		echo >&2 "$PROGNAME: $inum: no such object"
+		return 1
+	fi
+	rv=0
+	while IFS= read -r line; do
+		case $line in
+		P/*)	printf '%s\n' "${line#P}";;
+		*)	line=${line#E}
+			echo >&2 "$PROGNAME: $inum: ${line#*/}: cannot get" \
+			    "the pathname of the directory ${line%%/*}"
+			rv=1;;
+		esac
+	done <<EOF
+$out
+EOF
+	return $rv
 }
 
 while [ $# -gt 0 ]; do
@@ -63,9 +113,16 @@ while [ $# -gt 0 ]; do
 	shift
 done
 
+[ $# -gt 0 ] || usage
+
+status=0
 while [ $# -gt 0 ]; do
-	filepath $1
-	echo $fullpath
-	fullpath=
+	filepath "$1"
+	case $? in
+	0)	;;
+	1)	status=1;;
+	*)	exit 2;;
+	esac
 	shift
 done
+exit $status

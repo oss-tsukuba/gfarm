@@ -1,0 +1,157 @@
+<?xml version="1.0"?>
+<!DOCTYPE refentry PUBLIC "-//OASIS//DTD DocBook V4.1.2//EN"
+  "http://www.oasis-open.org/docbook/xml/4.1.2/docbookx.dtd">
+
+<refentry id="gffilepath.8">
+
+<refentryinfo><date>10 Dec 2026</date></refentryinfo>
+
+<refmeta>
+<refentrytitle>gffilepath</refentrytitle>
+<manvolnum>8</manvolnum>
+<refmiscinfo>Gfarm</refmiscinfo>
+</refmeta>
+
+<refnamediv id="name">
+<refname>gffilepath</refname>
+<refpurpose>inode番号に対応する Gfarm のパス名を表示する</refpurpose>
+</refnamediv>
+
+<refsynopsisdiv id="synopsis">
+<cmdsynopsis sepchar=" ">
+  <command moreinfo="none">gffilepath</command>
+    <arg choice="opt" rep="norepeat">--prefix <replaceable>prefix</replaceable></arg>
+    <arg choice="opt" rep="norepeat">-P <replaceable>バックエンドのprefix</replaceable></arg>
+    <arg choice="opt" rep="norepeat">-l <replaceable>メタデータ・ディレクトリ</replaceable></arg>
+    <arg choice="plain" rep="repeat"><replaceable>inode番号</replaceable></arg>
+</cmdsynopsis>
+</refsynopsisdiv>
+
+<!-- body begins here -->
+
+<refsect1 id="description"><title>DESCRIPTION</title>
+<para>
+引数に指定したinode番号を持つファイルまたはディレクトリの，
+Gfarm でのパス名を表示します．
+ハードリンクが複数あるファイルでは，すべてのパス名を一行に一つずつ表示します．
+inode番号は，gfmd や gfsd のログメッセージ，
+<command moreinfo="none">gfstat</command> コマンド，
+<command moreinfo="none">gfls -i</command> コマンドで表示されます．
+</para>
+<para>
+このコマンドは gfmd に問い合わせるのではなく，
+<command moreinfo="none">config-gfarm-update</command> コマンドを用いて
+バックエンドデータベースを検索します．
+このため，メタデータサーバのホスト上で root 権限で実行する必要があります．
+また，バックエンドデータベースが PostgreSQL の場合だけ利用できます．
+</para>
+</refsect1>
+
+<refsect1 id="options"><title>OPTIONS</title>
+<variablelist>
+
+<varlistentry>
+<term><option>--prefix</option> <parameter moreinfo="none">prefix</parameter></term>
+<listitem>
+<para>
+<command moreinfo="none">config-gfarm</command> コマンドの
+<option>--prefix</option> オプションで指定したディレクトリを指定します．
+このオプションは <command moreinfo="none">config-gfarm-update</command>
+コマンドにそのまま渡されます．
+</para>
+</listitem>
+</varlistentry>
+
+<varlistentry>
+<term><option>-P</option> <parameter moreinfo="none">バックエンドのprefix</parameter></term>
+<listitem>
+<para>
+バックエンドデータベースのインストールプレフィックスを指定します．
+このオプションは <command moreinfo="none">config-gfarm-update</command>
+コマンドにそのまま渡されます．
+</para>
+</listitem>
+</varlistentry>
+
+<varlistentry>
+<term><option>-l</option> <parameter moreinfo="none">メタデータ・ディレクトリ</parameter></term>
+<listitem>
+<para>
+バックエンドデータベースのデータディレクトリを指定します．
+このオプションは <command moreinfo="none">config-gfarm-update</command>
+コマンドにそのまま渡されます．
+</para>
+</listitem>
+</varlistentry>
+
+</variablelist>
+</refsect1>
+
+<refsect1 id="examples"><title>EXAMPLES</title>
+<para>
+以下は，inode番号 4696 の Gfarm でのパス名と，その世代番号 19 の複製の，
+gfsd のスプール・ディレクトリでのパス名を表示する例です．
+</para>
+<literallayout format="linespecific" class="normal">
+	# gffilepath 4696
+	/home/user1/file1
+	# gfspoolpath -I 4696:19
+	data/00000000/00/00/12/580000000000000013
+</literallayout>
+</refsect1>
+
+<refsect1 id="notes"><title>NOTES</title>
+<para>
+このコマンドは DirEntry テーブルをエントリのinode番号で検索します．
+標準ではそのための索引がないため，inode番号ごとにテーブル全体を走査し，
+ファイル数の多いファイルシステムでは時間がかかります．
+以下の索引を作成すると，検索にその索引が使われます．
+</para>
+<literallayout format="linespecific" class="normal">
+	CREATE INDEX DirEntryByEntryINumber ON DirEntry (entryINumber)
+	    WHERE entryName &lt;&gt; '.' AND entryName &lt;&gt; '..';
+</literallayout>
+<para>
+"." と ".." のエントリはこのコマンドでは検索しないため，索引から除いています．
+この索引があると，ファイルの作成，削除，名前変更の際の，
+gfmd によるバックエンドデータベースの更新が少し遅くなります．
+このため，常に作成しておく必要はありません．
+このコマンドが必要なときに作成し，使い終わったら以下のように削除する運用もできます．
+</para>
+<literallayout format="linespecific" class="normal">
+	DROP INDEX DirEntryByEntryINumber;
+</literallayout>
+<para>
+一つのinode番号のパス名は一回の問い合わせで検索するため，
+同時にファイルやディレクトリの名前が変更されても，矛盾したパス名にはなりません．
+ただし，gfmd はバックエンドデータベースを非同期に更新するため，
+実行直前の変更は反映されていないことがあります．
+</para>
+<para>
+削除済みでオープン中のファイルにはパス名がないため，見つかりません．
+</para>
+</refsect1>
+
+<refsect1 id="exit-status"><title>EXIT STATUS</title>
+<para>
+指定したすべてのinode番号のパス名を表示できた場合は 0，
+不正なinode番号や見つからないinode番号があった場合は 1，
+バックエンドデータベースにアクセスできない場合は 2 を返します．
+</para>
+</refsect1>
+
+<refsect1 id="see-also"><title>SEE ALSO</title>
+<para>
+  <citerefentry>
+  <refentrytitle>gfstat</refentrytitle><manvolnum>1</manvolnum>
+  </citerefentry>,
+  <citerefentry>
+  <refentrytitle>config-gfarm-update</refentrytitle><manvolnum>8</manvolnum>
+  </citerefentry>,
+  <citerefentry>
+  <refentrytitle>gfspoolpath</refentrytitle><manvolnum>8</manvolnum>
+  </citerefentry>
+</para>
+</refsect1>
+
+</refentry>

@@ -1,21 +1,21 @@
 <html>
 <head>
-<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<meta charset="UTF-8">
 <title>gfspoolpath</title>
-<meta name="generator" content="DocBook XSL Stylesheets V1.75.2">
+<meta name="generator" content="DocBook XSL Stylesheets Vsnapshot">
 </head>
-<body bgcolor="white" text="black" link="#0000FF" vlink="#840084" alink="#0000FF"><div class="refentry" title="gfspoolpath">
-<a name="gfspoolpath.1"></a><div class="titlepage"></div>
+<body bgcolor="white" text="black" link="#0000FF" vlink="#840084" alink="#0000FF"><div class="refentry">
+<a name="gfspoolpath.8"></a><div class="titlepage"></div>
 <div class="refnamediv">
 <a name="name"></a><h2>Name</h2>
 <p>gfspoolpath — display a pathname on a filesystem node about a Gfarm file</p>
 </div>
-<div class="refsynopsisdiv" title="Synopsis">
+<div class="refsynopsisdiv">
 <a name="synopsis"></a><h2>Synopsis</h2>
 <div class="cmdsynopsis"><p><code class="command">gfspoolpath</code>  [-s <em class="replaceable"><code>spool_directory</code></em>] [<em class="replaceable"><code>path</code></em>...]</p></div>
 <div class="cmdsynopsis"><p><code class="command">gfspoolpath</code>  [-I] [<em class="replaceable"><code>inode_number:generation_number</code></em>...]</p></div>
 </div>
-<div class="refsect1" title="DESCRIPTION">
+<div class="refsect1">
 <a name="description"></a><h2>DESCRIPTION</h2>
 <p>
 This command displays a pathname of a concrete file on a filesystem node,
@@ -23,13 +23,19 @@ which is corresponding to a Gfarm file specified in the command argument.
 The pathname is relative to the top directory of a spool directory of gfsd.
 </p>
 </div>
-<div class="refsect1" title="OPTIONS">
+<div class="refsect1">
 <a name="options"></a><h2>OPTIONS</h2>
-<div class="variablelist"><dl>
+<div class="variablelist"><dl class="variablelist">
 <dt><span class="term"><code class="option">-I</code></span></dt>
 <dd><p>
 If this option is specified, inode_numbers and generation_numbers
 which are separated by colon (:) are expected as arguments.
+In this case, the pathname is calculated only from the arguments,
+and the metadata server is not accessed.
+The inode number of a pathname in Gfarm is displayed
+by <span class="command"><strong>gfstat</strong></span>, and the pathname in Gfarm
+of an inode number is displayed
+by <span class="command"><strong>gffilepath</strong></span>.
 </p></dd>
 <dt><span class="term"><code class="option">-s</code> <em class="parameter"><code>spool_directory</code></em></span></dt>
 <dd><p>
@@ -44,10 +50,18 @@ If there isn't enough privilege, this check is simply skipped.
 </p></dd>
 </dl></div>
 </div>
-<div class="refsect1" title="BUGS">
+<div class="refsect1">
 <a name="bugs"></a><h2>BUGS</h2>
 <p>
 No error is reported, if the command argument refers a directory.
+</p>
+</div>
+<div class="refsect1">
+<a name="see-also"></a><h2>SEE ALSO</h2>
+<p>
+  <span class="citerefentry"><span class="refentrytitle">gfstat</span>(1)</span>,
+  <span class="citerefentry"><span class="refentrytitle">gffilepath</span>(8)</span>,
+  <span class="citerefentry"><span class="refentrytitle">gfsd</span>(8)</span>
 </p>
 </div>
 </div></body>

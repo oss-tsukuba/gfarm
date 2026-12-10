@@ -3,13 +3,13 @@
   "http://www.oasis-open.org/docbook/xml/4.1.2/docbookx.dtd">
 
 
-<refentry id="gfspoolpath.1">
+<refentry id="gfspoolpath.8">
 
-<refentryinfo><date>16 Feb 2016</date></refentryinfo>
+<refentryinfo><date>10 Dec 2026</date></refentryinfo>
 
 <refmeta>
 <refentrytitle>gfspoolpath</refentrytitle>
-<manvolnum>1</manvolnum>
+<manvolnum>8</manvolnum>
 <refmiscinfo>Gfarm</refmiscinfo>
 </refmeta>
 
@@ -53,6 +53,11 @@
 <para>
 このオプションが指定された場合，引数には
 コロン (:) で区切られたinode番号と世代番号を指定します．
+この場合，パス名は引数だけから計算し，メタデータサーバにはアクセスしません．
+Gfarm のパス名に対応するinode番号は
+<command moreinfo="none">gfstat</command> コマンドで，
+inode番号に対応する Gfarm のパス名は
+<command moreinfo="none">gffilepath</command> コマンドで表示できます．
 </para>
 </listitem>
 </varlistentry>
@@ -78,6 +83,20 @@ gfspoolpath は，メタデータ中のファイルサイズとスプールの�
 <refsect1 id="bugs"><title>BUGS</title>
 <para>
 ディレクトリを指定した場合もエラーとなりません．
+</para>
+</refsect1>
+
+<refsect1 id="see-also"><title>SEE ALSO</title>
+<para>
+  <citerefentry>
+  <refentrytitle>gfstat</refentrytitle><manvolnum>1</manvolnum>
+  </citerefentry>,
+  <citerefentry>
+  <refentrytitle>gffilepath</refentrytitle><manvolnum>8</manvolnum>
+  </citerefentry>,
+  <citerefentry>
+  <refentrytitle>gfsd</refentrytitle><manvolnum>8</manvolnum>
+  </citerefentry>
 </para>
 </refsect1>
 
