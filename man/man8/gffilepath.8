@@ -106,6 +106,8 @@ The entries of "\&." and "\&.\&." are excluded from the index, since this comman
 .RE
 .\}
 .PP
+The pathnames of an inode number are searched by one query, so they are consistent even if a file or a directory is renamed at the same time\&. But gfmd updates the backend database asynchronously; a change just before the invocation may not be seen\&.
+.PP
 A file which was removed but is still opened does not have a pathname, and is not found\&.
 .SH "EXIT STATUS"
 .PP

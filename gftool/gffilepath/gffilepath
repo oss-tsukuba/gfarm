@@ -23,26 +23,17 @@ usage()
 
 query()
 {
-	printf '%s\n' "$1" | config-gfarm-update -o '-tAF/' $options
-}
-
-# display the full pathname of the entry $2 in the directory $1
-dirpath()
-{
-	d_inum=$1
-	d_path=$2
-	while [ X"$d_inum" != X2 ]; do
-		d_pinum=`query "select entryinumber from direntry where dirinumber = $d_inum and entryname = '..'"`
-		[ X"$d_pinum" != X ] || return 1
-		d_name=`query "select entryname from direntry where dirinumber = $d_pinum and entryinumber = $d_inum and entryname != '.' and entryname != '..'"`
-		[ X"$d_name" != X ] || return 1
-		d_path="$d_name/$d_path"
-		d_inum=$d_pinum
-	done
-	printf '%s\n' "/$d_path"
+	printf '%s\n' "$1" | config-gfarm-update -o '-tA' $options
 }
 
 # display all pathnames (i.e. all hard links) of the inode $1
+#
+# the directories are traced up to the root directory (the inode number 2)
+# by one recursive query, to see a consistent snapshot of the database.
+# each row of the result is either
+#	P/<pathname>		- a pathname
+#	E<dirinumber>/<name>	- an entry in a directory which cannot be
+#				  traced up to the root directory
 filepath()
 {
 	inum=$1
@@ -53,20 +44,40 @@ filepath()
 	2)	echo /
 		return 0;;
 	esac
-	out=`query "select dirinumber, entryname from direntry where entryinumber = $inum and entryname != '.' and entryname != '..' order by dirinumber, entryname"`
+	out=`query "
+with recursive p(sdir, sname, depth, dir, path) as (
+	select dirinumber, entryname, 0, dirinumber, cast(entryname as text)
+	from direntry
+	where entryinumber = $inum
+	and entryname <> '.' and entryname <> '..'
+    union all
+	select p.sdir, p.sname, p.depth + 1, pp.entryinumber,
+		n.entryname || '/' || p.path
+	from p, direntry pp, direntry n
+	where p.dir <> 2 and p.depth < 1024
+	and pp.dirinumber = p.dir and pp.entryname = '..'
+	and n.dirinumber = pp.entryinumber and n.entryinumber = p.dir
+	and n.entryname <> '.' and n.entryname <> '..'
+)
+select case when r.path is null then 'E' || s.sdir || '/' || s.sname
+	else 'P/' || r.path end
+from (select sdir, sname from p where depth = 0) s
+left join (select sdir, sname, path from p where dir = 2) r
+on s.sdir = r.sdir and s.sname = r.sname
+order by 1"`
 	if [ X"$out" = X ]; then
 		echo >&2 "$PROGNAME: $inum: no such object"
 		return 1
 	fi
 	rv=0
-	while IFS=/ read -r dinum name; do
-		if dirpath "$dinum" "$name"; then
-			:
-		else
-			echo >&2 "$PROGNAME: $inum: $name:" \
-			    "cannot get the pathname of the directory $dinum"
-			rv=1
-		fi
+	while IFS= read -r line; do
+		case $line in
+		P/*)	printf '%s\n' "${line#P}";;
+		*)	line=${line#E}
+			echo >&2 "$PROGNAME: $inum: ${line#*/}: cannot get" \
+			    "the pathname of the directory ${line%%/*}"
+			rv=1;;
+		esac
 	done <<EOF
 $out
 EOF
