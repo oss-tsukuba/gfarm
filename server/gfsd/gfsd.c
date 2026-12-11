@@ -3566,6 +3566,31 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 }
 
 /*
+ * the interval to retry the close refused by gfmd in read_only mode.
+ * it starts from 1 second and is doubled up to
+ * spool_server_read_only_retry_interval, so that the close is retried
+ * soon after a short read_only mode is disabled.  otherwise the client
+ * waiting for the reply of GFS_PROTO_CLOSE may time out
+ * (network_receive_timeout, 60 seconds by default).
+ */
+static void
+read_only_retry_sleep(int *intervalp)
+{
+	int max_interval = gfarm_spool_server_read_only_retry_interval;
+
+	if (*intervalp > max_interval)
+		*intervalp = max_interval;
+	if (*intervalp < 1)
+		*intervalp = 1;
+	gfarm_sleep(*intervalp);
+	if (*intervalp < max_interval) {
+		*intervalp *= 2;
+		if (*intervalp > max_interval)
+			*intervalp = max_interval;
+	}
+}
+
+/*
  * Take care that this function is called from running state and shutting
  * down state represeted by shutting_down.
  * If reconnect_gfm_server_for_failover() fails, gfm_server is set to NULL
@@ -3575,7 +3600,7 @@ gfarm_error_t
 close_fd_somehow(struct gfp_xdr *client,
 	gfarm_int32_t fd, gfarm_int32_t close_flags, const char *diag)
 {
-	int failedover = 0;
+	int failedover = 0, retry_interval = 1;
 	gfarm_error_t e = GFARM_ERR_NO_ERROR, e2, e3;
 	struct file_entry *fe;
 
@@ -3606,11 +3631,8 @@ close_fd_somehow(struct gfp_xdr *client,
 				    "close_write: inode %llu:%llu waiting "
 				    "for %d seconds until read_only disabled",
 				    (long long)fe->ino, (long long)fe->gen,
-				    gfarm_spool_server_read_only_retry_interval
-				    );
-				gfarm_sleep(
-				    gfarm_spool_server_read_only_retry_interval
-				    );
+				    retry_interval);
+				read_only_retry_sleep(&retry_interval);
 			}
 			if (IS_CONNECTION_ERROR(e)) {
 				/* fd_usable_to_gfmd will be set to 0 */
@@ -3631,11 +3653,8 @@ close_fd_somehow(struct gfp_xdr *client,
 				    "fhclose_write: inode %llu:%llu waiting "
 				    "for %d seconds until read_only disabled",
 				    (long long)fe->ino, (long long)fe->gen,
-				    gfarm_spool_server_read_only_retry_interval
-				    );
-				gfarm_sleep(
-				    gfarm_spool_server_read_only_retry_interval
-				    );
+				    retry_interval);
+				read_only_retry_sleep(&retry_interval);
 			}
 			if (IS_CONNECTION_ERROR(e)) {
 				reconnect_gfm_server_for_failover(
