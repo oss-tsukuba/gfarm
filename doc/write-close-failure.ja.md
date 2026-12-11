@@ -95,6 +95,13 @@ gfmd <notice> [1005917] ...: inode I:G: the replica on HOST is the only one, the
 gfmd <warning> [1005933] gfsd on USER@HOST exited without closing write-opened file (pid:P fd:F). inode I:G: the replica on the host may be modified and is abandoned, the file keeps the content of the other replicas. the replica is kept on the host until the gfsd is restarted, and then moved to /lost+found/X-HOST (or removed, if the spool check is disabled)
 ```
 
+gfmd が読み出し専用モードの間は、メタデータを更新できないので、その場では無効にできません。gfmd はその複製をメモリ上でだけ読み出しの対象から外し、読み出し専用モードの解除時に無効にします。その間も、ファイルは他の複製の内容（前の内容）で読めます。
+
+```
+gfmd <notice> gfsd on USER@HOST exited without closing write-opened file (pid:P fd:F). inode I:G: the replica on the host may be modified, it is not read in read_only mode, and is abandoned when read_only mode is disabled
+gfmd <warning> inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified is abandoned, the file keeps the content of the other replicas. the replica is kept on the host until the gfsd is restarted, and then moved to /lost+found/X-HOST (or removed, if the spool check is disabled)
+```
+
 接続が切れただけで gfsd プロセスが生きていた場合は、再接続後にクローズが届き、無効にした複製が有効に戻ります。
 
 ```
@@ -200,6 +207,9 @@ gfmd <info> [1005130] config changed by (USER@HOST): read_only disabled
 | gfmd notice [1005922] | `the gfsd on HOST reported that the replica was not renamed to generation G, reverted to G-1: the file has what was written` | 解決（複製 1 つ）。世代だけ戻り、内容は書き込んだもの | 不要 |
 | gfmd err [1005923] | `the gfsd on HOST reported that the replica does not exist, the file has no replica` | 複製 1 つのファイルで、複製がどちらの世代名でも見つからない | `/lost+found` から復旧する |
 | gfmd warning [1005933] | `gfsd on USER@HOST exited without closing write-opened file ... the replica on the host may be modified and is abandoned, the file keeps the content of the other replicas ...` | gfsd がクローズせず終了。書き込みホストの複製を無効にした | 書き込み途中の内容が必要なら、HOST の gfsd を再起動して `/lost+found` から取り出す |
+| gfmd notice | `gfsd on USER@HOST exited without closing write-opened file ... it is not read in read_only mode, and is abandoned when read_only mode is disabled` | 読み出し専用モード中に gfsd がクローズせず終了。書き込みホストの複製を読み出しの対象から外した。解除時に無効にする | 不要 |
+| gfmd warning | `inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified is abandoned ...` | 読み出し専用モードの解除時に、上の複製を無効にした | 書き込み途中の内容が必要なら、HOST の gfsd を再起動して `/lost+found` から取り出す |
+| gfmd warning | `inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified cannot be abandoned, it is valid again, run gfspooldigest` | 解除時に無効にできなかった（他に有効な複製がなくなった場合など）。複製は有効に戻した | `gfspooldigest` で内容を確認する |
 | gfmd notice [1005912] | `the gfsd on HOST is closing the file, the replica which was abandoned is valid again` | 接続が切れただけだった。無効にした複製を戻した | 不要 |
 | gfmd notice [1005915] | `HOST was removed before the gfsd reported whether the replica of generation G exists, reverted to G-1` | 保留中に書き込みホストが削除された。前の内容に戻した | 不要 |
 | gfmd warning [1005914] | `inode I:G: the replica on HOST has not been confirmed for T seconds ...` | 保留や問い合わせ待ちが 10 分以上続いている。保留中のファイルは読めない | HOST の gfsd が停止していれば起動する。接続済みなら、書き込みで開いたままのクライアントや、停止中の他ホストを確認する |
@@ -330,4 +340,5 @@ gfmd の再起動やフェイルオーバーが重なった場合（ケース 8�
 - **前の内容に戻す処理が延期されることがあります。** 同じ世代の複製の削除が別のホストで残っている間は戻せません。削除先のホストが停止していると、そのホストが戻るまで読めない状態が続きます。データは失われません。
 - **保留しない場合があります。** gfmd の停止処理中、同じホストで別のプロセスがその複製を書き込み中のとき、他に有効な複製がないときです。
 - **gfmd が読み出し専用モードの間は確定しません。** 読み出し専用モードではメタデータを更新できないため、保留と gfsd への問い合わせだけを行い、結果をログに出します。確定は読み出し専用モードの解除時に、もう一度問い合わせてから行います。それまでそのファイルは読めません（`resource temporarily unavailable`）。
+- **読み出し専用モードの間に gfsd がクローズせず終了した場合、複製を無効にするのは解除時です（ケース 5）。** それまでは gfmd のメモリ上で読み出しの対象から外しているだけです。解除前に gfmd が再起動またはフェイルオーバーすると、この状態は失われ、書き換えられた可能性のある複製が有効なまま残ります。その gfsd を再起動するまで、どの複製を読むかによって、書き込んだ内容と前の内容のどちらかが読めます。
 - **gfsd の再起動で内容が動きます。** 無効にされた複製は、その gfsd を再起動するまでスプールに残り、再起動で `/lost+found` に移ります。gfmd を再起動すると、この「残しておく」指定も失われ、通常どおり削除されます。必要な内容は gfmd を再起動する前に取り出してください。

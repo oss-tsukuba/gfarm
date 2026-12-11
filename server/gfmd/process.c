@@ -1163,11 +1163,28 @@ process_close_or_abort_file(struct process *process, struct peer *peer, int fd,
 				gfarm_ino_t inum = inode_get_number(fo->inode);
 				gfarm_uint64_t igen = inode_get_gen(fo->inode);
 
+				int abandoned;
+
 				inode_del_ref_spool_writers(fo->inode);
-				if (inode_replica_abandon_modified(fo->inode,
-				    fo->u.f.spool_host,
+				abandoned = inode_replica_abandon_modified(
+				    fo->inode, fo->u.f.spool_host,
 				    fo->u.f.replica_spec.desired_number,
-				    fo->u.f.replica_spec.repattr, diag)) {
+				    fo->u.f.replica_spec.repattr, diag);
+				if (abandoned ==
+				    INODE_REPLICA_ABANDON_PENDING) {
+					gflog_notice(GFARM_MSG_UNFIXED,
+					    "gfsd on %s@%s exited"
+					    " without closing write-opened file"
+					    " (pid:%lld fd:%d). inode %llu:%llu"
+					    ": the replica on the host may be "
+					    "modified, it is not read in "
+					    "read_only mode, and is abandoned "
+					    "when read_only mode is disabled",
+					    peer_get_username(peer),
+					    peer_get_hostname(peer),
+					    (long long)process->pid, (int)fd,
+					    (long long)inum, (long long)igen);
+				} else if (abandoned) {
 					/*
 					 * do not replicate the replica which
 					 * may be modified
