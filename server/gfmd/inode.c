@@ -2931,6 +2931,7 @@ static gfarm_error_t inode_remove_replica_internal(struct inode *,
 	struct host *, gfarm_int64_t, struct replica_spec *, struct dirset *,
 	int, int, int, struct dead_file_copy **);
 static int inode_generation_uncertain_exists(gfarm_ino_t);
+static int inode_replica_abandon_pending_add(struct inode *, struct host *);
 static void inode_generation_uncertain_add(struct inode *, struct host *,
 	int, int, const char *);
 struct inode_generation_uncertain;
@@ -3226,7 +3227,14 @@ inode_replica_revalidate(struct inode *inode, struct file_copy *copy,
  * since they may have read the replica.  This is not done, if there is
  * a replication which cannot be discarded.
  *
- * returns TRUE, if the replica is abandoned.
+ * The backend DB cannot be updated in read_only mode.  The replica is
+ * only excluded from the valid replicas in memory then, and it is abandoned
+ * when read_only mode is disabled,
+ * see inode_replica_abandon_pending_read_only_disabled().
+ *
+ * returns INODE_REPLICA_ABANDONED, if the replica is abandoned,
+ * INODE_REPLICA_ABANDON_PENDING, if it will be abandoned when read_only
+ * mode is disabled, otherwise 0.
  *
  * PREREQUISITE: giant_lock
  * LOCKS: the locks of inode_replica_abandon(),
@@ -3243,14 +3251,21 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 	struct file_copy *copy;
 	struct dead_file_copy *dfc = NULL;
 	int spool_host_is_valid = 0, other_is_valid = 0, replicating = 0;
+	int read_only = gfarm_read_only_mode();
 
-	if (spool_host == NULL || gfarm_read_only_mode())
+	if (spool_host == NULL)
 		return (0);
 	/*
 	 * the gfsd did not exit, and closes the file by
 	 * GFM_PROTO_FHCLOSE_WRITE after it reconnects to gfmd
 	 */
 	if (gfmd_is_terminating())
+		return (0);
+	/*
+	 * an old entry cannot be forgotten in read_only mode,
+	 * see inode_generation_update_hold()
+	 */
+	if (read_only && inode_generation_uncertain_exists(inode->i_number))
 		return (0);
 	/* another process is writing the replica, and will close it */
 	if (ia != NULL && ia->u.f.spool_writers > 0)
@@ -3274,7 +3289,9 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 		 * the checksum of the previous content must not be used.
 		 */
 		inode_cksum_invalidate_all(inode);
-		inode_cksum_remove(inode);
+		/* otherwise inode_generation_uncertain_add() does this */
+		if (!read_only)
+			inode_cksum_remove(inode);
 		inode_generation_uncertain_add(inode, spool_host, 0, 0, diag);
 		return (0);
 	}
@@ -3287,6 +3304,13 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 	 */
 	if (!inode_replicating_invalidate_all(inode, replicating))
 		return (0);
+
+	if (read_only) {
+		if (!inode_replica_abandon_pending_add(inode, spool_host))
+			return (0);
+		inode_cksum_invalidate_all(inode);
+		return (INODE_REPLICA_ABANDON_PENDING);
+	}
 
 	tdirset = inode_get_tdirset(inode);
 	e = inode_replica_abandon(inode, spool_host, tdirset, &dfc);
@@ -3309,7 +3333,133 @@ inode_replica_abandon_modified(struct inode *inode, struct host *spool_host,
 	replica_check_enqueue(inode, tdirset,
 	    desired_replica_number, repattr, diag);
 	replica_check_start_rep_request_failed();
+	return (INODE_REPLICA_ABANDONED);
+}
+
+/*
+ * the replicas which may be modified, and could not be abandoned by
+ * inode_replica_abandon_modified() in read_only mode.
+ * the replica is FILE_COPY_HELD only in memory, i.e. it is not read,
+ * and the file keeps the content of the other replicas.
+ * This is not recorded in the backend DB, i.e. it is forgotten by
+ * a restart of gfmd, and the replica is valid again then.
+ */
+struct inode_replica_abandon_pending {
+	struct inode_replica_abandon_pending *next;
+	gfarm_ino_t inum;
+	gfarm_int64_t gen;
+	struct host *host;
+};
+static struct inode_replica_abandon_pending *replica_abandon_pending_list =
+	NULL;
+
+/*
+ * returns TRUE, if the replica is excluded from the valid replicas.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+static int
+inode_replica_abandon_pending_add(struct inode *inode, struct host *host)
+{
+	struct inode_replica_abandon_pending *p;
+	struct file_copy *copy;
+
+	for (copy = inode->u.c.s.f.copies; copy != NULL;
+	    copy = copy->host_next) {
+		if (copy->host == host)
+			break;
+	}
+	if (copy == NULL || !FILE_COPY_IS_VALID(copy))
+		return (0);
+	GFARM_MALLOC(p);
+	if (p == NULL) {
+		gflog_error(GFARM_MSG_UNFIXED, "inode %lld:%lld: no memory "
+		    "to remember the replica on %s which may be modified",
+		    (long long)inode->i_number, (long long)inode->i_gen,
+		    host_name(host));
+		return (0);
+	}
+	p->inum = inode->i_number;
+	p->gen = inode->i_gen;
+	p->host = host;
+	p->next = replica_abandon_pending_list;
+	replica_abandon_pending_list = p;
+	copy->flags = FILE_COPY_BEING_REMOVED | FILE_COPY_HELD;
 	return (1);
+}
+
+/*
+ * read_only mode is disabled: abandon the replicas which were left by
+ * inode_replica_abandon_modified() in read_only mode.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_replica_abandon_modified()
+ * SLEEPS: yes (dbq.mutex)
+ */
+static void
+inode_replica_abandon_pending_read_only_disabled(void)
+{
+	struct inode_replica_abandon_pending *p, *next;
+	struct inode *inode;
+	struct file_copy *copy;
+	static const char diag[] =
+	    "inode_replica_abandon_pending_read_only_disabled";
+
+	p = replica_abandon_pending_list;
+	replica_abandon_pending_list = NULL;
+	for (; p != NULL; p = next) {
+		next = p->next;
+		copy = NULL;
+		/* the file cannot be changed in read_only mode */
+		if ((inode = inode_lookup(p->inum)) != NULL &&
+		    inode_is_file(inode) && inode->i_gen == p->gen) {
+			for (copy = inode->u.c.s.f.copies; copy != NULL;
+			    copy = copy->host_next) {
+				if (copy->host == p->host)
+					break;
+			}
+		}
+		if (copy == NULL || !FILE_COPY_IS_HELD(copy)) {
+			gflog_notice(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: "
+			    "the replica on %s which may be modified is not "
+			    "abandoned, since the file was changed", diag,
+			    (long long)p->inum, (long long)p->gen,
+			    host_name(p->host));
+		} else {
+			copy->flags = FILE_COPY_VALID;
+			/*
+			 * replica_check will fix the unknown
+			 * desired_file_number and repattr
+			 */
+			if (inode_replica_abandon_modified(inode, p->host,
+			    0, NULL, diag) == INODE_REPLICA_ABANDONED)
+				gflog_warning(GFARM_MSG_UNFIXED,
+				    "%s: inode %lld:%lld: the replica on %s "
+				    "which may be modified is abandoned, "
+				    "the file keeps the content of the other "
+				    "replicas. the replica is kept on the "
+				    "host until the gfsd is restarted, and "
+				    "then moved to /lost+found/%016llX%016llX"
+				    "-%s (or removed, if the spool check is "
+				    "disabled)", diag,
+				    (long long)p->inum, (long long)p->gen,
+				    host_name(p->host),
+				    (unsigned long long)p->inum,
+				    (unsigned long long)p->gen,
+				    host_name(p->host));
+			else
+				gflog_warning(GFARM_MSG_UNFIXED,
+				    "%s: inode %lld:%lld: the replica on %s "
+				    "which may be modified cannot be "
+				    "abandoned, it is valid again, "
+				    "run gfspooldigest", diag,
+				    (long long)p->inum, (long long)p->gen,
+				    host_name(p->host));
+		}
+		free(p);
+	}
 }
 
 /*
@@ -3727,6 +3877,8 @@ inode_generation_uncertain_read_only_disabled(void)
 	gfarm_error_t e;
 	struct inode_generation_uncertain *u, *next;
 	struct inode *inode;
+
+	inode_replica_abandon_pending_read_only_disabled();
 
 	for (u = generation_uncertain_list; u != NULL; u = u->next) {
 		u->answered_in_read_only = 0;

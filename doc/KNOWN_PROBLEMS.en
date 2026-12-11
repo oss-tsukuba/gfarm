@@ -140,9 +140,12 @@ This document only describes some important problems.
   /lost+found by the spool check when the gfsd is restarted.
 
   Also, if a gfsd process writing a file dies in the read-only mode,
-  the replica which may be modified is not invalidated.  The file may
-  return what was written or the previous content, depending on the
-  replica, until the gfsd is restarted.
+  the replica which may be modified is invalidated when the read-only
+  mode is disabled.  Until then gfmd only avoids reading it, and that is
+  not recorded in the metadata.  If gfmd is restarted or fails over
+  before the read-only mode is disabled, the replica remains valid, and
+  the file may return what was written or the previous content,
+  depending on the replica, until the gfsd is restarted.
 
   Countermeasure:
 	Enable the read-only mode when no file is being written.  If a

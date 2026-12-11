@@ -348,7 +348,7 @@ For example,
 .PP
 spool_server_read_only_retry_interval \fIseconds\fR
 .RS 4
-If there are files still opened and modified when Gfarm is changed to a read\-only file system, these files cannot be closed until Gfarm is changed to a read\-write file system\&. This directive specifies the interval in second for gfsd to check the gfmd status change\&.
+If there are files still opened and modified when Gfarm is changed to a read\-only file system, these files cannot be closed until Gfarm is changed to a read\-write file system\&. This directive specifies the maximum interval in second for gfsd to check the gfmd status change\&. gfsd checks it 1 second later first, and doubles the interval up to this value, so that the close is completed soon after a short read\-only period\&. A client waiting for the close may time out, if the read\-only period lasts longer than network_receive_timeout\&.
 .sp
 The default time is 60 seconds, i\&.e\&. one minute\&.
 .sp

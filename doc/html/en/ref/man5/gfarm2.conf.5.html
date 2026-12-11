@@ -1,6 +1,6 @@
 <html>
 <head>
-<meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+<meta charset="UTF-8">
 <title>gfarm2.conf</title>
 <meta name="generator" content="DocBook XSL Stylesheets Vsnapshot">
 </head>
@@ -321,7 +321,12 @@ and ignored clients, and ignored in gfmd.conf.
 If there are files still opened and modified when Gfarm is changed
 to a read-only file system, these files cannot be closed until Gfarm is
 changed to a read-write file system.  This directive specifies the
-interval in second for gfsd to check the gfmd status change.
+maximum interval in second for gfsd to check the gfmd status change.
+gfsd checks it 1 second later first, and doubles the interval
+up to this value,
+so that the close is completed soon after a short read-only period.
+A client waiting for the close may time out,
+if the read-only period lasts longer than network_receive_timeout.
 </p>
 <p>
 The default time is 60 seconds, i.e. one minute.

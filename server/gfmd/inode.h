@@ -217,6 +217,9 @@ gfarm_uint64_t inode_get_open_status_by_host(struct inode *, struct host *);
 struct file_copy * inode_get_file_copy(struct inode *, struct host *);
 int inode_has_file_copy(struct inode *, struct host *);
 int inode_has_file_copy_to_check(struct inode *, struct host *);
+/* the results of inode_replica_abandon_modified() */
+#define INODE_REPLICA_ABANDONED		1
+#define INODE_REPLICA_ABANDON_PENDING	2
 int inode_replica_abandon_modified(struct inode *, struct host *, int, char *,
 	const char *);
 void inode_generation_fhstat_result(gfarm_ino_t, gfarm_int64_t, struct host *,
