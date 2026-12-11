@@ -937,6 +937,14 @@ gfs_pio_close_getgen(GFS_File gf, gfarm_uint64_t *igenp)
 #endif /* GFARM_USE_OPENSSL */
 
 	/*
+	 * the checksum calculated by this client is not set, if the close
+	 * of the gfsd is delayed due to the read-only mode of gfmd,
+	 * because gfmd refuses it, and the generation is not updated yet.
+	 */
+	if ((gf->mode & GFS_FILE_MODE_CLOSE_DELAYED) != 0)
+		cip = NULL;
+
+	/*
 	 * even if gfsd detectes gfmd failover,
 	 * gfm_connection is possibily still alive in client.
 	 *
