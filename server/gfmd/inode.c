@@ -2930,6 +2930,7 @@ static void inode_generation_updated(struct inode *,
 static gfarm_error_t inode_remove_replica_internal(struct inode *,
 	struct host *, gfarm_int64_t, struct replica_spec *, struct dirset *,
 	int, int, int, struct dead_file_copy **);
+static int inode_generation_uncertain_exists(gfarm_ino_t);
 static void inode_generation_uncertain_add(struct inode *, struct host *,
 	int, int, const char *);
 struct inode_generation_uncertain;
@@ -3104,7 +3105,9 @@ inode_replica_abandon(struct inode *inode, struct host *spool_host,
  *
  * This is not done, if the metadata was already updated at the close
  * (i.e. before GFM_PROTO_CLOSE_WRITE_V2_8), another process is writing
- * the replica, there is no other valid replica, or gfmd is read-only.
+ * the replica, or there is no other valid replica.
+ * This is done in read_only mode too, since the backend DB is not updated
+ * here; the file is settled after read_only mode is disabled.
  * `closing_spool_writers' is the number of the references which
  * the closing gfsd itself has: 1 if the file is being closed by
  * its descriptor, 0 if it is being closed by GFM_PROTO_FHCLOSE_WRITE.
@@ -3124,13 +3127,22 @@ inode_generation_update_hold(struct inode *inode, struct host *spool_host,
 	struct file_copy *copy;
 	int spool_host_is_valid = 0, other_is_valid = 0, replicating = 0;
 
-	if (spool_host == NULL || gfarm_read_only_mode())
+	if (spool_host == NULL)
 		return (0);
 	/*
 	 * the gfsd is alive, and closes the file by GFM_PROTO_FHCLOSE_WRITE
 	 * after it reconnects to gfmd
 	 */
 	if (gfmd_is_terminating())
+		return (0);
+	/*
+	 * this function changes only the state in memory, and can be
+	 * called in read_only mode.  but an old entry cannot be forgotten
+	 * in read_only mode, since that may update the backend DB,
+	 * see inode_generation_uncertain_free().
+	 */
+	if (gfarm_read_only_mode() &&
+	    inode_generation_uncertain_exists(inode->i_number))
 		return (0);
 	/* another process is writing the replica, and will close it */
 	if (ia->u.f.event_close_mode != INODE_CLOSE_V2_8 ||
@@ -3386,6 +3398,13 @@ struct inode_generation_uncertain {
 	struct host *host;
 	int try_previous;	/* the replica may have the name of gen - 1 */
 	int holding;		/* the other replicas of gen - 1 are held */
+	/*
+	 * the checksum was removed only from memory in read_only mode,
+	 * see inode_generation_uncertain_read_only_disabled()
+	 */
+	int cksum_remove_pending;
+	/* the gfsd answered in read_only mode, do not ask it until disabled */
+	int answered_in_read_only;
 	time_t since;
 	time_t next_warning;	/* see inode_generation_uncertain_watch() */
 };
@@ -3486,6 +3505,61 @@ inode_generation_held_revert(struct inode *inode, const char *diag)
 }
 
 /*
+ * make the replicas which were just held by inode_generation_update_hold()
+ * valid again, without updating the backend DB.
+ * this is for read_only mode, where inode_generation_held_release() cannot
+ * be called.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+static void
+inode_generation_held_unhold(struct inode *inode)
+{
+	struct file_copy *copy;
+
+	for (copy = inode->u.c.s.f.copies; copy != NULL;
+	    copy = copy->host_next) {
+		if (FILE_COPY_IS_HELD(copy))
+			copy->flags = FILE_COPY_VALID;
+	}
+}
+
+/*
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+static int
+inode_generation_uncertain_exists(gfarm_ino_t inum)
+{
+	struct inode_generation_uncertain *u;
+
+	for (u = generation_uncertain_list; u != NULL; u = u->next) {
+		if (u->inum == inum)
+			return (1);
+	}
+	return (0);
+}
+
+/*
+ * is the replica on `host' the only entry of the replicas of the file?
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+static int
+inode_replica_is_only_entry(struct inode *inode, struct host *host)
+{
+	struct file_copy *copy = inode->u.c.s.f.copies;
+
+	return (host != NULL && copy != NULL && copy->host == host &&
+	    FILE_COPY_IS_VALID(copy) && copy->host_next == NULL);
+}
+
+/*
  * are the replicas of `gen' held, i.e. is `gen' the previous generation
  * of a file whose generation update failed?
  *
@@ -3516,7 +3590,17 @@ inode_generation_uncertain_free(struct inode_generation_uncertain *u)
 {
 	struct inode *inode;
 
-	if (u->holding && (inode = inode_lookup(u->inum)) != NULL &&
+	if (u->holding && gfarm_read_only_mode()) {
+		/*
+		 * shouldn't happen, since the file cannot be changed in
+		 * read_only mode.  the backend DB cannot be updated.
+		 */
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "inode %lld:%lld: the replicas of the previous "
+		    "generation cannot be released in read_only mode, "
+		    "they are left until gfmd is restarted",
+		    (long long)u->inum, (long long)u->gen);
+	} else if (u->holding && (inode = inode_lookup(u->inum)) != NULL &&
 	    inode_is_file(inode))
 		inode_generation_held_release(inode, u->gen - 1);
 	free(u);
@@ -3578,7 +3662,8 @@ inode_generation_uncertain_lookup(gfarm_ino_t inum, struct host *host,
 /*
  * ask the gfsd about the replica, if it is possible now.
  * otherwise this is called again when the last writer closes the file,
- * or when the host is connected.
+ * when the host is connected, or when read_only mode is disabled.
+ * see also inode_generation_uncertain_watch().
  *
  * PREREQUISITE: giant_lock
  * LOCKS: the locks of async_back_channel_fhstat_request()
@@ -3591,6 +3676,12 @@ inode_generation_uncertain_ask(struct inode_generation_uncertain *u)
 	struct inode_activity *ia;
 
 	if (inode == NULL || !inode_is_file(inode))
+		return;
+	/*
+	 * the gfsd is asked in read_only mode too, to log what it has,
+	 * although the file cannot be settled until it is disabled.
+	 */
+	if (gfarm_read_only_mode() && u->answered_in_read_only)
 		return;
 	ia = inode->u.c.activity;
 	if (ia != NULL && (ia->u.f.writers > 0 || ia->u.f.spool_writers > 0 ||
@@ -3619,6 +3710,46 @@ inode_generation_uncertain_check(gfarm_ino_t inum)
 			next = u->next;
 			inode_generation_uncertain_ask(u);
 		}
+	}
+}
+
+/*
+ * read_only mode is disabled: do what was left in read_only mode,
+ * and ask the gfsds.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: dbq.mutex, the locks of inode_generation_uncertain_ask()
+ * SLEEPS: yes (dbq.mutex)
+ */
+void
+inode_generation_uncertain_read_only_disabled(void)
+{
+	gfarm_error_t e;
+	struct inode_generation_uncertain *u, *next;
+	struct inode *inode;
+
+	for (u = generation_uncertain_list; u != NULL; u = u->next) {
+		u->answered_in_read_only = 0;
+		if (!u->cksum_remove_pending)
+			continue;
+		u->cksum_remove_pending = 0;
+		/* nothing can set a checksum in read_only mode */
+		if ((inode = inode_lookup(u->inum)) == NULL ||
+		    !inode_is_file(inode) || inode->u.c.s.f.cksum != NULL)
+			continue;
+		e = db_inode_cksum_remove(u->inum);
+		if (e != GFARM_ERR_NO_ERROR)
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "db_inode_cksum_remove(%lld): %s",
+			    (long long)u->inum, gfarm_error_string(e));
+	}
+	for (u = generation_uncertain_list; u != NULL; u = next) {
+		next = u->next;
+		u = inode_generation_uncertain_lookup(u->inum, u->host, 0);
+		if (u == NULL)
+			continue;
+		next = u->next;
+		inode_generation_uncertain_ask(u);
 	}
 }
 
@@ -3679,6 +3810,8 @@ inode_generation_uncertain_watch(void *arg)
 			    (long long)u->inum, (long long)u->gen,
 			    host_name(u->host), (long long)(now - u->since),
 			    u->holding ? ", the file cannot be read" : "",
+			    gfarm_read_only_mode() ?
+			    "gfmd is in read_only mode" :
 			    !host_is_up(u->host) ?
 			    "the gfsd is not connected" :
 			    "the file is opened for writing, or the removal "
@@ -3841,15 +3974,21 @@ inode_generation_uncertain_add(struct inode *inode, struct host *host,
 {
 	struct inode_generation_uncertain *u;
 
-	if (host == NULL || gfarm_read_only_mode() || gfmd_is_terminating()) {
-		if (holding)
+	int read_only = gfarm_read_only_mode();
+
+	if (host == NULL || gfmd_is_terminating()) {
+		if (holding && read_only)
+			inode_generation_held_unhold(inode);
+		else if (holding)
 			inode_generation_held_release(inode, inode->i_gen - 1);
 		return;
 	}
 	(void)inode_generation_uncertain_lookup(inode->i_number, host, 1);
 	GFARM_MALLOC(u);
 	if (u == NULL) {
-		if (holding)
+		if (holding && read_only)
+			inode_generation_held_unhold(inode);
+		else if (holding)
 			inode_generation_held_release(inode, inode->i_gen - 1);
 		gflog_error(GFARM_MSG_1005916, "%s: inode %lld:%lld: "
 		    "no memory to remember the replica on %s", diag,
@@ -3862,6 +4001,21 @@ inode_generation_uncertain_add(struct inode *inode, struct host *host,
 	u->host = host;
 	u->try_previous = try_previous;
 	u->holding = holding;
+	u->cksum_remove_pending = 0;
+	u->answered_in_read_only = 0;
+	if (read_only && inode->u.c.s.f.cksum != NULL) {
+		/*
+		 * the checksum of the previous content must not be used,
+		 * but the backend DB cannot be updated in read_only mode.
+		 */
+		inode_cksum_remove_in_cache(inode);
+		u->cksum_remove_pending = 1;
+		gflog_notice(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: "
+		    "the checksum is removed only from memory in read_only "
+		    "mode, it remains in the metadata if gfmd is restarted "
+		    "before read_only mode is disabled", diag,
+		    (long long)inode->i_number, (long long)inode->i_gen);
+	}
 	u->since = time(NULL);
 	u->next_warning = u->since + GENERATION_UNCERTAIN_WARNING_INITIAL;
 	u->next = generation_uncertain_list;
@@ -3945,8 +4099,27 @@ inode_generation_fhstat_result(gfarm_ino_t inum, gfarm_int64_t gen,
 	gfarm_error_t e;
 	static const char diag[] = "inode_generation_fhstat_result";
 
-	if (u == NULL || gfarm_read_only_mode())
+	if (u == NULL)
 		return;
+	if (gfarm_read_only_mode()) {
+		/*
+		 * the backend DB cannot be updated.  the gfsd is asked again
+		 * by inode_generation_uncertain_read_only_disabled().
+		 */
+		if (gen == u->gen && !u->answered_in_read_only &&
+		    (result == GFARM_ERR_NO_ERROR ||
+		     result == GFARM_ERR_NO_SUCH_FILE_OR_DIRECTORY)) {
+			u->answered_in_read_only = 1;
+			gflog_notice(GFARM_MSG_UNFIXED, "%s: inode %lld:%lld: "
+			    "the gfsd on %s reported that the replica %s, "
+			    "the file cannot be read until read_only mode is "
+			    "disabled and the gfsd is asked again", diag,
+			    (long long)inum, (long long)gen, host_name(host),
+			    result == GFARM_ERR_NO_ERROR ?
+			    "exists" : "does not exist");
+		}
+		return;
+	}
 	inode = inode_lookup(inum);
 	ia = inode->u.c.activity;
 	/* asked again when the file is closed */
@@ -4136,10 +4309,13 @@ inode_new_generation_by_fd_finish(struct inode *inode, struct peer *peer,
 	uncertain = held || (result != GFARM_ERR_NO_ERROR &&
 	    result != GFARM_ERR_CONFLICT_DETECTED &&
 	    ia->u.f.event_close_mode == INODE_CLOSE_V2_8 &&
-	    !gfarm_read_only_mode());
+	    (!gfarm_read_only_mode() ||
+	     inode_replica_is_only_entry(inode, peer_get_host(peer))));
 	if (uncertain) {
 		inode_cksum_invalidate_all(inode);
-		inode_cksum_remove(inode);
+		/* otherwise inode_generation_uncertain_add() does this */
+		if (!gfarm_read_only_mode())
+			inode_cksum_remove(inode);
 	}
 	/*
 	 * XXX
@@ -4149,6 +4325,8 @@ inode_new_generation_by_fd_finish(struct inode *inode, struct peer *peer,
 	 */
 	if (held) {
 		/* the replicas of the previous generation are kept */
+	} else if (uncertain && gfarm_read_only_mode()) {
+		/* the only replica: there is nothing to update */
 	} else if (gfarm_read_only_mode()) {
 		gflog_error(GFARM_MSG_1005470,
 		    "inode %llu:%llu host %s user %s "
@@ -4275,10 +4453,13 @@ inode_new_generation_by_cookie_finish(struct inode *inode,
 	uncertain = held || (result != GFARM_ERR_NO_ERROR &&
 	    result != GFARM_ERR_CONFLICT_DETECTED &&
 	    ia->u.f.event_close_mode == INODE_CLOSE_V2_8 &&
-	    !gfarm_read_only_mode());
+	    (!gfarm_read_only_mode() ||
+	     inode_replica_is_only_entry(inode, peer_get_host(peer))));
 	if (uncertain) {
 		inode_cksum_invalidate_all(inode);
-		inode_cksum_remove(inode);
+		/* otherwise inode_generation_uncertain_add() does this */
+		if (!gfarm_read_only_mode())
+			inode_cksum_remove(inode);
 	}
 	/*
 	 * XXX
@@ -4288,6 +4469,8 @@ inode_new_generation_by_cookie_finish(struct inode *inode,
 	 */
 	if (held) {
 		/* the replicas of the previous generation are kept */
+	} else if (uncertain && gfarm_read_only_mode()) {
+		/* the only replica: there is nothing to update */
 	} else if (gfarm_read_only_mode()) {
 		gflog_error(GFARM_MSG_1005473,
 		    "inode %llu:%llu host %s user %s: "

@@ -5,6 +5,8 @@ gfsd_abort.sh	the gfsd process for the client dies before the close,
 		and the gfsd is restarted (the spool check moves what was
 		written to /lost+found)
 client_abort.sh	the client dies before the close
+read_only.sh	gfmd becomes read_only during the generation update at
+		the close, and the gfsd process for the client dies
 
 Requirements:
 - two or more file system nodes
@@ -14,7 +16,10 @@ Requirements:
   directory and restart the gfsd without sudo)
 - "spool_check_level lost_found" (default) for gfsd_abort.sh
 - no other client should access the file system node during the tests,
-  since gfsd_abort.sh kills the newest gfsd process for a client
+  since gfsd_abort.sh and read_only.sh kill the newest gfsd process for
+  a client
+- gdb for read_only.sh, which makes the whole file system read-only for
+  a while (gfstatus -Mm "read_only enable")
 
 How to run:
 1. copy example-config.sh to config.sh in this directory, and edit it
@@ -26,4 +31,5 @@ How to run:
 	$ sh $srcdir/regress/manual/server/gfsd/write_close_fail/rename_fail.sh
 	$ sh $srcdir/regress/manual/server/gfsd/write_close_fail/gfsd_abort.sh
 	$ sh $srcdir/regress/manual/server/gfsd/write_close_fail/client_abort.sh
+	$ sh $srcdir/regress/manual/server/gfsd/write_close_fail/read_only.sh
    the exit status is 0, if the test passes.

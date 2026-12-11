@@ -223,6 +223,7 @@ void inode_generation_fhstat_result(gfarm_ino_t, gfarm_int64_t, struct host *,
 	gfarm_error_t, gfarm_off_t,
 	struct gfarm_timespec *, struct gfarm_timespec *);
 void inode_generation_uncertain_host_connected(struct host *);
+void inode_generation_uncertain_read_only_disabled(void);
 void inode_generation_uncertain_host_removed(struct host *);
 int inode_generation_is_uncertain(struct inode *);
 int inode_generation_is_uncertain_by_number(gfarm_ino_t);
