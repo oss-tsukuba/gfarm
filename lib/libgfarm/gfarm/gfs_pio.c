@@ -937,9 +937,13 @@ gfs_pio_close_getgen(GFS_File gf, gfarm_uint64_t *igenp)
 #endif /* GFARM_USE_OPENSSL */
 
 	/*
-	 * the checksum calculated by this client is not set, if the close
+	 * the checksum calculated by this client is not sent, if the close
 	 * of the gfsd is delayed due to the read-only mode of gfmd,
-	 * because gfmd refuses it, and the generation is not updated yet.
+	 * because gfmd refuses it, and it aborts the close as well.
+	 * the checksum calculated by the gfsd is set when the gfsd completes
+	 * the close.  the gfsd does not calculate it in the local access,
+	 * thus the checksum is set by a later read or replication in that
+	 * case, i.e. if client_digest_check is enabled.
 	 */
 	if ((gf->mode & GFS_FILE_MODE_CLOSE_DELAYED) != 0)
 		cip = NULL;

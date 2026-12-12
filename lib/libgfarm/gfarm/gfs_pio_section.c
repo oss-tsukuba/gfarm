@@ -85,7 +85,8 @@ gfs_pio_view_section_close(GFS_File gf)
 		 * the gfsd completes the close after the read-only mode of
 		 * gfmd is disabled, i.e. what was written is not lost.
 		 * regard it as success, as the close was waited before.
-		 * the checksum is not set by this client (gfs_pio_close).
+		 * the checksum calculated by this client is not sent
+		 * (gfs_pio_close).
 		 */
 		gflog_notice(GFARM_MSG_UNFIXED,
 		    "inode %llu:%llu: %s, what was written is usually "
