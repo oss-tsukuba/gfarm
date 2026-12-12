@@ -1925,8 +1925,9 @@ file_table_add(gfarm_int32_t net_fd,
 	return (GFARM_ERR_NO_ERROR);
 }
 
-struct file_entry *
-file_table_entry(gfarm_int32_t net_fd)
+/* including a file whose close is delayed, see close_delayed_add() */
+static struct file_entry *
+file_table_entry_any(gfarm_int32_t net_fd)
 {
 	struct file_entry *fe;
 
@@ -1936,6 +1937,20 @@ file_table_entry(gfarm_int32_t net_fd)
 			return (fe);
 	}
 	return (NULL);
+}
+
+/*
+ * for a request of the client.
+ * the client already closed a file whose close is delayed.
+ */
+struct file_entry *
+file_table_entry(gfarm_int32_t net_fd)
+{
+	struct file_entry *fe = file_table_entry_any(net_fd);
+
+	if (fe != NULL && (fe->flags & FILE_FLAG_CLOSE_DELAYED) != 0)
+		return (NULL);
+	return (fe);
 }
 
 #define timeval_sub(t1, t2) \
@@ -1951,7 +1966,7 @@ file_table_close(gfarm_int32_t net_fd)
 	char time_buf[26], *t, *te;
 	double total_time;
 
-	fe = file_table_entry(net_fd);
+	fe = file_table_entry_any(net_fd);
 	if (fe == NULL) {
 		gflog_debug(GFARM_MSG_1002168,
 			"bad file descriptor");
@@ -2032,13 +2047,13 @@ file_table_close(gfarm_int32_t net_fd)
 	return (e);
 }
 
+/* for a request of the client, see file_table_entry() */
 int
 file_table_get(gfarm_int32_t net_fd)
 {
-	if (0 <= net_fd && net_fd < file_table_size)
-		return (file_table[net_fd].local_fd);
-	else
-		return (-1);
+	struct file_entry *fe = file_table_entry(net_fd);
+
+	return (fe != NULL ? fe->local_fd : -1);
 }
 
 static void
@@ -3673,7 +3688,7 @@ close_fd_somehow_common(struct gfp_xdr *client,
 	gfarm_error_t e = GFARM_ERR_NO_ERROR, e2, e3;
 	struct file_entry *fe;
 
-	if ((fe = file_table_entry(fd)) == NULL) {
+	if ((fe = file_table_entry_any(fd)) == NULL) {
 		e = GFARM_ERR_BAD_FILE_DESCRIPTOR;
 		gflog_debug(GFARM_MSG_1002174,
 		    "bad file descriptor");
@@ -3786,6 +3801,12 @@ static gfarm_error_t
 close_fd_somehow_or_delay(struct gfp_xdr *client,
 	gfarm_int32_t fd, gfarm_int32_t close_flags, const char *diag)
 {
+	/* the client already closed a file whose close is delayed */
+	if (file_table_entry(fd) == NULL) {
+		gflog_debug(GFARM_MSG_UNFIXED, "%s: bad file descriptor %d",
+		    diag, fd);
+		return (GFARM_ERR_BAD_FILE_DESCRIPTOR);
+	}
 	return (close_fd_somehow_common(client, fd, close_flags, 1, diag));
 }
 
@@ -3806,10 +3827,10 @@ static void
 close_delayed_retry_adapter(struct gfp_xdr *client, void *closure,
 	gfarm_int32_t fd)
 {
-	struct file_entry *fe = file_table_entry(fd);
+	struct file_entry *fe = file_table_entry_any(fd);
 
 	if (fe != NULL && (fe->flags & FILE_FLAG_CLOSE_DELAYED) != 0)
-		(void)close_fd_somehow_or_delay(client, fd, 0, closure);
+		(void)close_fd_somehow_common(client, fd, 0, 1, closure);
 }
 
 static void
@@ -3912,7 +3933,7 @@ close_fd_adapter_for_process_reset(struct gfp_xdr *client,
 	void *closure, gfarm_int32_t fd)
 {
 	int *failedoverp = closure;
-	struct file_entry *fe = file_table_entry(fd);
+	struct file_entry *fe = file_table_entry_any(fd);
 	gfarm_ino_t ino = fe != NULL ? fe->ino : 0;
 	int written = fe != NULL && (fe->flags & FILE_FLAG_WRITTEN) != 0;
 	gfarm_error_t e = close_fd_somehow(client, fd, 0,
