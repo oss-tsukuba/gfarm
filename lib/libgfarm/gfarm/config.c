@@ -943,7 +943,7 @@ gfarm_set_local_user_for_this_uid(uid_t uid)
 	(64LL*1024*1024*1024*1024) /* one process per 64TB */
 #define GFARM_SPOOL_BASE_LOAD_DEFAULT	0.0F
 #define GFARM_SPOOL_DIGEST_ERROR_CHECK_DEFAULT	1 /* enable */
-#define GFARM_SPOOL_SERVER_READ_ONLY_RETRY_INTERVAL_DEFAULT 60 /* second */
+#define GFARM_SPOOL_SERVER_READ_ONLY_RETRY_INTERVAL_DEFAULT 10 /* second */
 #define GFARM_WRITE_VERIFY_DEFAULT 0 /* disable */
 #define GFARM_WRITE_VERIFY_INTERVAL_DEFAULT 21600 /* seconds (6 hours) */
 #define GFARM_WRITE_VERIFY_RETRY_INTERVAL_DEFAULT 600 /* 600 seconds (10min) */
