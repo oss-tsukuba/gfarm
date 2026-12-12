@@ -325,8 +325,14 @@ maximum interval in second for gfsd to check the gfmd status change.
 gfsd checks it 1 second later first, and doubles the interval
 up to this value,
 so that the close is completed soon after a short read-only period.
-A client waiting for the close may time out,
-if the read-only period lasts longer than network_receive_timeout.
+The client does not wait for the close.
+gfsd replies to it at once,
+and completes the close after the read-only mode is disabled,
+unless gfsd is restarted before that.
+A client of Gfarm 2.8.14 or later regards the reply as success,
+logging "close delayed until read-only mode is disabled".
+A client of an older version regards it as an unknown error,
+although what was written is reflected as well.
 </p>
 <p>
 The default time is 60 seconds, i.e. one minute.

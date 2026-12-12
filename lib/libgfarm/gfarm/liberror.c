@@ -149,6 +149,7 @@ static const char *errcode_string[GFARM_ERR_NUMBER] = {
 	"directory quota exists",
 	"TLS runtime error",
 	"hostname mismatch",
+	"close delayed until read-only mode is disabled",
 };
 
 static const char *errmsg_string[GFARM_ERRMSG_END - GFARM_ERRMSG_BEGIN] = {
@@ -470,6 +471,7 @@ static struct gfarm_error_errno_map {
 	{ EIO,		GFARM_ERR_CHECKSUM_MISMATCH },
 	{ EIO,		GFARM_ERR_NO_FILESYSTEM_NODE },
 	{ ENOTEMPTY,	GFARM_ERR_DIRECTORY_QUOTA_EXISTS },
+	{ EINPROGRESS,	GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY },
 };
 
 struct gfarm_error_domain {
