@@ -3529,7 +3529,9 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 				    "for writing after gfmd failover: %s",
 				    (long long)fe->ino, (long long)fe->gen,
 				    gfarm_error_string(e));
-			if (!IS_CONNECTION_ERROR(e)) {
+			/* the close is retried in the read_only mode */
+			if (!IS_CONNECTION_ERROR(e) &&
+			    e != GFARM_ERR_READ_ONLY_FILE_SYSTEM) {
 				/* e.g. GFARM_ERR_STALE_FILE_HANDLE */
 				copy_to_lost_found(fe);
 			}
