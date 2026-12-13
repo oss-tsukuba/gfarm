@@ -19,10 +19,13 @@ Updated feature
   not wait until the read_only mode is disabled.  The client does not
   time out any more, even if the read_only mode lasts longer than
   network_receive_timeout [#1406]
-* gfsd - the default of spool_server_read_only_retry_interval is
-  changed from 60 seconds to 10 seconds, so that the close delayed in
-  read_only mode is completed within 10 seconds after the read_only
-  mode is disabled [#1406]
+* gfsd - spool_server_read_only_retry_interval is the maximum interval
+  to retry the close of a written file in read_only mode.  gfsd retries
+  it 1 second later first, and doubles the interval up to this value,
+  instead of retrying at this fixed interval [#1405].  The default is
+  changed from 60 seconds to 10 seconds, so that the close is
+  completed within 10 seconds after the read_only mode is disabled
+  [#1406]
 
 Release note for Gfarm 2.8.13
 =============================
