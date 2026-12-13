@@ -5,12 +5,25 @@ x-build: &x-build
     args:
       USERNAME: $USER
 
+x-checkout: &checkout ../..:/home/$USER/gfarm:cached
+x-local: &local local:/home/$USER/local:cached
+x-ca: &ca ./minica/minica.pem:/minica/minica.crt
+
+# Keep spool writes out of the container OverlayFS layer to avoid
+# write overhead on ZFS-backed Docker hosts.
+x-spool-volume: &spool-volume
+  labels:
+    org.gfarm.dist.spool: "true"
+
+# Keep PostgreSQL and the gfmd journal off OverlayFS for the same reason.
+x-metadata-volume: &metadata-volume
+  labels:
+    org.gfarm.dist.metadata: "true"
+
+# Per-node service and volume assignments are explicit in Compose.
+# Shared shell node groups are defined in topology.sh.
 x-common: &x-common
   image: gfarm-${DIST:-ubuntu}
-  volumes:
-    - ../..:/home/$USER/gfarm:cached
-    - local:/home/$USER/local:cached
-    - ./minica/minica.pem:/minica/minica.crt
   networks:
     - gfarm_net
   cap_add:
@@ -28,34 +41,80 @@ services:
     <<: [*x-build, *x-common]
     hostname: c1
     container_name: gfarm-c1
+    volumes:
+      - *checkout
+      - *local
+      - *ca
+      - spool-c1:/var/gfarm-spool
+      - metadata-c1:/var/gfarm-metadata
   c2:
     <<: *x-common
     hostname: c2
     container_name: gfarm-c2
+    volumes:
+      - *checkout
+      - *local
+      - *ca
+      - spool-c2:/var/gfarm-spool
+      - metadata-c2:/var/gfarm-metadata
   c3:
     <<: *x-common
     hostname: c3
     container_name: gfarm-c3
+    volumes:
+      - *checkout
+      - *local
+      - *ca
+      - spool-c3:/var/gfarm-spool
+      - metadata-c3:/var/gfarm-metadata
   c4:
     <<: *x-common
     hostname: c4
     container_name: gfarm-c4
+    volumes:
+      - *checkout
+      - *local
+      - *ca
+      - spool-c4:/var/gfarm-spool
   c5:
     <<: *x-common
     hostname: c5
     container_name: gfarm-c5
+    volumes:
+      - *checkout
+      - *local
+      - *ca
+      - spool-c5:/var/gfarm-spool
   c6:
     <<: *x-common
     hostname: c6
     container_name: gfarm-c6
+    volumes:
+      - *checkout
+      - *local
+      - *ca
+      - spool-c6:/var/gfarm-spool
+      - metadata-c6:/var/gfarm-metadata
   c7:
     <<: *x-common
     hostname: c7
     container_name: gfarm-c7
+    volumes:
+      - *checkout
+      - *local
+      - *ca
+      - spool-c7:/var/gfarm-spool
+      - metadata-c7:/var/gfarm-metadata
   c8:
     <<: *x-common
     hostname: c8
     container_name: gfarm-c8
+    volumes:
+      - *checkout
+      - *local
+      - *ca
+      - spool-c8:/var/gfarm-spool
+      - metadata-c8:/var/gfarm-metadata
 
 networks:
   gfarm_net:
@@ -63,3 +122,31 @@ networks:
 
 volumes:
   local:
+  spool-c1:
+    <<: *spool-volume
+  spool-c2:
+    <<: *spool-volume
+  spool-c3:
+    <<: *spool-volume
+  spool-c4:
+    <<: *spool-volume
+  spool-c5:
+    <<: *spool-volume
+  spool-c6:
+    <<: *spool-volume
+  spool-c7:
+    <<: *spool-volume
+  spool-c8:
+    <<: *spool-volume
+  metadata-c1:
+    <<: *metadata-volume
+  metadata-c2:
+    <<: *metadata-volume
+  metadata-c3:
+    <<: *metadata-volume
+  metadata-c6:
+    <<: *metadata-volume
+  metadata-c7:
+    <<: *metadata-volume
+  metadata-c8:
+    <<: *metadata-volume

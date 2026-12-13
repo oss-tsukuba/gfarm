@@ -4,6 +4,9 @@ status=1
 PROG=$(basename $0)
 trap '[ $status = 0 ] && echo All set || echo NG: $PROG; exit $status' 0 1 2 15
 
+# shellcheck source=topology.sh
+. "$(dirname "$0")/topology.sh"
+
 : ${CHECK_RETRY_MAX:=30}
 
 check_retry()
@@ -19,6 +22,7 @@ check_retry()
 
 build_pkg=false
 gfarm_config=all
+initialize_gfarm=false
 install_option=
 san_option=
 clean_option=
@@ -46,6 +50,7 @@ do
 	min) gfarm_config=min
 	     install_option=single
 	     REGRESS=false ;;
+	init) initialize_gfarm=true ;;
 	regress|regress_full)
 	     $build_pkg || {
 	     gfarm_config=all
@@ -83,6 +88,12 @@ sudo chown `id -un` ~/local
 
 # set up .nodelist
 sh ./setup.sh
+
+# Remove saved metadata, configured databases, and spool contents only on
+# explicit request. The default path restores the saved metadata below.
+if $initialize_gfarm; then
+	sh ./reset-gfarm-data.sh "$gfarm_config"
+fi
 
 # install Gfarm
 if $build_pkg; then
@@ -201,12 +212,14 @@ sh ./tlscert.sh
 
 if [ $gfarm_config = all ]; then
 	# set up Gfarm-1 with 5 nodes
-	echo c1 c2 c3 c4 c5 | sh ./config.sh - &
+	echo "$GFARM_PRIMARY_CLUSTER_NODES" |
+	    GFARM_START_GFSD=false sh ./config.sh - &
 	pids=$!
 
 	# set up Gfarm-2 to Gfarm-4 with 1 node
-	for h in c6 c7 c8; do
-		echo $h | ssh $h sh $PWD/config.sh - &
+	for h in $GFARM_FEDERATED_CLUSTER_NODES; do
+		echo "$h" | ssh "$h" GFARM_START_GFSD=false \
+		    sh "$PWD/config.sh" - &
 		pids="$pids $!"
 	done
 	config_status=0
@@ -215,7 +228,19 @@ if [ $gfarm_config = all ]; then
 	done
 	[ $config_status = 0 ]
 else
-	echo c1 | sh ./config.sh -
+	echo c1 | GFARM_START_GFSD=false sh ./config.sh -
+fi
+
+# Restore logical metadata after config.sh has created the target-DIST setup.
+sh ./restore-metadata.sh "$gfarm_config"
+
+# Start gfsd only after restored metadata matches the preserved spool volumes.
+if [ $gfarm_config = all ]; then
+	for h in $GFARM_ALL_GFSD_NODES; do
+		ssh "$h" sudo systemctl start gfsd
+	done
+else
+	sudo systemctl start gfsd
 fi
 
 # Check installation
@@ -233,7 +258,7 @@ do
 	sh ./edconf.sh $a > /dev/null
 	check_retry sh ./check.sh
 	if [ $gfarm_config = all ]; then
-		for h in c6 c7 c8; do
+		for h in $GFARM_FEDERATED_CLUSTER_NODES; do
 			ssh $h sh $PWD/edconf.sh $a > /dev/null
 			check_retry ssh $h sh $PWD/check.sh
 		done

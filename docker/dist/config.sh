@@ -18,12 +18,40 @@ hostfile=$1
 grid-proxy-init -q || :
 DN=$(grid-proxy-info -identity || :)
 CONFIG_OPTIONS="-A $USER -r -d sha1 -X"
+metadata_mount=/var/gfarm-metadata
+metadata_db_dir=$metadata_mount/pgsql
+metadata_link_command=:
+if mountpoint -q "$metadata_mount"; then
+	# Use child directories so unconfig can remove them without unmounting.
+	CONFIG_OPTIONS="$CONFIG_OPTIONS -l $metadata_db_dir"
+	CONFIG_OPTIONS="$CONFIG_OPTIONS -j $metadata_mount/journal"
+	# Let gfdump and operators use the default PostgreSQL path.
+	legacy_db_dir=/var/gfarm-pgsql
+	if [ -e "$legacy_db_dir" ] && [ ! -L "$legacy_db_dir" ]; then
+		echo "$legacy_db_dir exists and is not a symlink" >&2
+		exit 1
+	fi
+	if [ -L "$legacy_db_dir" ] &&
+	    [ "$(readlink "$legacy_db_dir")" != "$metadata_db_dir" ]; then
+		echo "$legacy_db_dir points to an unexpected target" >&2
+		exit 1
+	fi
+	# gfarm-prun folds newlines into spaces before invoking SSH.
+	metadata_link_command="\
+		if [ -L '$legacy_db_dir' ]; then \
+			target=\$(readlink '$legacy_db_dir'); \
+			[ \"\$target\" = '$metadata_db_dir' ]; \
+		else \
+			sudo ln -sT '$metadata_db_dir' '$legacy_db_dir'; \
+		fi"
+fi
 if [ X"$DN" = X ]; then
 	sudo config-gfarm $CONFIG_OPTIONS
 else
 	# Keep the spaces in the GSI DN as part of a single argument.
 	sudo config-gfarm $CONFIG_OPTIONS -D "$DN"
 fi
+sh -ec "$metadata_link_command"
 
 # find CONFDIR
 for d in /etc /usr/local/etc
@@ -65,6 +93,7 @@ for h in $SSLAVE $ASLAVE; do echo $h; done > $TMPF
 gfarm-pcp -h $TMPF d .
 gfarm-prun -p -h $TMPF "
 	sudo config-gfarm -N $CONFIG_OPTIONS &&
+	$metadata_link_command &&
 	sudo systemctl start gfarm-pgsql &&
 	sudo gfdump.postgresql -r -f d &&
 	rm d &&
@@ -74,14 +103,18 @@ sudo rm d
 fi
 
 # gfsd
+spool_dir=$(sh "$(dirname "$0")/spool-dir.sh")
+: "${GFARM_START_GFSD:=true}"
 for h in $GL; do echo $h; done > $TMPF
 gfarm-prun -a -p -h $TMPF "
 	sudo mkdir -p $CONFDIR &&
 	sudo cp $TMPCONF $CONFDIR/gfarm2.conf &&
-	sudo config-gfsd"
+	sudo config-gfsd '$spool_dir'"
 for h in $GL; do
 	gfhost -c -a $(ssh $h gfarm.arch.guess) -p 600 -n $(nproc) $h
 done
-gfarm-prun -a -p -h $TMPF sudo systemctl start gfsd
+if $GFARM_START_GFSD; then
+	gfarm-prun -a -p -h $TMPF sudo systemctl start gfsd
+fi
 
 status=0

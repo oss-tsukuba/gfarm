@@ -97,12 +97,13 @@ gfrep_retry()
 create_mismatch_file()
 {
 	FILE1=server/gfmd/.libs/gfmd
+	spool_dir=$(sh "$DISTDIR/spool-dir.sh")
 	gfrm -f $TFILE || :
 	gfreg -h c2 ../$FILE1 $TFILE
 	gfrep_retry -D c3 gfarm:$TFILE
 	for h in c2 c3; do
 		echo -n XXX | ssh $h sudo dd conv=notrunc \
-			of=/var/gfarm-spool/$(gfspoolpath $TFILE)
+			of="$spool_dir/$(gfspoolpath "$TFILE")"
 	done
 }
 

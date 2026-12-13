@@ -4,7 +4,9 @@
 
 - Install `docker compose` ([Ubuntu](https://docs.docker.com/engine/install/ubuntu/) | [CentOS](https://docs.docker.com/engine/install/centos/)) and `make`.
 
-- To allow docker compose to run with user privileges, add $USER to the docker group by `sudo usermod -aG docker $USER`
+- Rootful Docker access without `sudo`: add `$USER` to the `docker` group with
+  `sudo usermod -aG docker $USER`. This grants root-equivalent control of the
+  host to that user. Log out and back in for the group change to take effect.
 
 - Clone Gfarm
 ```
@@ -91,7 +93,7 @@ This section is an option only for VS Code users.
    % sh ./minica.sh
 ```
 - Install VS Code and Dev Containers extension
-- Open a command palette by Ctrl+Shift+p and execute "Dev Containers: Rebulid and Reopen in Container"
+- Open a command palette with Ctrl+Shift+P and run "Dev Containers: Rebuild and Reopen in Container".
 - Open Terminal -> New Terminal
 ```
    % cd docker/dist
@@ -100,27 +102,70 @@ This section is an option only for VS Code users.
 
 ## Explore on virtual clusters
 
+Supported `DIST` values are listed in `batchtest.sh`; each value selects the
+matching directory under `docker/dist`. Docker Compose defaults to `ubuntu`.
+`all-rpm.sh` runs the RPM package installation path from `all.sh`.
+
     % cd gfarm/docker/dist
     % sh ./minica.sh
-    % DIST=<distribution> docker compose build --build-arg UID=$(id -u) c1
-    % DIST=<distribution> docker compose up -d
-    ubuntu, rockylinux10, rockylinux9, almalinux8, and centos7 are available as $DIST.  Default is ubuntu
+    % DIST=ubuntu docker compose build --build-arg UID=$(id -u) c1
+    % DIST=ubuntu docker compose up -d
     % make          # login to a container
 
     (in a container)
     % sh ./all.sh
-    ./all-rpm.sh also available in case of rocylinux9, almalinux8 and centos7
-    This will install and setup Gfarm.  Enjoy!
     % Ctrl-D
 
-    % docker compose down -v --remove-orphans
+    % make down-dist
 
-If the gfarm source repository is not clean, link errors may happen during the `all.sh` execution.  In this case, clean the repository.
+`make down-dist` retains Gfarm data. Use `make down-dist-v` to remove it. See
+[Retain Gfarm data across distributions](#retain-gfarm-data-across-distributions).
+
+Stale build artifacts can cause link errors during `all.sh`. `git clean -dxf`
+removes all untracked and ignored files from the checkout. Preview the removal
+first and run the cleanup only if every listed file is disposable.
 
     % cd ~/gfarm
+    % git clean -ndxf
     % git clean -dxf
 
-When you would like to execute `all.sh` (or `all-rpm.sh`) again, execute `unconfig.sh`.
+### Retain Gfarm data across distributions
+
+- Storage:
+  - Each node has a separate spool volume.
+  - PostgreSQL data and gfmd journals use per-node metadata volumes.
+- Stop and reset targets:
+  - `down-dist` and `down-dist-v` remove orphaned Compose containers.
+  - In `docker/dist`, `make down` exits with a hint to run `make down-dist` or
+    `make down-all`.
+  - Shared `gfarm_net` remains while another Compose stack uses it.
+  - `make dump-metadata`: saves configured metadata as root-only SQL files
+    under `/home/$USER/local/gfarm-metadata-backup/` in the shared `local`
+    Docker volume. Gfarm clients must be stopped; active `gfmd` services are
+    stopped and restarted while containers stay running.
+  - `make down-dist`: with Gfarm clients stopped, saves metadata, stops active
+    `gfmd` services before dumping, then stops `c*`, removes
+    metadata volumes, and retains spools and dumps. A dump failure aborts
+    before shutdown and restarts any `gfmd` services it stopped.
+  - `make down-dist-v`: stops `c*`, removes Gfarm spools, metadata volumes, and
+    saved dumps; it keeps shared `local` and JWT data.
+  - `make down-all`: saves/stops Gfarm, stops JWT Server, then retries network
+    cleanup. JWT volumes, spools, and metadata dumps remain.
+  - `make down-all-v`: stops JWT Server, then removes Gfarm data, shared
+    `local`, and JWT volumes.
+- Distribution switch:
+  - To rerun `all.sh` or switch `DIST`, run `make down-dist`, build and start
+    the target, then run `sh ./all.sh`.
+  - `all.sh` rebuilds system configuration and restores metadata before
+    starting `gfsd`; without a dump, fresh metadata volumes are initialized.
+  - `sh ./all.sh init` clears metadata, spools, and saved dumps for its mode.
+  - `unconfig.sh` leaves spools and saved dumps. Manual edits to generated
+    configuration files are not retained.
+  - Logical dumps avoid sharing PostgreSQL data directories. Restore to an
+    older PostgreSQL release is not guaranteed.
+
+Compose sends `SIGTERM` and waits up to `COMPOSE_DOWN_TIMEOUT` seconds before
+sending `SIGKILL` (default `2`; use `0` to skip the grace period).
 
 When you change the source code, execute `docker/dist/install.sh` in the top source directory and `restart.sh`.
 
@@ -180,11 +225,11 @@ The ports of the remote desktop (13389) and the http proxy (13128) are published
 - login ubuntu/ubuntu
 - launch Firefox (or Chromium (/rdesktop/chromium-start.sh))
 - open a terminal
-- execute `/rdesktop/install-ca-for-browser.sh`
+- execute `/rdesktop/install-ca-for-browser.sh` (rdesktop profiles only)
 - close Firefox
 - launch Firefox
 - connect to https://jwt-server/ by Firefox
-- (Automatically redirect to http://keycloak:8443/)
+- (Automatically redirect to https://keycloak:8443/)
 - login user1/PASSWORD
 - click "Generate and Store a JSON Web Token" button
 - user name and passphrase are displayed
@@ -206,22 +251,29 @@ Passphrase: (paste the passphrase displayed)
   - server: localhost
   - port: 13128
 - connect to https://jwt-server/ by web browser
-- ignore the certificate warning on https://jwt-server/
-- ignore the certificate warning on https://keycloak/
+- If you trust `minica/minica.pem`, your browser accepts any certificate signed
+  by `minica/minica-key.pem`. Do so only on a trusted dev host; prefer the
+  isolated rdesktop browser profile.
 
-## How to update keys in minica/ if those expires
+## Renew minica certificates
+
+Run from `docker/dist` on the host.
 
 ```
 (in a host)
+% make down-dist
 % sh ./minica.sh --update
 % cd jwt-server
-% docker compose down -v --remove-orphans
-% make init
-% docker compose up -d
+% make down
+% make up
 % cd ..
 ```
 
-After updating `minica/`, rebuild and reinitialize the `c*` containers as well (see [Explore on virtual clusters](#explore-on-virtual-clusters)) so that all containers trust the updated CA certificate.
+`make down` and `make up` restart JWT Server and Keycloak while preserving their
+database volumes. Then rebuild and start the `c*` containers with the selected
+`DIST`, log in, and run `all.sh` so they trust the new CA and restore metadata.
+`make down-dist` preserves Gfarm data during this update.
+See [Explore on virtual clusters](#explore-on-virtual-clusters).
 
 ## For HPCI Storage
 
@@ -238,17 +290,37 @@ To execute gfperf, execute the following after editing at least $PROJ and $HPCI\
 
 ## Batch tests
 
-Build, install and setup tests for all distributions.
+Build and test the default distribution matrix, or pass one or more supported
+`DIST` values to select the images to test.
 
-    % sh ./batchtest.sh [ regress | regress_full ]
+Run from a host terminal in `docker/dist`:
 
-When regress or regress\_full option is specified this test includes regression tests.  For all authentications, use regress\_full not regress.  The log files of regression tests are stored in gfarm/build/regress.
+    % sh ./batchtest.sh [retain-data] [REGRESSION_OPTION] [DIST ...]
 
-The `batchtest.sh` scripts run `make down-v` before and after testing. This removes the JWT Server database and Keycloak volumes; each run initializes them again with `make init`.
+Regression logs are stored in `gfarm/build/regress`.
 
-`batchtest.sh` accepts the following options.
+- Cleanup: batchtest stops JWT Server before Gfarm at startup and after success,
+  removes Gfarm data and JWT volumes, and retains shared `local`. On failure,
+  final cleanup is skipped and services or partial data may remain.
+- Do not run batchtest if you need to keep existing data. JWT Server and Keycloak
+  are initialized again for each batch.
 
-- ubuntu, rockylinux10, rockylinux9, almalinux8, centos7 - specifies a distrubution to test.  mutiple distributions can be specified
+Options:
+
+- Without `retain-data` or a regression option, batchtest uses `min`.
+- Regression options use the full cluster because their checks connect to
+  c6-c8.
+- `DIST`: select one or more distributions from the supported values above.
+- Regression options: `regress`, `regress_full`, `regress_gfarm2fs`, or
+  `regress_gfarm2fs_full`. Use `regress_full` to run the full authentication
+  regression tests.
+- `retain-data`: requires two different `DIST` values in source-to-target order.
+  It uses the full cluster, compares `/batchtest-data-persistence` with
+  `gfexport` after the switch, and removes the fixture on success.
+
+Example migration check:
+
+    % sh ./batchtest.sh retain-data rockylinux9 ubuntu
 
 ## Sanitizer test
 

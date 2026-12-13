@@ -31,7 +31,7 @@ MINICA="docker run --rm -u $(id -u):$(id -g) -w /minica -v .:/minica gfarm-minic
 create_key() {
 	HOST=$1
 	$MINICA -domains "$HOST"
-	chmod go+r ./*.pem
+	chmod go+r minica.pem
 	chmod go+rx "$HOST"
 	chmod go+r "$HOST"/*.pem
 }
@@ -41,3 +41,6 @@ for h in $HOSTS; do
 		create_key "$h"
 	fi
 done
+
+# Protect an existing root CA signing key as well as a newly created one.
+if [ -f minica-key.pem ]; then chmod 600 minica-key.pem; fi
