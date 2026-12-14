@@ -34,6 +34,13 @@ Updated feature
   completed within 10 seconds after the read_only mode is disabled
   [#1406]
 
+Bug fix
+* gfsd - the close of a file opened for reading waits until the
+  read_only mode of gfmd is disabled, and the client may time out, when
+  the whole file without a checksum is read.  The checksum calculated by
+  the read is not set in read_only mode, it is set by a later read
+  [#1406]
+
 Release note for Gfarm 2.8.13
 =============================
 

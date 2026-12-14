@@ -214,6 +214,7 @@ gfsd <info> inode I:G: the delayed close is completed
 - **同じファイルを書き込みで開き直すことはできません。** 読み出し専用モードでは、書き込みでのオープンが `read only file system` で断られます。そのため、遅延中のクローズと後の書き込みが重なることはありません。
 - **解除から確定まで、最大で `spool_server_read_only_retry_interval` かかります。** gfsd が次にやり直す時点で確定します。
 - **チェックサムは、通常、gfsd が計算したものがクローズの完了時に設定されます。** ただし、ローカルアクセスで `client_digest_check` を有効にしている場合は、gfsd が計算しないので設定されません。クライアントが計算したチェックサムは、クローズの時点では gfmd が断るので送りません。この場合、チェックサムはその後の読み出しや複製作成のときに設定されます。
+- **読み出しで開いたファイルのクローズは遅延しません。** チェックサムのないファイルを最後まで読み出すと、gfsd は計算したチェックサムをクローズの時点で設定しますが、読み出し専用モードでは gfmd が断るので、設定せずにクローズします。gfsd のログに `inode I:G: the checksum calculated by a read is not set in read_only mode`（info）が出ます。チェックサムはその後の読み出しのときに設定されます。以前は、このクローズも解除まで待っていました。
 
 gfmd がフェイルオーバーした場合は、新しいマスターは読み出し専用モードではない（引き継がれない）ので、gfsd はフェイルオーバーの後にクローズを完了します。
 
@@ -246,6 +247,7 @@ gfmd がフェイルオーバーした場合は、新しいマスターは読み
 | gfmd warning | `inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified cannot be abandoned, it is valid again, run gfspooldigest` | 解除時に無効にできなかった（他に有効な複製がなくなった場合など）。複製は有効に戻した | `gfspooldigest` で内容を確認する |
 | gfsd info | `GFS_PROTO_CLOSE_WRITE: inode I:G: the close is delayed until read_only disabled` | 読み出し専用モードの間に書き込んだファイルをクローズした。gfsd がクライアントに遅延を返した。クライアントのクローズは `close delayed until read-only mode is disabled` で失敗し、gfsd が解除後に完了させる（ケース 9） | 不要。クライアントのユーザーは、解除後にファイルを確認する |
 | gfsd info | `inode I:G: the delayed close is completed` | 遅延していたクローズが完了した | 不要 |
+| gfsd info | `inode I:G: the checksum calculated by a read is not set in read_only mode` | 読み出し専用モードの間に、チェックサムのないファイルを最後まで読み出してクローズした。gfmd が断るので、計算したチェックサムは設定しない（ケース 9） | 不要。チェックサムはその後の読み出しのときに設定される |
 | gfsd warning | `inode I:G: the delayed close failed: ERROR` | 遅延していたクローズが失敗した。クライアントには伝わらない | ケース 1〜4 と同じく、gfmd のログで結果を確認する |
 | gfmd notice [1005912] | `the gfsd on HOST is closing the file, the replica which was abandoned is valid again` | 接続が切れただけだった。無効にした複製を戻した | 不要 |
 | gfmd notice [1005915] | `HOST was removed before the gfsd reported whether the replica of generation G exists, reverted to G-1` | 保留中に書き込みホストが削除された。前の内容に戻した | 不要 |
