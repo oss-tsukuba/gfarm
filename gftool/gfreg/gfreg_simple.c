@@ -75,7 +75,7 @@ gfimport_to(int ifd, char *gfarm_url, int mode,
 	gfarm_error_t e, e2;
 	GFS_File gf;
 	gfarm_timerval_t t1, t2, t3, t4, t5;
-	int flags;
+	int flags, created = 0;
 
 	GFARM_TIMEVAL_FIX_INITIALIZE_WARNING(t1);
 	GFARM_TIMEVAL_FIX_INITIALIZE_WARNING(t2);
@@ -90,7 +90,12 @@ gfimport_to(int ifd, char *gfarm_url, int mode,
 		flags = GFARM_FILE_WRONLY|GFARM_FILE_TRUNC;
 		off = 0;
 	}
-	e = gfs_pio_create(gfarm_url, flags, mode, &gf);
+	/* to remove the file on an error only if it is created here */
+	e = gfs_pio_create(gfarm_url, flags|GFARM_FILE_EXCLUSIVE, mode, &gf);
+	if (e == GFARM_ERR_NO_ERROR)
+		created = 1;
+	else if (e == GFARM_ERR_ALREADY_EXISTS)
+		e = gfs_pio_create(gfarm_url, flags, mode, &gf);
 	if (e != GFARM_ERR_NO_ERROR) {
 		fprintf(stderr, "%s: %s\n", gfarm_url, gfarm_error_string(e));
 		return (e);
@@ -100,7 +105,7 @@ gfimport_to(int ifd, char *gfarm_url, int mode,
 	e = gfs_pio_internal_set_view_section(gf, host);
 	if (e != GFARM_ERR_NO_ERROR) {
 		fprintf(stderr, "%s: %s\n", gfarm_url, gfarm_error_string(e));
-		if ((flags & GFARM_FILE_TRUNC) != 0)
+		if (created)
 			gfs_unlink(gfarm_url);
 		goto close;
 	}
