@@ -40,6 +40,10 @@ Bug fix
   the whole file without a checksum is read.  The checksum calculated by
   the read is not set in read_only mode, it is set by a later read
   [#1406]
+* gfreg - an existing file is removed when the open on the host
+  specified by -h fails, e.g. with "file migrated" when the file is
+  being written by another client on another host.  Only a file
+  created by gfreg is removed [#1409]
 
 Release note for Gfarm 2.8.13
 =============================
