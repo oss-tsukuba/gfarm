@@ -123,7 +123,12 @@ gfimport_to(int ifd, char *gfarm_url, int mode,
 		}
 	}
 	e2 = gfs_pio_close(gf);
-	if (e2 != GFARM_ERR_NO_ERROR)
+	if (e2 == GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY)
+		/* what was written is usually reflected after that */
+		fprintf(stderr, "closing %s: %s. check the file or run "
+		    "again after read-only mode is disabled\n", gfarm_url,
+		    gfarm_error_string(e2));
+	else if (e2 != GFARM_ERR_NO_ERROR)
 		fprintf(stderr, "closing %s: %s\n", gfarm_url,
 			gfarm_error_string(e2));
 	gfs_profile(gfarm_gettimerval(&t5));
