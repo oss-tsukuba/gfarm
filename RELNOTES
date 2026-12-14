@@ -4,21 +4,28 @@ Release note for Gfarm 2.8.14
 [not yet released]
 
 Update note
-* gfsd - when gfmd is in read_only mode, gfsd replies to the close of
-  a written file at once, and completes the close after the read_only
-  mode is disabled.  A client of Gfarm 2.8.14 or later regards the
-  reply as success, logging a notice "close delayed until read-only
-  mode is disabled".  A client of Gfarm 2.8.13 or older regards it as
-  an error "unknown error" at once, even if the read_only mode is
-  shorter than network_receive_timeout, although what was written is
-  reflected after the read_only mode is disabled.  Please update the
-  clients as well as gfsd [#1406]
+* gfsd, libgfarm - when gfmd is in read_only mode, the close of a
+  written file fails at once with a new error "close delayed until
+  read-only mode is disabled" (EINPROGRESS), instead of waiting until
+  the read_only mode is disabled.  gfsd completes the close after
+  that, and what was written is usually reflected, but it is not
+  guaranteed, e.g. if gfsd is restarted before that.  Check the file,
+  or write it again, after the read_only mode is disabled.  A client
+  of Gfarm 2.8.13 or older fails with "unknown error" instead.
+  gfarm2fs cannot return the error to close(2), it is only logged
+  [#1406]
 
 Updated feature
-* gfsd - the close of a written file in read_only mode of gfmd does
-  not wait until the read_only mode is disabled.  The client does not
-  time out any more, even if the read_only mode lasts longer than
-  network_receive_timeout [#1406]
+* gfsd, libgfarm - the close of a written file in read_only mode of
+  gfmd does not wait until the read_only mode is disabled.  The client
+  does not time out any more, even if the read_only mode lasts longer
+  than network_receive_timeout [#1406]
+* gfpcopy, gfcp, gfpconcat - when the close of the temporary file is
+  delayed by the read_only mode, the destination is not updated, and
+  the temporary file is left, since it cannot be renamed nor removed
+  in the read_only mode.  gfpcopy does not retry the copy, and gfcp
+  and gfpconcat exit with 2.  Remove the temporary file and run again
+  after the read_only mode is disabled [#1406]
 * gfsd - spool_server_read_only_retry_interval is the maximum interval
   to retry the close of a written file in read_only mode.  gfsd retries
   it 1 second later first, and doubles the interval up to this value,

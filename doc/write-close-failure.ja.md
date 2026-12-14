@@ -189,19 +189,24 @@ gfmd <info> [1005130] config changed by (USER@HOST): read_only disabled
 
 ### 9. 読み出し専用モードの間に、書き込んだファイルをクローズした（クローズの遅延）
 
-これは失敗ではありませんが、関連する動作としてまとめます。gfmd は読み出し専用モードの間、書き込んだファイルのクローズを断ります（メタデータを更新できないため）。gfsd は、読み出し専用モードが解除されるまでクローズをやり直します。間隔は最初が 1 秒で、`spool_server_read_only_retry_interval`（デフォルト 10 秒）まで倍にしていきます。
+書き込んだ内容が失われるわけではありませんが、クライアントにはエラーを返すので、関連する動作としてまとめます。gfmd は読み出し専用モードの間、書き込んだファイルのクローズを断ります（メタデータを更新できないため）。gfsd は、読み出し専用モードが解除されるまでクローズをやり直します。間隔は最初が 1 秒で、`spool_server_read_only_retry_interval`（デフォルト 10 秒）まで倍にしていきます。
 
-gfsd はクローズを断られた時点でクライアントに「遅延」を返し、解除までクローズをやり直して、解除後に完了させます。Gfarm 2.8.14 以降のクライアントは、これを成功として扱います。クライアントのクローズはすぐに成功します。
+gfsd はクローズを断られた時点でクライアントに「遅延」を返し、解除までクローズをやり直して、解除後に完了させます。Gfarm 2.8.14 以降のクライアントのクローズは、すぐに `close delayed until read-only mode is disabled` で失敗します（errno は `EINPROGRESS`）。書き込んだ内容は、通常、解除後に反映されますが、保証はされません（下記）。そのため、成功ではなくエラーとして返し、ユーザーが解除後にファイルを確認するか、もう一度書き込めるようにしています。
 
 ```
-libgfarm <notice> inode I:G: close delayed until read-only mode is disabled, what was written is usually reflected after that
 gfsd <info> GFS_PROTO_CLOSE_WRITE: inode I:G: the close is delayed until read_only disabled
 gfsd <info> inode I:G: the delayed close is completed
 ```
 
-libgfarm の行は、クライアントのログ（コマンドでは標準エラー出力）に出ます。クライアントが接続したままの間、gfsd はクライアントの要求を処理しながら、ログを出さずにやり直します。クライアントが終了すると、gfsd はその後のやり直しを `[1005225] close_write: inode I:G waiting for S seconds until read_only disabled` として出します。どちらの場合も、完了すると最後の行が出ます。
+クライアントが接続したままの間、gfsd はクライアントの要求を処理しながら、ログを出さずにやり直します。クライアントが終了すると、gfsd はその後のやり直しを `[1005225] close_write: inode I:G waiting for S seconds until read_only disabled` として出します。どちらの場合も、完了すると最後の行が出ます。
 
-それより前のクライアントは「遅延」を知らないので、クローズはすぐに `unknown error` で失敗します（`gfarm_error_string: unknown error: 109` も出ます）。ただし、書き込んだ内容は同じように解除後に反映されます。2.8.13 以前の gfsd は、クローズが完了するまでクライアントに応答しません。読み出し専用モードが `network_receive_timeout`（デフォルト 60 秒）より長く続くと、クライアントのクローズは `operation timed out` で失敗しますが、この場合も書き込んだ内容は解除後に反映されます。
+それより前のクライアントは「遅延」を知らないので、クローズはすぐに `unknown error` で失敗します（`gfarm_error_string: unknown error: 109` も出ます）。書き込んだ内容は、新しいクライアントの場合と同じように、通常は解除後に反映されます。2.8.13 以前の gfsd は、クローズが完了するまでクライアントに応答しません。読み出し専用モードが `network_receive_timeout`（デフォルト 60 秒）より長く続くと、クライアントのクローズは `operation timed out` で失敗しますが、この場合も書き込んだ内容は解除後に反映されます。
+
+コマンドなどは次のようになります。
+
+- **gfreg** は `closing URL: close delayed until read-only mode is disabled. check the file or run again after read-only mode is disabled` を出し、終了コード 1 で終わります。
+- **gfpcopy、gfcp、gfpconcat** は一時ファイル（gfpcopy は `コピー先__tmp_gfpcopy__`、gfcp と gfpconcat は `コピー先_tmp_gfcp_` または `コピー先_tmp_gfpconcat_`）に書き込んでから名前を変えるので、コピー先は更新されません。読み出し専用モードでは一時ファイルの名前の変更も削除もできないので、一時ファイルは残り、書き込んだ内容は解除後に一時ファイルに反映されます。gfpcopy はそのファイルのコピーを再試行せずに失敗として数えます。解除後に一時ファイルを消してから、もう一度実行してください。gfpcopy の `-e` オプションは、一時ファイルがあると別の gfpcopy がコピー中とみなしてそのファイルを飛ばすので、消さずに再実行するとコピーされません。gfcp と gfpconcat は終了コード 2 で終わります。これらは再実行時に一時ファイルを消して作り直します。
+- **gfarm2fs** は、クローズ（`gfs_pio_close()`）を FUSE の release で行うので、エラーを `close(2)` に返せません。`close(2)` は成功し、エラーは gfarm2fs のログに出るだけです。gfarm2fs 経由で書き込んだ場合は、解除後にファイルを確認してください。
 
 解除まで、または解除直後は次のようになります。
 
@@ -239,8 +244,7 @@ gfmd がフェイルオーバーした場合は、新しいマスターは読み
 | gfmd notice | `gfsd on USER@HOST exited without closing write-opened file ... it is not read in read_only mode, and is abandoned when read_only mode is disabled` | 読み出し専用モード中に gfsd がクローズせず終了。書き込みホストの複製を読み出しの対象から外した。解除時に無効にする | 不要 |
 | gfmd warning | `inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified is abandoned ...` | 読み出し専用モードの解除時に、上の複製を無効にした | 書き込み途中の内容が必要なら、HOST の gfsd を再起動して `/lost+found` から取り出す |
 | gfmd warning | `inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified cannot be abandoned, it is valid again, run gfspooldigest` | 解除時に無効にできなかった（他に有効な複製がなくなった場合など）。複製は有効に戻した | `gfspooldigest` で内容を確認する |
-| libgfarm notice | `inode I:G: close delayed until read-only mode is disabled, what was written is usually reflected after that` | 読み出し専用モードの間に書き込んだファイルをクローズした。クローズは成功として扱い、gfsd が解除後に完了させる（ケース 9） | 不要 |
-| gfsd info | `GFS_PROTO_CLOSE_WRITE: inode I:G: the close is delayed until read_only disabled` | 同上。gfsd がクライアントに遅延を返した | 不要 |
+| gfsd info | `GFS_PROTO_CLOSE_WRITE: inode I:G: the close is delayed until read_only disabled` | 読み出し専用モードの間に書き込んだファイルをクローズした。gfsd がクライアントに遅延を返した。クライアントのクローズは `close delayed until read-only mode is disabled` で失敗し、gfsd が解除後に完了させる（ケース 9） | 不要。クライアントのユーザーは、解除後にファイルを確認する |
 | gfsd info | `inode I:G: the delayed close is completed` | 遅延していたクローズが完了した | 不要 |
 | gfsd warning | `inode I:G: the delayed close failed: ERROR` | 遅延していたクローズが失敗した。クライアントには伝わらない | ケース 1〜4 と同じく、gfmd のログで結果を確認する |
 | gfmd notice [1005912] | `the gfsd on HOST is closing the file, the replica which was abandoned is valid again` | 接続が切れただけだった。無効にした複製を戻した | 不要 |

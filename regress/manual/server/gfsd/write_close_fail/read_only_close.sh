@@ -1,7 +1,8 @@
 #!/bin/sh
 
 # a client closes a written file in read_only mode (#1406):
-# - the close succeeds at once, and libgfarm logs a notice
+# - the close fails at once with "close delayed until read-only mode is
+#   disabled" (GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY)
 # - the file keeps the previous generation in read_only mode
 # - when read_only mode is disabled, the gfsd completes the close,
 #   and the file has what was written in the next generation
@@ -11,7 +12,8 @@
 . `dirname $0`/common.sh
 
 READ_ONLY_SECONDS=${READ_ONLY_SECONDS-20}
-NOTICE="close delayed until read-only mode is disabled"
+DELAYED="close delayed until read-only mode is disabled"
+EXIT_GF_CLOSE=3		# gfs_pio_test
 
 read_only() {
 	gfstatus -Mm "read_only $1" >/dev/null
@@ -30,10 +32,13 @@ read_only enable || fail "cannot enable read_only mode"
 t0=`date +%s`
 
 wait_writer
-[ $writer_status -eq 0 ] || fail "the close failed: `cat $localtmp.err`"
+[ $writer_status -eq $EXIT_GF_CLOSE ] ||
+	fail "the close did not fail with the delay (gfs_pio_test:" \
+	    "$writer_status): `cat $localtmp.err`"
 [ `expr \`date +%s\` - $t0` -le $PAUSE ] ||
 	fail "the close waited for read_only mode"
-grep "$NOTICE" $localtmp.err >/dev/null || fail "no notice of the delay"
+grep "gfs_pio_close: $DELAYED" $localtmp.err >/dev/null ||
+	fail "no error of the delay: `cat $localtmp.err`"
 
 sleep $READ_ONLY_SECONDS
 [ X"`get_stat Gen`" = X"$gen" ] ||

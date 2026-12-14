@@ -415,10 +415,12 @@ The client does not wait for the close.
 gfsd replies to it at once,
 and completes the close after the read-only mode is disabled,
 unless gfsd is restarted before that.
-A client of Gfarm 2.8.14 or later regards the reply as success,
-logging "close delayed until read-only mode is disabled".
-A client of an older version regards it as an unknown error,
-although what was written is reflected as well.
+The close of a client of Gfarm 2.8.14 or later fails with
+"close delayed until read-only mode is disabled",
+and that of an older version fails with "unknown error".
+What was written is usually reflected after the read-only mode is
+disabled, but it is not guaranteed.
+Check the file, or write it again, after that.
 </para>
 <para>
 The default time is 10 seconds.

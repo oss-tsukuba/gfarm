@@ -82,18 +82,18 @@ gfs_pio_view_section_close(GFS_File gf)
 	e = (*vc->ops->storage_close)(gf);
 	if (e == GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY) {
 		/*
-		 * the gfsd completes the close after the read-only mode of
-		 * gfmd is disabled, i.e. what was written is not lost.
-		 * regard it as success, as the close was waited before.
+		 * the gfsd usually completes the close after the read-only
+		 * mode of gfmd is disabled, but it is not guaranteed,
+		 * e.g. if the gfsd is restarted before that.
+		 * thus the error is returned to the caller, which should
+		 * check the file after the read-only mode is disabled.
 		 * the checksum calculated by this client is not sent
 		 * (gfs_pio_close).
 		 */
-		gflog_notice(GFARM_MSG_UNFIXED,
-		    "inode %llu:%llu: %s, what was written is usually "
-		    "reflected after that", (unsigned long long)gf->ino,
+		gflog_debug(GFARM_MSG_UNFIXED, "inode %llu:%llu: %s",
+		    (unsigned long long)gf->ino,
 		    (unsigned long long)gf->gen, gfarm_error_string(e));
 		gf->mode |= GFS_FILE_MODE_CLOSE_DELAYED;
-		e = GFARM_ERR_NO_ERROR;
 	}
 	if (e_save == GFARM_ERR_NO_ERROR)
 		e_save = e;
