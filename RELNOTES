@@ -53,7 +53,8 @@ Bug fix
   hosts are regarded as disconnected at the failover [#1414]
 * gfmd - the replicas on a host which is down when gfmd is restarted
   or becomes the master are not complemented when
-  replica_check_host_down_thresh passes [#1414]
+  replica_check_host_down_thresh passes, but at the next replica_check,
+  e.g. the periodic one of every 6 hours [#1414]
 
 Release note for Gfarm 2.8.13
 =============================

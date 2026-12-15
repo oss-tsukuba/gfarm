@@ -2008,6 +2008,7 @@ void
 replica_check_init(void)
 {
 	gfarm_error_t e;
+	int host_down_thresh;
 
 	if (gfarm_replica_check)
 		replica_check_ctrl_set(ENABLE);
@@ -2032,12 +2033,12 @@ replica_check_init(void)
 	 * the hosts which are down at the startup are regarded as up until
 	 * replica_check_host_down_thresh passes, see host_is_up_with_grace().
 	 * check again then, since replica_check_start_host_down() is not
-	 * called for them.
+	 * called for them.  otherwise they are not checked until another
+	 * trigger, e.g. DFC_SCAN_INTERVAL.
 	 */
-	if (gfarm_replica_check_host_down_thresh >
-	    gfarm_metadb_heartbeat_interval)
-		replica_check_targets_add(
-		    gfarm_replica_check_host_down_thresh);
+	host_down_thresh = replica_check_host_down_thresh_locked();
+	if (host_down_thresh > gfarm_metadb_heartbeat_interval)
+		replica_check_targets_add(host_down_thresh);
 
 	if ((e = create_detached_thread(replica_check_thread, NULL))
 	    != GFARM_ERR_NO_ERROR)
