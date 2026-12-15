@@ -5,12 +5,14 @@ login:
 		-w /home/${USER}/gfarm/docker/dist -it gfarm-c1 /bin/bash
 
 down:
+	sh ./dump-metadata.sh
 	$(MAKE) -C jwt-server down
 	docker compose down -t 2
 
 down-v:
 	$(MAKE) -C jwt-server down-v
 	docker compose down -t 2
+	docker volume rm -f gfarm-data
 
 BUILD_USER ?= $(shell id -un)
 BUILD_UID ?= $(shell id -u)

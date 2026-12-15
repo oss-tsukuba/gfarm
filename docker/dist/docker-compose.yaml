@@ -11,6 +11,10 @@ x-common: &x-common
     - ../..:/home/$USER/gfarm:cached
     - local:/home/$USER/local:cached
     - ./minica/minica.pem:/minica/minica.crt
+    # spools, PostgreSQL data, journals, and metadata dumps of all
+    # nodes; out of OverlayFS, which is slow on ZFS, and the spools and
+    # the dumps are kept across DIST
+    - gfarm-data:/var/gfarm-data
   networks:
     - gfarm_net
   cap_add:
@@ -63,3 +67,5 @@ networks:
 
 volumes:
   local:
+  gfarm-data:
+    name: gfarm-data
