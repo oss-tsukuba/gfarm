@@ -187,6 +187,42 @@ gfmd <notice> inode_new_generation_by_fd_finish: inode I:G: the checksum is remo
 gfmd <info> [1005130] config changed by (USER@HOST): read_only disabled
 ```
 
+### 9. 読み出し専用モードの間に、書き込んだファイルをクローズした（クローズの遅延）
+
+書き込んだ内容が失われるわけではありませんが、クライアントにはエラーを返すので、関連する動作としてまとめます。gfmd は読み出し専用モードの間、書き込んだファイルのクローズを断ります（メタデータを更新できないため）。gfsd は、読み出し専用モードが解除されるまでクローズをやり直します。間隔は最初が 1 秒で、`spool_server_read_only_retry_interval`（デフォルト 10 秒）まで倍にしていきます。
+
+gfsd はクローズを断られた時点でクライアントに「遅延」を返し、解除までクローズをやり直して、解除後に完了させます。Gfarm 2.8.14 以降のクライアントのクローズは、すぐに `close delayed until read-only mode is disabled` で失敗します（errno は `EINPROGRESS`）。書き込んだ内容は、通常、解除後に反映されますが、保証はされません（下記）。そのため、成功ではなくエラーとして返し、ユーザーが解除後にファイルを確認するか、もう一度書き込めるようにしています。
+
+```
+gfsd <info> GFS_PROTO_CLOSE_WRITE: inode I:G: the close is delayed until read_only disabled
+gfsd <info> inode I:G: the delayed close is completed
+```
+
+クライアントが接続したままの間、gfsd はクライアントの要求を処理しながら、ログを出さずにやり直します。クライアントが終了すると、gfsd はその後のやり直しを `[1005225] close_write: inode I:G waiting for S seconds until read_only disabled` として出します。どちらの場合も、完了すると最後の行が出ます。
+
+それより前のクライアントは「遅延」を知らないので、クローズはすぐに `unknown error` で失敗します（`gfarm_error_string: unknown error: 109` も出ます）。書き込んだ内容は、新しいクライアントの場合と同じように、通常は解除後に反映されます。2.8.13 以前の gfsd は、クローズが完了するまでクライアントに応答しません。読み出し専用モードが `network_receive_timeout`（デフォルト 60 秒）より長く続くと、クライアントのクローズは `operation timed out` で失敗しますが、この場合も書き込んだ内容は解除後に反映されます。
+
+コマンドなどは次のようになります。
+
+- **gfreg** は `closing URL: close delayed until read-only mode is disabled. check the file or run again after read-only mode is disabled` を出し、終了コード 1 で終わります。
+- **gfpcopy、gfcp、gfpconcat** は一時ファイル（gfpcopy は `コピー先__tmp_gfpcopy__`、gfcp と gfpconcat は `コピー先_tmp_gfcp_` または `コピー先_tmp_gfpconcat_`）に書き込んでから名前を変えるので、コピー先は更新されません。読み出し専用モードでは一時ファイルの名前の変更も削除もできないので、一時ファイルは残り、書き込んだ内容は解除後に一時ファイルに反映されます。gfpcopy はそのファイルのコピーを再試行せずに失敗として数えます。解除後に一時ファイルを消してから、もう一度実行してください。gfpcopy の `-e` オプションは、一時ファイルがあると別の gfpcopy がコピー中とみなしてそのファイルを飛ばすので、消さずに再実行するとコピーされません。gfcp と gfpconcat は終了コード 2 で終わります。これらは再実行時に一時ファイルを消して作り直します。
+- **gfarm2fs** は、クローズ（`gfs_pio_close()`）を FUSE の release で行うので、エラーを `close(2)` に返せません。`close(2)` は成功し、エラーは gfarm2fs のログに出るだけです。gfarm2fs 経由で書き込んだ場合は、解除後にファイルを確認してください。
+
+解除まで、または解除直後は次のようになります。
+
+- **メタデータ（サイズ、世代）は前の値のままです。** 書き込みホスト以外の複製からは前の内容が読めます。書き込みホストの複製は書き換えられているので、そこからは書き込んだ内容が、前のサイズまで、または全体が読めることがあります（ケース 8 と同じ理由）。
+- **読み出し専用モードの間は、同じファイルを書き込みで開き直すことはできません。** 書き込みでのオープンが `read only file system` で断られます。ただし、解除から gfsd がクローズをやり直すまで（最大で `spool_server_read_only_retry_interval`）の間は開けます。このときは、別のクライアントが書き込み中のファイルを開いた場合と同じです。書き込みホストで開いた場合は、後の書き込みが成功し、ファイルはその内容になります。別のホストで書き込もうとした場合は `file migrated` で失敗し、ファイルは遅延していたクローズで確定した内容になります。
+- **解除から確定まで、最大で `spool_server_read_only_retry_interval` かかります。** gfsd が次にやり直す時点で確定します。
+- **チェックサムは、通常、gfsd が計算したものがクローズの完了時に設定されます。** ただし、ローカルアクセス（`direct_local_access` が有効、既定）では、書き込みが gfsd を経由しないので、gfsd は計算せず、設定されません。`client_digest_check` を有効にしている場合はクライアントが計算しますが、クローズの時点では gfmd が断るので送りません。どちらの場合も、チェックサムはその後の読み出しや複製作成のときに設定されます。
+- **読み出し専用モードになる前に gfsd に送っていない内容は、クローズの遅延になりません。** libgfarm は書き込みをバッファにためてから gfsd に送り、gfsd 上のファイルは最初に送るときに開きます。読み出し専用モードの間はこのオープンが断られるので、書き込み（クローズ時のバッファのフラッシュを含む）が `read only file system` で失敗します（以前からの動作です）。
+- **読み出しで開いたファイルのクローズは遅延しません。** チェックサムのないファイルを最後まで読み出すと、gfsd は計算したチェックサムをクローズの時点で設定しますが、読み出し専用モードでは gfmd が断るので、設定せずにクローズします。gfsd のログに `inode I:G: the checksum calculated by a read is not set in read_only mode`（info）が出ます。チェックサムはその後の読み出しのときに設定されます。以前は、このクローズも解除まで待っていました。
+
+gfmd がフェイルオーバーした場合、`gfstatus -Mm` で設定した読み出し専用モードは新しいマスターに引き継がれません。新しいマスターの `gfmd.failover.conf` に `read_only enable` がなければ、gfsd はフェイルオーバーの後にクローズを完了します。`read_only enable` がある場合（`doc/disaster.ja` の方針 (a)）は、新しいマスターも昇格後に読み出し専用モードになるので、クローズは遅延したままです。gfsd は新しいマスターに対してクローズをやり直し、解除後に完了します。
+
+次の場合は、クローズが完了しません。
+
+- **gfsd を停止・再起動した場合。** gfsd は、書き込みで開いたファイルがある間は終了を待ちます（以前からの動作です）。遅延中のクローズも同じで、`systemctl stop gfsd` は解除まで、または systemd の `TimeoutSec`（300 秒）まで待ちます。その時点で強制終了されると、クローズは完了しません。結果はケース 5 と同じです。複製が 2 つ以上あれば前の内容に戻り、書き込んだ内容は gfsd の再起動時に `/lost+found` に移ります。複製が 1 つならば、解除後に書き込んだ内容で確定します。
+
 ## ログメッセージ一覧
 
 管理者の対応が必要なものは warning 以上、不要なものは notice 以下で出ます。復旧の作業が必要なのは、`lost all replicas` が出続ける場合と、`the file has no replica` が出た場合です。`has not been confirmed for T seconds` が出た場合は、保留が解決していないので原因を取り除きます。
@@ -210,6 +246,10 @@ gfmd <info> [1005130] config changed by (USER@HOST): read_only disabled
 | gfmd notice | `gfsd on USER@HOST exited without closing write-opened file ... it is not read in read_only mode, and is abandoned when read_only mode is disabled` | 読み出し専用モード中に gfsd がクローズせず終了。書き込みホストの複製を読み出しの対象から外した。解除時に無効にする | 不要 |
 | gfmd warning | `inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified is abandoned ...` | 読み出し専用モードの解除時に、上の複製を無効にした | 書き込み途中の内容が必要なら、HOST の gfsd を再起動して `/lost+found` から取り出す |
 | gfmd warning | `inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified cannot be abandoned, it is valid again, run gfspooldigest` | 解除時に無効にできなかった（他に有効な複製がなくなった場合など）。複製は有効に戻した | `gfspooldigest` で内容を確認する |
+| gfsd info | `GFS_PROTO_CLOSE_WRITE: inode I:G: the close is delayed until read_only disabled` | 読み出し専用モードの間に書き込んだファイルをクローズした。gfsd がクライアントに遅延を返した。クライアントのクローズは `close delayed until read-only mode is disabled` で失敗し、gfsd が解除後に完了させる（ケース 9） | 不要。クライアントのユーザーは、解除後にファイルを確認する |
+| gfsd info | `inode I:G: the delayed close is completed` | 遅延していたクローズが完了した | 不要 |
+| gfsd info | `inode I:G: the checksum calculated by a read is not set in read_only mode` | 読み出し専用モードの間に、チェックサムのないファイルを最後まで読み出してクローズした。gfmd が断るので、計算したチェックサムは設定しない（ケース 9） | 不要。チェックサムはその後の読み出しのときに設定される |
+| gfsd warning | `inode I:G: the delayed close failed: ERROR` | 遅延していたクローズが失敗した。クライアントには伝わらない | ケース 1〜4 と同じく、gfmd のログで結果を確認する |
 | gfmd notice [1005912] | `the gfsd on HOST is closing the file, the replica which was abandoned is valid again` | 接続が切れただけだった。無効にした複製を戻した | 不要 |
 | gfmd notice [1005915] | `HOST was removed before the gfsd reported whether the replica of generation G exists, reverted to G-1` | 保留中に書き込みホストが削除された。前の内容に戻した | 不要 |
 | gfmd warning [1005914] | `inode I:G: the replica on HOST has not been confirmed for T seconds ...` | 保留や問い合わせ待ちが 10 分以上続いている。保留中のファイルは読めない | HOST の gfsd が停止していれば起動する。接続済みなら、書き込みで開いたままのクライアントや、停止中の他ホストを確認する |
@@ -238,6 +278,7 @@ gfmd <info> [1005130] config changed by (USER@HOST): read_only disabled
 | gfmd notice [1003497] | `inode I:G on HOST -> I2:G2: moved to lost+found` | スプール上のファイルを `/lost+found` に登録した |
 | gfsd notice [1003528] | `(I:G): size mismatch, moved to /lost+found/X-HOST` | メタデータとサイズが合わないファイルを `/lost+found` に移した |
 | gfsd notice [1003529] | `unknown file is found: registered to /lost+found/X-HOST` | メタデータにないファイルを `/lost+found` に登録した |
+| gfsd warning [1000484] | `fd F: stat failed at close: ERROR` | クローズのとき、スプール上のファイルの `fstat` が失敗した。開いているファイルなので、通常はディスクの入出力エラー。サイズと更新時刻をファイルから取り直さずにクローズを続ける。クライアントのクローズは、このエラーで失敗する（クローズが遅延した場合は `close delayed until read-only mode is disabled`）。ディスクとそのホストの複製を確認する |
 
 ## 管理者の対応
 
@@ -341,4 +382,5 @@ gfmd の再起動やフェイルオーバーが重なった場合（ケース 8�
 - **保留しない場合があります。** gfmd の停止処理中、同じホストで別のプロセスがその複製を書き込み中のとき、他に有効な複製がないときです。
 - **gfmd が読み出し専用モードの間は確定しません。** 読み出し専用モードではメタデータを更新できないため、保留と gfsd への問い合わせだけを行い、結果をログに出します。確定は読み出し専用モードの解除時に、もう一度問い合わせてから行います。それまでそのファイルは読めません（`resource temporarily unavailable`）。
 - **読み出し専用モードの間に gfsd がクローズせず終了した場合、複製を無効にするのは解除時です（ケース 5）。** それまでは gfmd のメモリ上で読み出しの対象から外しているだけです。解除前に gfmd が再起動またはフェイルオーバーすると、この状態は失われ、書き換えられた可能性のある複製が有効なまま残ります。その gfsd を再起動するまで、どの複製を読むかによって、書き込んだ内容（メタデータのサイズまで）と前の内容のどちらかが読めます。書き込みでサイズが変わっていれば、gfsd の再起動時のスプールチェックがその複製を `/lost+found` に移します。サイズが同じ場合は検出されません。
+- **読み出し専用モードの間のクローズは、成功を返しても、gfsd の停止で完了しないことがあります（ケース 9）。** 遅延中のクローズは gfsd のメモリにだけあります。解除前に gfsd が強制終了されると、ケース 5 と同じ結果になります。読み出し専用モードは、書き込み中のファイルがないときに有効にしてください。
 - **gfsd の再起動で内容が動きます。** 無効にされた複製は、その gfsd を再起動するまでスプールに残り、再起動で `/lost+found` に移ります。gfmd を再起動すると、この「残しておく」指定も失われ、通常どおり削除されます。必要な内容は gfmd を再起動する前に取り出してください。

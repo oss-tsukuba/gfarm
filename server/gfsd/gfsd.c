@@ -1596,6 +1596,8 @@ struct file_entry {
 #define FILE_FLAG_DIGEST_AVAIL	0x40
 #define FILE_FLAG_DIGEST_FINISH	0x80
 #define FILE_FLAG_DIGEST_ERROR	0x100
+#define FILE_FLAG_CLOSE_DELAYED	0x200	/* see close_delayed_add() */
+#define FILE_FLAG_CKSUM_SET_REFUSED 0x400 /* see close_sends_cksum() */
 	/*
 	 * if (md_type_name != NULL)
 	 *	md_ctx was initialized, and EVP_DigestFinal() has to be called,
@@ -1924,8 +1926,9 @@ file_table_add(gfarm_int32_t net_fd,
 	return (GFARM_ERR_NO_ERROR);
 }
 
-struct file_entry *
-file_table_entry(gfarm_int32_t net_fd)
+/* including a file whose close is delayed, see close_delayed_add() */
+static struct file_entry *
+file_table_entry_any(gfarm_int32_t net_fd)
 {
 	struct file_entry *fe;
 
@@ -1935,6 +1938,20 @@ file_table_entry(gfarm_int32_t net_fd)
 			return (fe);
 	}
 	return (NULL);
+}
+
+/*
+ * for a request of the client.
+ * the client already closed a file whose close is delayed.
+ */
+struct file_entry *
+file_table_entry(gfarm_int32_t net_fd)
+{
+	struct file_entry *fe = file_table_entry_any(net_fd);
+
+	if (fe != NULL && (fe->flags & FILE_FLAG_CLOSE_DELAYED) != 0)
+		return (NULL);
+	return (fe);
 }
 
 #define timeval_sub(t1, t2) \
@@ -1950,7 +1967,7 @@ file_table_close(gfarm_int32_t net_fd)
 	char time_buf[26], *t, *te;
 	double total_time;
 
-	fe = file_table_entry(net_fd);
+	fe = file_table_entry_any(net_fd);
 	if (fe == NULL) {
 		gflog_debug(GFARM_MSG_1002168,
 			"bad file descriptor");
@@ -2031,13 +2048,13 @@ file_table_close(gfarm_int32_t net_fd)
 	return (e);
 }
 
+/* for a request of the client, see file_table_entry() */
 int
 file_table_get(gfarm_int32_t net_fd)
 {
-	if (0 <= net_fd && net_fd < file_table_size)
-		return (file_table[net_fd].local_fd);
-	else
-		return (-1);
+	struct file_entry *fe = file_table_entry(net_fd);
+
+	return (fe != NULL ? fe->local_fd : -1);
 }
 
 static void
@@ -3347,6 +3364,20 @@ replica_lost_move_to_lost_found(gfarm_ino_t ino, gfarm_uint64_t gen,
 		    canonical_self_name);
 }
 
+/*
+ * whether the close sends the checksum calculated by a read of the whole
+ * file, which does not have a checksum in the metadata.
+ * gfmd refuses it in the read_only mode, and it aborts the close as well,
+ * thus the close is done without it in that case (FILE_FLAG_CKSUM_SET_REFUSED).
+ */
+static int
+close_sends_cksum(struct file_entry *fe)
+{
+	return ((fe->flags & (FILE_FLAG_DIGEST_FINISH|FILE_FLAG_DIGEST_AVAIL|
+	    FILE_FLAG_WRITTEN|FILE_FLAG_CKSUM_SET_REFUSED)) ==
+	    FILE_FLAG_DIGEST_FINISH);
+}
+
 gfarm_error_t
 close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 	const char *diag)
@@ -3359,8 +3390,7 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 		gflog_gfmd_problem(GFARM_MSG_1003337, e,
 		    "%s compound_put_fd_request: %s",
 		    diag, gfarm_error_string(e));
-	else if ((fe->flags & (FILE_FLAG_DIGEST_FINISH|FILE_FLAG_DIGEST_AVAIL|
-	    FILE_FLAG_WRITTEN)) == FILE_FLAG_DIGEST_FINISH &&
+	else if (close_sends_cksum(fe) &&
 	    (e = gfm_client_cksum_set_request(gfm_server,
 	    fe->md_type_name, fe->md_strlen, fe->md_string, 0, 0, 0))
 	    != GFARM_ERR_NO_ERROR)
@@ -3375,8 +3405,7 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 		gflog_put_fd_problem(GFARM_MSG_1005757, client, e,
 		    "%s compound_put_fd_result fd=%d: %s",
 		    diag, fd, gfarm_error_string(e));
-	else if ((fe->flags & (FILE_FLAG_DIGEST_FINISH|FILE_FLAG_DIGEST_AVAIL|
-	    FILE_FLAG_WRITTEN)) == FILE_FLAG_DIGEST_FINISH &&
+	else if (close_sends_cksum(fe) &&
 	    (e = gfm_client_cksum_set_result(gfm_server))
 	    != GFARM_ERR_NO_ERROR)
 		gflog_info(GFARM_MSG_1003783, "%s cksum_set result: %s",
@@ -3480,8 +3509,7 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 			if (e == GFARM_ERR_NO_ERROR)
 				e = gen_update_result;
 		}
-	} else if ((fe->flags & (FILE_FLAG_DIGEST_FINISH|FILE_FLAG_DIGEST_AVAIL
-	    |FILE_FLAG_WRITTEN)) == FILE_FLAG_DIGEST_FINISH) {
+	} else if (close_sends_cksum(fe)) {
 		gflog_notice(GFARM_MSG_1004387,
 		    "inode %lld:%lld: checksum set to <%s>:<%.*s> by read",
 		    (long long)fe->ino, (long long)fe->gen,
@@ -3501,7 +3529,11 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 		gflog_gfmd_problem(GFARM_MSG_1003344, e,
 		   "%s: fhclose request: %s", diag, gfarm_error_string(e));
 	else if ((e = fhclose_result(fe, &cookie, &gen_update_result))
-	    != GFARM_ERR_NO_ERROR)
+	    == GFARM_ERR_READ_ONLY_FILE_SYSTEM)
+		/* retried by the caller, which logs that */
+		gflog_info(GFARM_MSG_1003345,
+		    "%s: fhclose result: %s", diag, gfarm_error_string(e));
+	else if (e != GFARM_ERR_NO_ERROR)
 		gflog_gfmd_problem(GFARM_MSG_1003345, e,
 		    "%s: fhclose result: %s", diag, gfarm_error_string(e));
 
@@ -3528,7 +3560,9 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 				    "for writing after gfmd failover: %s",
 				    (long long)fe->ino, (long long)fe->gen,
 				    gfarm_error_string(e));
-			if (!IS_CONNECTION_ERROR(e)) {
+			/* the close is retried in the read_only mode */
+			if (!IS_CONNECTION_ERROR(e) &&
+			    e != GFARM_ERR_READ_ONLY_FILE_SYSTEM) {
 				/* e.g. GFARM_ERR_STALE_FILE_HANDLE */
 				copy_to_lost_found(fe);
 			}
@@ -3591,27 +3625,97 @@ read_only_retry_sleep(int *intervalp)
 }
 
 /*
+ * the closes which gfmd refused in the read_only mode, and which the gfsd
+ * replied GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY to the client
+ * (GFS_PROTO_CLOSE or GFS_PROTO_CLOSE_WRITE).
+ * the file_entry is kept with FILE_FLAG_CLOSE_DELAYED, and the close is
+ * retried by close_delayed_retry() while waiting for the next request of
+ * the client, at the interval of read_only_retry_sleep().
+ * gfmd keeps the descriptor until the gfsd closes it, even if the client
+ * closes it, so the descriptor number is not reused meanwhile.
+ * the close is completed by waiting, as before, if the client disconnects
+ * (cleanup()) or resets the process (GFS_PROTO_PROCESS_RESET).
+ */
+static int close_delayed_count = 0;
+static int close_delayed_interval;
+static struct timespec close_delayed_next;
+
+static void
+close_delayed_schedule(void)
+{
+	gfarm_gettime(&close_delayed_next);
+	close_delayed_next.tv_sec += close_delayed_interval;
+}
+
+static gfarm_error_t
+close_delayed_add(struct file_entry *fe, const char *diag)
+{
+	if ((fe->flags & FILE_FLAG_CLOSE_DELAYED) == 0) {
+		fe->flags |= FILE_FLAG_CLOSE_DELAYED;
+		if (close_delayed_count++ == 0) {
+			close_delayed_interval = 1;
+			close_delayed_schedule();
+		}
+		gflog_info(GFARM_MSG_UNFIXED,
+		    "%s: inode %llu:%llu: the close is delayed "
+		    "until read_only disabled", diag,
+		    (long long)fe->ino, (long long)fe->gen);
+	}
+	return (GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY);
+}
+
+static void
+close_delayed_done(struct file_entry *fe, gfarm_error_t e)
+{
+	if ((fe->flags & FILE_FLAG_CLOSE_DELAYED) == 0)
+		return;
+	fe->flags &= ~FILE_FLAG_CLOSE_DELAYED;
+	--close_delayed_count;
+	if (gfm_server == NULL) /* GFARM_MSG_1004497 is logged */
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "inode %llu:%llu: the delayed close failed: gfmd is down",
+		    (long long)fe->ino, (long long)fe->gen);
+	else if (e == GFARM_ERR_NO_ERROR || e == GFARM_ERR_GFMD_FAILED_OVER)
+		gflog_info(GFARM_MSG_UNFIXED,
+		    "inode %llu:%llu: the delayed close is completed",
+		    (long long)fe->ino, (long long)fe->gen);
+	else
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "inode %llu:%llu: the delayed close failed: %s",
+		    (long long)fe->ino, (long long)fe->gen,
+		    gfarm_error_string(e));
+}
+
+/*
  * Take care that this function is called from running state and shutting
  * down state represeted by shutting_down.
  * If reconnect_gfm_server_for_failover() fails, gfm_server is set to NULL
  * and reenter this function from cleanup().
+ *
+ * if delay_if_read_only is set, returns GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY
+ * instead of waiting, when gfmd refuses the close in the read_only mode.
  */
-gfarm_error_t
-close_fd_somehow(struct gfp_xdr *client,
-	gfarm_int32_t fd, gfarm_int32_t close_flags, const char *diag)
+static gfarm_error_t
+close_fd_somehow_common(struct gfp_xdr *client,
+	gfarm_int32_t fd, gfarm_int32_t close_flags, int delay_if_read_only,
+	const char *diag)
 {
 	int failedover = 0, retry_interval = 1;
 	gfarm_error_t e = GFARM_ERR_NO_ERROR, e2, e3;
 	struct file_entry *fe;
 
-	if ((fe = file_table_entry(fd)) == NULL) {
+	if ((fe = file_table_entry_any(fd)) == NULL) {
 		e = GFARM_ERR_BAD_FILE_DESCRIPTOR;
 		gflog_debug(GFARM_MSG_1002174,
 		    "bad file descriptor");
 		return (e);
 	}
 
-	e3 = update_file_entry_for_close(client, fd, close_flags, diag);
+	if ((fe->flags & FILE_FLAG_CLOSE_DELAYED) != 0) /* retry */
+		e3 = GFARM_ERR_NO_ERROR;
+	else
+		e3 = update_file_entry_for_close(client, fd, close_flags,
+		    diag);
 
 	if (gfm_server == NULL) {
 		if (fe->flags & FILE_FLAG_WRITTEN) {
@@ -3627,6 +3731,20 @@ close_fd_somehow(struct gfp_xdr *client,
 		if (fd_usable_to_gfmd) {
 			while ((e = close_fd(client, fd, fe, diag)) ==
 			    GFARM_ERR_READ_ONLY_FILE_SYSTEM) {
+				if (close_sends_cksum(fe)) {
+					/* a later read sets the checksum */
+					gflog_info(GFARM_MSG_UNFIXED,
+					    "inode %llu:%llu: the checksum "
+					    "calculated by a read is not set "
+					    "in read_only mode",
+					    (long long)fe->ino,
+					    (long long)fe->gen);
+					fe->flags |=
+					    FILE_FLAG_CKSUM_SET_REFUSED;
+					continue;
+				}
+				if (delay_if_read_only)
+					return (close_delayed_add(fe, diag));
 				gflog_info(GFARM_MSG_1005225,
 				    "close_write: inode %llu:%llu waiting "
 				    "for %d seconds until read_only disabled",
@@ -3647,37 +3765,45 @@ close_fd_somehow(struct gfp_xdr *client,
 		}
 
 		if (!fd_usable_to_gfmd) {
-			while ((e = fhclose_fd(client, fe, diag)) ==
-			    GFARM_ERR_READ_ONLY_FILE_SYSTEM) {
-				gflog_info(GFARM_MSG_1005226,
-				    "fhclose_write: inode %llu:%llu waiting "
-				    "for %d seconds until read_only disabled",
-				    (long long)fe->ino, (long long)fe->gen,
-				    retry_interval);
-				read_only_retry_sleep(&retry_interval);
-			}
-			if (IS_CONNECTION_ERROR(e)) {
-				reconnect_gfm_server_for_failover(
-				    "close_fd_somehow/fhclose_fd");
-				if ((e = fhclose_fd(client, fe, diag))
-				    != GFARM_ERR_NO_ERROR) {
-					gflog_error(GFARM_MSG_UNFIXED,
-					    "fhclose_fd: inode %lld "
-					    "generation %lld: %s",
+			int reconnected = 0;
+
+			/*
+			 * a connection error is retried once after the
+			 * reconnection, and the retry may be refused in the
+			 * read_only mode as well
+			 */
+			for (;;) {
+				while ((e = fhclose_fd(client, fe, diag)) ==
+				    GFARM_ERR_READ_ONLY_FILE_SYSTEM) {
+					if (delay_if_read_only)
+						return (close_delayed_add(fe,
+						    diag));
+					gflog_info(GFARM_MSG_1005226,
+					    "fhclose_write: inode %llu:%llu "
+					    "waiting for %d seconds until "
+					    "read_only disabled",
 					    (long long)fe->ino,
 					    (long long)fe->gen,
-					    gfarm_error_string(e));
-				} else
-					failedover = 1;
-			} else if (e != GFARM_ERR_NO_ERROR) {
+					    retry_interval);
+					read_only_retry_sleep(&retry_interval);
+				}
+				if (!IS_CONNECTION_ERROR(e) || reconnected)
+					break;
+				reconnect_gfm_server_for_failover(
+				    "close_fd_somehow/fhclose_fd");
+				reconnected = 1;
+			}
+			if (e != GFARM_ERR_NO_ERROR) {
 				gflog_error(GFARM_MSG_UNFIXED,
 				    "fhclose_fd: inode %lld generation %lld: "
 				    "%s", (long long)fe->ino,
 				    (long long)fe->gen,
 				    gfarm_error_string(e));
-			}
+			} else if (reconnected)
+				failedover = 1;
 		}
 	}
+	close_delayed_done(fe, e);
 	if (fe->flags & FILE_FLAG_DIGEST_ERROR) {
 		replica_lost_move_to_lost_found(
 		    fe->ino, fe->gen, fe->local_fd, fe->size);
@@ -3695,6 +3821,28 @@ close_fd_somehow(struct gfp_xdr *client,
 	return (e);
 }
 
+/* waits until the close is completed, even in the read_only mode */
+gfarm_error_t
+close_fd_somehow(struct gfp_xdr *client,
+	gfarm_int32_t fd, gfarm_int32_t close_flags, const char *diag)
+{
+	return (close_fd_somehow_common(client, fd, close_flags, 0, diag));
+}
+
+/* for a close requested by the client */
+static gfarm_error_t
+close_fd_somehow_or_delay(struct gfp_xdr *client,
+	gfarm_int32_t fd, gfarm_int32_t close_flags, const char *diag)
+{
+	/* the client already closed a file whose close is delayed */
+	if (file_table_entry(fd) == NULL) {
+		gflog_debug(GFARM_MSG_UNFIXED, "%s: bad file descriptor %d",
+		    diag, fd);
+		return (GFARM_ERR_BAD_FILE_DESCRIPTOR);
+	}
+	return (close_fd_somehow_common(client, fd, close_flags, 1, diag));
+}
+
 static void
 close_fd_adapter(struct gfp_xdr *client, void *closure, gfarm_int32_t fd)
 {
@@ -3706,6 +3854,54 @@ close_all_fd(struct gfp_xdr *client)
 {
 	file_table_for_each(close_fd_adapter,
 	    client, "closing all descriptor");
+}
+
+static void
+close_delayed_retry_adapter(struct gfp_xdr *client, void *closure,
+	gfarm_int32_t fd)
+{
+	struct file_entry *fe = file_table_entry_any(fd);
+
+	if (fe != NULL && (fe->flags & FILE_FLAG_CLOSE_DELAYED) != 0)
+		(void)close_fd_somehow_common(client, fd, 0, 1, closure);
+}
+
+static void
+close_delayed_retry(struct gfp_xdr *client)
+{
+	int max_interval = gfarm_spool_server_read_only_retry_interval;
+
+	file_table_for_each(close_delayed_retry_adapter,
+	    client, "delayed close");
+	if (close_delayed_count == 0)
+		return;
+	if (close_delayed_interval < max_interval) {
+		close_delayed_interval *= 2;
+		if (close_delayed_interval > max_interval)
+			close_delayed_interval = max_interval;
+	}
+	if (close_delayed_interval < 1)
+		close_delayed_interval = 1;
+	close_delayed_schedule();
+}
+
+/* milliseconds until close_delayed_retry(), -1 if no delayed close */
+static int
+close_delayed_wait_msec(void)
+{
+	struct timespec now;
+	long long msec;
+
+	if (close_delayed_count == 0)
+		return (-1);
+	gfarm_gettime(&now);
+	msec = (long long)(close_delayed_next.tv_sec - now.tv_sec) * 1000 +
+	    (close_delayed_next.tv_nsec - now.tv_nsec) / 1000000;
+	if (msec < 0)
+		return (0);
+	if (msec > (long long)close_delayed_interval * 1000) /* clock step */
+		msec = (long long)close_delayed_interval * 1000;
+	return (msec);
 }
 
 /*
@@ -3770,7 +3966,7 @@ close_fd_adapter_for_process_reset(struct gfp_xdr *client,
 	void *closure, gfarm_int32_t fd)
 {
 	int *failedoverp = closure;
-	struct file_entry *fe = file_table_entry(fd);
+	struct file_entry *fe = file_table_entry_any(fd);
 	gfarm_ino_t ino = fe != NULL ? fe->ino : 0;
 	int written = fe != NULL && (fe->flags & FILE_FLAG_WRITTEN) != 0;
 	gfarm_error_t e = close_fd_somehow(client, fd, 0,
@@ -3805,7 +4001,7 @@ gfs_server_close(struct gfp_xdr *client)
 	static const char diag[] = "GFS_PROTO_CLOSE";
 
 	gfs_server_get_request(client, diag, "i", &fd);
-	e = close_fd_somehow(client, fd, 0, diag);
+	e = close_fd_somehow_or_delay(client, fd, 0, diag);
 	if (debug_mode && e != GFARM_ERR_NO_ERROR)
 		gflog_debug(GFARM_MSG_1005828, "%s: pid=%lld fd=%d: %s",
 		    diag, (long long)current_pid, fd, gfarm_error_string(e));
@@ -3820,7 +4016,7 @@ gfs_server_close_write(struct gfp_xdr *client)
 	static const char diag[] = "GFS_PROTO_CLOSE_WRITE";
 
 	gfs_server_get_request(client, diag, "ii", &fd, &flags);
-	e = close_fd_somehow(client, fd, flags, diag);
+	e = close_fd_somehow_or_delay(client, fd, flags, diag);
 	gfs_server_put_reply(client, diag, e, "");
 }
 
@@ -6338,14 +6534,16 @@ fd_is_ready(int fd, const char *diag)
 /*
  * input value:
  *  fd2 may be -1, in that case, it's ignored;
+ *  timeout_msec may be -1, in that case, it waits forever;
  * return value:
- *  0: EINTR or EAGAIN
+ *  0: EINTR, EAGAIN, or timeout
  *  bit0 is set: fd0 is ready
  *  bit1 is set: fd1 is ready
  *  bit2 is set: fd2 is ready
  */
-int
-wait_3fds(int fd0, int fd1, int fd2, const char *diag)
+static int
+wait_3fds_timeout(int fd0, int fd1, int fd2, int timeout_msec,
+	const char *diag)
 {
 	int nfound, rv = 0;
 #ifdef HAVE_POLL
@@ -6363,7 +6561,9 @@ wait_3fds(int fd0, int fd1, int fd2, const char *diag)
 	} else {
 		nfds = GFARM_ARRAY_LENGTH(fds) - 1;
 	}
-	nfound = poll(fds, nfds, INFTIM);
+	nfound = poll(fds, nfds, timeout_msec < 0 ? INFTIM : timeout_msec);
+	if (nfound == 0 && timeout_msec >= 0)
+		return (0);
 	if (nfound == 0)
 		fatal(GFARM_MSG_1004156,
 		    "unexpected poll in wait_3fds()");
@@ -6382,6 +6582,7 @@ wait_3fds(int fd0, int fd1, int fd2, const char *diag)
 #else /* !HAVE_POLL */
 	fd_set fds;
 	int max_fd;
+	struct timeval tv;
 
 	max_fd = fd0;
 	if (fd1 > max_fd)
@@ -6396,7 +6597,14 @@ wait_3fds(int fd0, int fd1, int fd2, const char *diag)
 	FD_SET(fd1, &fds);
 	if (fd2 != -1)
 		FD_SET(fd2, &fds);
-	nfound = select(max_fd + 1, &fds, NULL, NULL, NULL);
+	if (timeout_msec >= 0) {
+		tv.tv_sec = timeout_msec / 1000;
+		tv.tv_usec = (timeout_msec % 1000) * 1000;
+	}
+	nfound = select(max_fd + 1, &fds, NULL, NULL,
+	    timeout_msec >= 0 ? &tv : NULL);
+	if (nfound == 0 && timeout_msec >= 0)
+		return (0);
 	if (nfound == 0)
 		fatal(GFARM_MSG_1004159, "unexpected select in wait_3fds()");
 	if (nfound == -1) {
@@ -6422,9 +6630,37 @@ wait_3fds(int fd0, int fd1, int fd2, const char *diag)
  *  bit1 is set: fd1 is ready
  */
 int
+wait_3fds(int fd0, int fd1, int fd2, const char *diag)
+{
+	return (wait_3fds_timeout(fd0, fd1, fd2, -1, diag));
+}
+
+int
 wait_2fds(int fd0, int fd1, const char *diag)
 {
 	return (wait_3fds(fd0, fd1, -1, diag));
+}
+
+/* wait for a request of the client, and retry delayed closes meanwhile */
+static void
+wait_client_request(struct gfp_xdr *client, const char *diag)
+{
+	int rv, msec;
+
+	for (;;) {
+		if ((msec = close_delayed_wait_msec()) == 0) {
+			close_delayed_retry(client);
+			continue;
+		}
+		rv = wait_3fds_timeout(gfp_xdr_fd(client),
+		    failover_notify_recv_fd, -1, msec, diag);
+		if ((rv & 2) != 0) {
+			failover_notified(debug_mode, diag);
+			reconnect_gfm_server_for_failover("failover signal");
+		}
+		if ((rv & 1) != 0)
+			break;
+	}
 }
 
 void
@@ -6537,8 +6773,7 @@ server(int client_fd, char *client_name, struct sockaddr *client_addr)
 	}
 
 	for (;;) {
-		wait_fd_with_failover_pipe(
-		    gfp_xdr_fd(client), "gfsd-for-client");
+		wait_client_request(client, "gfsd-for-client");
 		e = gfp_xdr_recv_notimeout(client, 0, &eof, "i", &request);
 		if (e != GFARM_ERR_NO_ERROR) {
 			conn_fatal(GFARM_MSG_1000557, "request number: %s",

@@ -55,6 +55,7 @@ struct gfs_file {
 #define GFS_FILE_MODE_DIGEST_CALC	0x02000000 /* keep updating md_ctx */
 #define GFS_FILE_MODE_DIGEST_AVAIL	0x04000000 /* metadata has cksum */
 #define GFS_FILE_MODE_DIGEST_FINISH	0x08000000 /* EVP_DigestFinal() done */
+#define GFS_FILE_MODE_CLOSE_DELAYED	0x10000000 /* see view_section_close */
 #define GFS_FILE_MODE_BUFFER_DIRTY	0x40000000
 #define GFS_FILE_MODE_MODIFIED		0x80000000
 

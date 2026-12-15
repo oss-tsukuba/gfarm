@@ -645,6 +645,8 @@ close_dst_fp:
 terminate:
 	gfpconcat_gfarm_terminate(opt);
 
+	if (e == GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY)
+		return (GFPCONCAT_EXIT_CLOSE_DELAYED);
 	return (e == GFARM_ERR_NO_ERROR ? 0 : 1);
 }
 
@@ -656,7 +658,7 @@ static int
 gfpconcat_para_copy_parts(struct gfpconcat_option *opt)
 {
 	int i, n_procs = opt->n_para;
-	int n_error = 0;
+	int n_error = 0, n_close_delayed = 0;
 	struct gfpconcat_proc *procs;
 
 	assert(opt->gfarm_initialized == 0);
@@ -709,6 +711,11 @@ gfpconcat_para_copy_parts(struct gfpconcat_option *opt)
 			continue;
 		}
 		rv = WEXITSTATUS(wstatus);
+		if (rv == GFPCONCAT_EXIT_CLOSE_DELAYED) {
+			/* the child already reported it */
+			n_close_delayed += 1;
+			continue;
+		}
 		if (rv != 0) {
 			gfmsg_error("child_id[%d/%d] exit status: %d",
 				    i + 1, opt->n_para, rv);
@@ -718,7 +725,9 @@ gfpconcat_para_copy_parts(struct gfpconcat_option *opt)
 	}
 	free(procs);
 
-	return (n_error > 0 ? 1 : 0);
+	if (n_error > 0)
+		return (1);
+	return (n_close_delayed > 0 ? GFPCONCAT_EXIT_CLOSE_DELAYED : 0);
 }
 
 struct gfpconcat_read_proc {
@@ -1144,7 +1153,11 @@ gfpconcat_main(struct gfpconcat_option *opt)
 
 	if (opt->total_size <= 0) {
 		e = gfpconcat_create_empty_file(opt->tmp_url, opt->mode);
-		if (e != GFARM_ERR_NO_ERROR) {
+		if (e == GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY) {
+			gfmsg_error_e(e, "cannot create empty file: %s",
+			    gfurl_url(opt->tmp_url));
+			rv = GFPCONCAT_EXIT_CLOSE_DELAYED;
+		} else if (e != GFARM_ERR_NO_ERROR) {
 			gfmsg_error_e(e, "cannot create empty file: %s",
 			    gfurl_url(opt->tmp_url));
 			rv = 1;
@@ -1193,6 +1206,19 @@ copied:
 
 	if (gfurl_is_gfarm(opt->tmp_url)) {
 		gfpconcat_gfarm_initialize(opt);
+	}
+	if (rv == GFPCONCAT_EXIT_CLOSE_DELAYED) {
+		/*
+		 * what was written to the temporary file is usually
+		 * reflected after the read-only mode is disabled, but it
+		 * cannot be renamed (nor removed) in the read-only mode.
+		 */
+		gfmsg_error("%s is not updated, because the close of the "
+		    "temporary file %s is delayed until read-only mode is "
+		    "disabled. run %s again after that",
+		    gfurl_url(opt->out_url), gfurl_url(opt->tmp_url),
+		    opt->program_name);
+		goto end;
 	}
 	if (rv != 0) { /* failed */
 		gfmsg_debug("unlink: %s", gfurl_url(opt->tmp_url));

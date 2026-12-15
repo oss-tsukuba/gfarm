@@ -34,6 +34,13 @@
 #define RETRY_MAX        3
 #define RETRY_SLEEP_TIME 1 /* second */
 
+/*
+ * the exit status of gfcp when the close of the temporary file is delayed
+ * by the read-only mode of gfmd.
+ * the same as GFPCONCAT_EXIT_CLOSE_DELAYED in gfpconcat/gfpconcat.h
+ */
+#define GFCP_EXIT_CLOSE_DELAYED	2
+
 static char no_host[] = "";
 
 static mode_t mask;
@@ -704,6 +711,14 @@ pfunc_copy_by_gfcp(gfarm_pfunc_t *handle,
 	}
 
 	retv = gfarm_cmd_exec(gfcp_args, NULL, NULL, 0, 1);
+	if (retv == GFCP_EXIT_CLOSE_DELAYED) {
+		/* gfcp reported it. retrying fails in the read-only mode */
+		fprintf(stderr, "ERROR: copy failed: gfcp(%s, %s): "
+		    "close delayed until read-only mode is disabled\n",
+		    src_url, dst_url);
+		result = PFUNC_RESULT_NG_NOT_RETRY;
+		goto end;
+	}
 	if (retv != 0) {
 		fprintf(stderr, "ERROR: copy failed: gfcp(%s, %s)\n",
 		    src_url, dst_url);
@@ -889,7 +904,22 @@ close:
 		}
 	}
 	e = pfunc_close(&dst_fp);
-	if (e != GFARM_ERR_NO_ERROR) {
+	if (e == GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY) {
+		/*
+		 * what was written to tmp_url is usually reflected after
+		 * the read-only mode is disabled, but tmp_url cannot be
+		 * renamed (nor removed) in the read-only mode, and
+		 * retrying fails as well.  tmp_url is not removed.
+		 * it has to be removed before running again with -e,
+		 * which skips the file if tmp_url exists.
+		 */
+		fprintf(stderr, "ERROR: copy failed: close(%s): %s. "
+		    "%s is not updated. remove %s and run again after "
+		    "read-only mode is disabled\n", tmp_url,
+		    gfarm_error_string(e), dst_url, tmp_url);
+		result = PFUNC_RESULT_NG_NOT_RETRY;
+		goto end;
+	} else if (e != GFARM_ERR_NO_ERROR) {
 		fprintf(stderr, "ERROR: copy failed: close(%s): %s\n",
 			tmp_url, gfarm_error_string(e));
 		result = PFUNC_RESULT_NG;

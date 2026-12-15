@@ -34,6 +34,13 @@ struct gfpconcat_option {
 	int gfarm_initialized;
 };
 
+/*
+ * the exit status of gfpconcat_main() (gfpconcat and gfcp) when the close of
+ * the temporary file is delayed by the read-only mode of gfmd.
+ * gfpcopy (gfprep/gfarm_pfunc.c) checks this value of gfcp.
+ */
+#define GFPCONCAT_EXIT_CLOSE_DELAYED	2
+
 void gfpconcat_init(int, char **, char *,
 	void gfpconcat_usage(int, struct gfpconcat_option *),
 	void (*getopt_func)(int, char **, struct gfpconcat_option *),

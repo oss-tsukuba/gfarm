@@ -10,6 +10,9 @@ read_only.sh	gfmd becomes read_only during the generation update at
 read_only_abort.sh
 		the gfsd process for the client dies before the close
 		in read_only mode
+read_only_close.sh
+		a client closes a written file in read_only mode,
+		and the gfsd completes the close after that (#1406)
 
 Requirements:
 - two or more file system nodes
@@ -22,8 +25,8 @@ Requirements:
   since gfsd_abort.sh, read_only.sh and read_only_abort.sh kill the newest
   gfsd process for a client
 - gdb for read_only.sh
-- read_only.sh and read_only_abort.sh make the whole file system
-  read-only for a while (gfstatus -Mm "read_only enable")
+- read_only.sh, read_only_abort.sh and read_only_close.sh make the whole
+  file system read-only for a while (gfstatus -Mm "read_only enable")
 
 How to run:
 1. copy example-config.sh to config.sh in this directory, and edit it
@@ -37,4 +40,5 @@ How to run:
 	$ sh $srcdir/regress/manual/server/gfsd/write_close_fail/client_abort.sh
 	$ sh $srcdir/regress/manual/server/gfsd/write_close_fail/read_only.sh
 	$ sh $srcdir/regress/manual/server/gfsd/write_close_fail/read_only_abort.sh
+	$ sh $srcdir/regress/manual/server/gfsd/write_close_fail/read_only_close.sh
    the exit status is 0, if the test passes.
