@@ -2028,6 +2028,16 @@ replica_check_init(void)
 		return;
 	/* initial target: wait for startup of gfsd hosts */
 	replica_check_targets_add(gfarm_metadb_heartbeat_interval);
+	/*
+	 * the hosts which are down at the startup are regarded as up until
+	 * replica_check_host_down_thresh passes, see host_is_up_with_grace().
+	 * check again then, since replica_check_start_host_down() is not
+	 * called for them.
+	 */
+	if (gfarm_replica_check_host_down_thresh >
+	    gfarm_metadb_heartbeat_interval)
+		replica_check_targets_add(
+		    gfarm_replica_check_host_down_thresh);
 
 	if ((e = create_detached_thread(replica_check_thread, NULL))
 	    != GFARM_ERR_NO_ERROR)

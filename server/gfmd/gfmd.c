@@ -1453,6 +1453,9 @@ transform_to_master(void)
 
 	mdhost_set_self_as_master();
 
+	/* the grace of the hosts which are down starts now */
+	host_transformed_to_master();
+
 	/* this must be after db_journal_wait_for_apply_thread() */
 	dead_file_copy_init_load();
 

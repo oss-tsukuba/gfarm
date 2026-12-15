@@ -47,6 +47,13 @@ Bug fix
   specified by -h fails, e.g. with "file migrated" when the file is
   being written by another client on another host.  Only a file
   created by gfreg is removed [#1409]
+* gfmd - after a failover, replicas are created at once for the files
+  on the hosts which have not reconnected yet, if the new master was
+  running as a slave longer than replica_check_host_down_thresh.  The
+  hosts are regarded as disconnected at the failover [#1414]
+* gfmd - the replicas on a host which is down when gfmd is restarted
+  or becomes the master are not complemented when
+  replica_check_host_down_thresh passes [#1414]
 
 Release note for Gfarm 2.8.13
 =============================
