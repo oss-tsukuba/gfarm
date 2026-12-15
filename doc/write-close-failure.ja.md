@@ -223,6 +223,58 @@ gfmd がフェイルオーバーした場合、`gfstatus -Mm` で設定した読
 
 - **gfsd を停止・再起動した場合。** gfsd は、書き込みで開いたファイルがある間は終了を待ちます（以前からの動作です）。遅延中のクローズも同じで、`systemctl stop gfsd` は解除まで、または systemd の `TimeoutSec`（300 秒）まで待ちます。その時点で強制終了されると、クローズは完了しません。結果はケース 5 と同じです。複製が 2 つ以上あれば前の内容に戻り、書き込んだ内容は gfsd の再起動時に `/lost+found` に移ります。複製が 1 つならば、解除後に書き込んだ内容で確定します。
 
+### 10. 書き込み中に gfmd が再起動・フェイルオーバーした
+
+これも書き込んだ内容が失われる場面ではありませんが、関連する動作としてまとめます。
+
+どのホストがファイルを書き込み中かは、以前は gfmd のメモリにだけありました。新しいマスターは書き込み中と知らないので、同じファイルの別の書き込みを他のホストに割り当てたり、書き込み中の複製を複製作成の元にしたり削除したりしました。その結果、先の書き込みのクローズが `conflict detected` や `[1004023]` で失敗し、内容が `/lost+found` に移ることがありました。
+
+Gfarm 2.8.14 以降の gfmd は、gfsd が書き込みで開いたとき、書き込みホストと数をメタデータ（利用者には見えない拡張属性 `gfarm.writing_host`）に記録します。マスターになった gfmd（昇格、起動のどちらも）は記録から書き込み中の状態を引き継ぎ、次のログを出します。
+
+```
+gfmd <notice> the writers of N file(s) are recovered
+```
+
+引き継いだ書き込みは、通常の書き込みと同じに扱われます。
+
+- 同じファイルの別の書き込みは、同じホストに割り当てられます。別のホストを指定した書き込みは `file migrated` で失敗します。
+- 書き込みが終わるまで、複製の作成と削除は行われません。
+- 書き込みホストの gfsd がクローズすると解除され、通常どおり世代が更新されます。
+
+Gfarm 2.8.14 以降の gfsd は、新しいマスターに接続し直したとき、書き込みで開いているファイルを知らせます。
+
+```
+gfsd <info> failover signal: inode I:G: claimed as write-opened
+```
+
+知らせた gfsd のプロセスがクローズせずに終了した場合は、ケース 5 と同じ処理（放棄、または複製が 1 つなら問い合わせ）になります。
+
+```
+gfmd <notice> inode I:G: gfsd on HOST exited without closing the file which was opened for writing before this gfmd became the master
+```
+
+引き継いだ書き込みに対応する gfsd のプロセスが見つからない場合も、ケース 5 と同じ処理になります。理由はログの末尾に出ます。
+
+```
+gfmd <notice> inode I:G: N recovered writer(s) on HOST are abandoned, since REASON
+```
+
+| REASON | 場面 | 時期 |
+| --- | --- | --- |
+| `the host is disconnected` | gfsd が知らせる前に、書き込みホストとの接続が切れた（Gfarm 2.8.13 以前の gfsd は知らせないので、接続が切れると常にこうなる） | 10 秒以内 |
+| `the host is not connected` | 書き込みホストが新しいマスターに接続しない | マスターになってから `metadb_server_heartbeat_interval` の 2 倍（既定 360 秒）後 |
+| `the gfsd does not claim them` | 書き込みホストは接続したが、どのプロセスも知らせてこない（gfmd の停止中に gfsd のプロセスが終了した、記録が古い、など） | 同上 |
+
+それまでの間、そのファイルの書き込みは記録されたホストに限られます。放棄のあとに gfsd のプロセスがクローズしてきた場合、ファイルがその間に変更されていなければ、複製は有効に戻ります。
+
+注意点:
+
+- 既存のファイルを書き込みで開くたびに、メタデータの更新が 1 回増えます。新規作成、読み出し、書き込みなしのオープンには影響しません。
+- Gfarm 2.8.14 以降の gfsd は、Gfarm 2.8.13 以前の gfmd に接続できません。gfmd を先に更新してください。
+- Gfarm 2.8.13 以前の gfmd がマスターになった場合は、引き継ぎません（以前の動作）。記録も更新されないので、あとで 2.8.14 以降の gfmd がマスターになると、古い記録から引き継ぐことがあります。その場合は上の表の 3 行目で解除されます（2.8.13 以前の gfsd のホストでは、gfsd を再起動するまで解除されません）。
+- 旧マスターが成功を返した更新が新しいマスターに届いていない場合（同期スレーブの時間切れ、非同期スレーブの昇格）は、記録も失われ、以前と同じ動作になります。
+- gfmd を通常の手順で停止すると、オープン中に削除されたファイルは停止時に削除されます（以前からの動作）。そのファイルに書き込んでいたプロセスのクローズは失敗し、内容は `/lost+found` に移ります。
+
 ## ログメッセージ一覧
 
 管理者の対応が必要なものは warning 以上、不要なものは notice 以下で出ます。復旧の作業が必要なのは、`lost all replicas` が出続ける場合と、`the file has no replica` が出た場合です。`has not been confirmed for T seconds` が出た場合は、保留が解決していないので原因を取り除きます。
@@ -271,6 +323,10 @@ gfmd がフェイルオーバーした場合、`gfstatus -Mm` で設定した読
 | gfmd warning [1004010] | `gfsd connection is lost during GFM_PROTO_FHCLOSE_WRITE: inode I:G may be lost.` | 同上（再接続後のクローズの場合） |
 | gfmd warning [1003484] | `inode I:G on host HOST, fd N: new generation rename: ...` | gfsd が名前の変更に失敗したと報告した |
 | gfmd warning [1004354] | `gfsd on USER@HOST exited without closing write-opened file ... might be modified, run gfspooldigest` | gfsd がクローズせず終了したが、複製を無効にできず、gfsd にも問い合わせない（別の書き込みがある、など） |
+| gfmd notice | `the writers of N file(s) are recovered` | マスターになった gfmd が、書き込み中の状態を引き継いだ（ケース 10） |
+| gfmd notice | `inode I:G: N recovered writer(s) on HOST are abandoned, since REASON` | 引き継いだ書き込みを、クローズされないまま解除した（ケース 10） |
+| gfmd notice | `inode I:G: gfsd on HOST exited without closing the file which was opened for writing before this gfmd became the master` | 同上（gfsd のプロセスが終了した） |
+| gfsd info | `inode I:G: claimed as write-opened` | gfsd が、書き込みで開いているファイルを新しいマスターに知らせた（ケース 10） |
 | gfmd err [1004023] | `inode I:G modification on HOST is lost during gfmd failover, current generation G2` | フェイルオーバー後、古い世代への書き込みのクローズが届いた。その書き込みは反映されない |
 | gfmd err [1003624] | `replica_check: I:G:USER: lost all replicas` | 有効な複製が 1 つもない。解決するまで繰り返し出る |
 | gfmd warning [1003485] | `inode I:G on HOST: invalid metadata deleted` | gfsd が「複製の実体がない」と報告し、gfmd が複製の登録を外した |

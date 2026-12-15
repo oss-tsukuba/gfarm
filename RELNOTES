@@ -15,6 +15,19 @@ Update note
   gfarm2fs cannot return the error to close(2), it is only logged
   [#1406]
 
+* gfmd, gfsd - gfsd of this version cannot connect to gfmd of
+  Gfarm 2.8.13 or older, since the protocol version of gfsd is
+  changed.  gfmd logs "unsupported protocol version 5, the gfsd is
+  newer than this gfmd, gfmd must be updated", and gfsd exits.
+  Update all gfmd before gfsd.  gfsd of Gfarm 2.8.13 or older can be
+  used with gfmd of this version
+* gfmd - opening an existing file for writing costs one more
+  transaction of the metadata, since the host which writes the file
+  is recorded.  For example, an open, a write and a close of an
+  existing file took 27 msec instead of 17 msec in a test environment
+  with a synchronous slave gfmd.  A creation of a file, a read, and
+  an open without a write are not affected
+
 Updated feature
 * gfsd, libgfarm - the close of a written file in read_only mode of
   gfmd does not wait until the read_only mode is disabled.  The client
@@ -38,6 +51,16 @@ Updated feature
   [#1406]
 
 Bug fix
+* gfmd, gfsd - what was written is lost by a conflict, i.e. moved to
+  /lost+found with "conflict detected" or "modification ... is lost
+  during gfmd failover", when gfmd fails over or is restarted while a
+  file is being written, and the file is updated on another host
+  before the close.  The new master did not know the host which was
+  writing the file, and scheduled another host, or replicated or
+  removed the replica.  The host is recorded in the metadata now, and
+  the gfmd which becomes the master takes over the writers.  gfsd
+  tells the new master which files it is still writing, so that the
+  writers are released if the gfsd process exits without closing them
 * gfsd - the close of a file opened for reading waits until the
   read_only mode of gfmd is disabled, and the client may time out, when
   the whole file without a checksum is read.  The checksum calculated by
