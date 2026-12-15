@@ -26,6 +26,9 @@ Updated feature
   in the read_only mode.  gfpcopy does not retry the copy, and gfcp
   and gfpconcat exit with 2.  Remove the temporary file and run again
   after the read_only mode is disabled [#1406]
+* gfreg - when the close is delayed by the read_only mode, gfreg exits
+  with 1, and tells to check the file or run again after the read_only
+  mode is disabled [#1406]
 * gfsd - spool_server_read_only_retry_interval is the maximum interval
   to retry the close of a written file in read_only mode.  gfsd retries
   it 1 second later first, and doubles the interval up to this value,

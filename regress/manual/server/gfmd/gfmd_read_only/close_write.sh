@@ -3,7 +3,9 @@
 . ./regress.conf
 
 SLEEP_TIME=3
-SLEEP_TIME_FOR_GFSD_RETRY=60 # ospool_server_read_only_retry_interval
+# > spool_server_read_only_retry_interval (the maximum interval to retry
+# the close in read_only mode, 10 seconds by default since 2.8.14)
+SLEEP_TIME_FOR_GFSD_RETRY=60
 gfs_pio_test=`dirname $testbin`		# regress/manual/server/gfmd
 gfs_pio_test=`dirname $gfs_pio_test`	# regress/manual/server
 gfs_pio_test=`dirname $gfs_pio_test`	# regress/manual
