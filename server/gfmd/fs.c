@@ -3768,6 +3768,13 @@ fhclose_write(struct peer *peer, struct host *spool_host,
 			    peer, cookie, NULL, NULL);
 		}
 	}
+	/*
+	 * the writer which this gfmd recovered at the failover closes the
+	 * file.  do not use `inode' after this, since it may be removed.
+	 */
+	if (e != GFARM_ERR_STALE_FILE_HANDLE)
+		(void)inode_recovered_writer_release(inode, spool_host, peer,
+		    diag);
 	if (transaction)
 		db_end(diag);
 
@@ -5855,6 +5862,53 @@ gfm_server_replica_create_file_in_lost_found(struct peer *peer,
 
 	return (gfm_server_put_reply(peer, diag, e_rpc, "ll",
 	    inum_new, gen_new));
+}
+
+/*
+ * a gfsd process reconnected to this gfmd after a failover, and
+ * it is still opening the file for writing.
+ * the generation is that at the open, the file may have been changed
+ * by another descriptor on the same host since then.
+ */
+gfarm_error_t
+gfm_server_write_open_claim(struct peer *peer, int from_client, int skip)
+{
+	gfarm_error_t e;
+	struct host *spool_host;
+	gfarm_ino_t inum;
+	gfarm_uint64_t igen;
+	struct inode *inode;
+	static const char diag[] = "GFM_PROTO_WRITE_OPEN_CLAIM";
+
+	e = gfm_server_get_request(peer, diag, "ll", &inum, &igen);
+	if (e != GFARM_ERR_NO_ERROR) {
+		gflog_debug(GFARM_MSG_UNFIXED, "%s request failed: %s",
+		    diag, gfarm_error_string(e));
+		return (e);
+	}
+	if (skip)
+		return (GFARM_ERR_NO_ERROR);
+	giant_lock();
+
+	if (from_client) { /* from gfsd only */
+		gflog_debug(GFARM_MSG_UNFIXED, "%s: from client", diag);
+		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
+	} else if ((spool_host = peer_get_host(peer)) == NULL) {
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s: peer_get_host() failed", diag);
+		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
+	} else if ((inode = inode_lookup(inum)) == NULL) {
+		e = GFARM_ERR_NO_SUCH_OBJECT;
+	} else
+		e = inode_recovered_writer_claim(inode, spool_host, peer);
+	if (e != GFARM_ERR_NO_ERROR)
+		gflog_info(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld:%lld on %s: not claimed: %s", diag,
+		    (long long)inum, (long long)igen,
+		    peer_get_hostname(peer), gfarm_error_string(e));
+
+	giant_unlock();
+	return (gfm_server_put_reply(peer, diag, e, ""));
 }
 
 gfarm_error_t

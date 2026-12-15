@@ -1058,7 +1058,7 @@ process_reopen_file(struct process *process,
 	fo->u.f.spool_host = spool_host;
 	fo->flag &= ~GFARM_FILE_TRUNC_PENDING; /*spool_host will truncate it*/
 	if ((accmode_to_op(fo->flag) & GFS_W_OK) != 0)
-		inode_add_ref_spool_writers(fo->inode);
+		inode_add_ref_spool_writers(fo->inode, spool_host);
 	*inump = inode_get_number(fo->inode);
 	*genp = inode_get_gen(fo->inode);
 	*modep = inode_get_mode(fo->inode);

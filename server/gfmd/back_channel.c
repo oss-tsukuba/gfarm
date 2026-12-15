@@ -1109,7 +1109,7 @@ gfm_server_switch_back_channel_common(struct peer *peer, int from_client,
 		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 	} else if (is_async ? (
 	    version <  GFS_PROTOCOL_VERSION_V2_4 ||
-	    version >  GFS_PROTOCOL_VERSION_V2_7_13) :
+	    version >  GFS_PROTOCOL_VERSION) :
 	    version != GFS_PROTOCOL_VERSION_V2_3) {
 		e = GFARM_ERR_PROTOCOL_NOT_SUPPORTED;
 		gflog_warning(GFARM_MSG_1004037,

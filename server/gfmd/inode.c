@@ -5,6 +5,7 @@
 #include <assert.h>
 #include <string.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <stdio.h> /* sprintf */
 #include <ctype.h>
 #include <time.h>
@@ -20,6 +21,7 @@
 
 #include "gflog_reduced.h"
 #include "gfutil.h"
+#include "hash.h"
 #include "nanosec.h"
 #include "thrsubr.h"
 
@@ -176,6 +178,21 @@ struct inode_activity {
 			struct gfarm_timespec last_update;
 			int writers, spool_writers;
 			int replication_pending;
+			/*
+			 * the writers recovered from the record, they are
+			 * included in writers and spool_writers,
+			 * see inode_recovered_writers_activate()
+			 */
+			struct host *recovered_host;
+			int recovered_writers;
+			/*
+			 * the recovered writers which are claimed by
+			 * the gfsd processes, i.e. bound to the peers,
+			 * see inode_recovered_writer_claim()
+			 */
+			int recovered_claimed;
+			/* the number of the replicas at the recovery */
+			int recovered_desired_number;
 
 			struct inode_replicating_state *rstate;
 		} f;
@@ -686,11 +703,16 @@ inode_xattrs_init(struct inode *inode)
 	xattrs_init(&inode->i_xmlattrs);
 }
 
+/* see the comment about xattr_writing_host */
+static struct gfarm_hash_table *writing_record_set;
+static void inum_set_remove(struct gfarm_hash_table *, gfarm_ino_t);
+
 void
 inode_xattrs_clear(struct inode *inode)
 {
 	xattrs_free_entries(&inode->i_xattrs);
 	xattrs_free_entries(&inode->i_xmlattrs);
+	inum_set_remove(writing_record_set, inode->i_number);
 }
 
 static void
@@ -753,6 +775,10 @@ inode_activity_alloc(struct dirset *tdirset)
 	ia->u.f.writers = 0;
 	ia->u.f.spool_writers = 0;
 	ia->u.f.replication_pending = 0;
+	ia->u.f.recovered_host = NULL;
+	ia->u.f.recovered_writers = 0;
+	ia->u.f.recovered_claimed = 0;
+	ia->u.f.recovered_desired_number = 0;
 
 	ia->u.f.event_waiters = NULL;
 	ia->u.f.event_source = NULL;
@@ -805,6 +831,7 @@ inode_activity_free_try(struct inode *inode)
 
 	if (ia->openings.opening_next == &ia->openings &&
 	    ia->u.f.event_type == EVENT_NONE &&
+	    ia->u.f.recovered_writers == 0 &&
 	    ia->u.f.rstate == NULL) {
 		/* sanity check */
 		if (ia->u.f.writers != 0 || ia->u.f.spool_writers != 0) {
@@ -2774,8 +2801,11 @@ inode_del_ref_writers(struct inode *inode)
 	}
 }
 
+static void inode_writing_record_update(struct inode *, struct host *);
+static struct xattr_entry *xattr_find(struct xattrs *, const char *);
+
 void
-inode_add_ref_spool_writers(struct inode *inode)
+inode_add_ref_spool_writers(struct inode *inode, struct host *spool_host)
 {
 	struct inode_activity *ia = inode->u.c.activity;
 
@@ -2794,6 +2824,7 @@ inode_add_ref_spool_writers(struct inode *inode)
 	}
 
 	++ia->u.f.spool_writers;
+	inode_writing_record_update(inode, spool_host);
 }
 
 void
@@ -2815,6 +2846,598 @@ inode_del_ref_spool_writers(struct inode *inode)
 		    ia->u.f.writers, ia->u.f.spool_writers);
 		gfarm_log_backtrace_symbols();
 	}
+	inode_writing_record_update(inode, NULL);
+}
+
+/*
+ * the record of the host which is writing a file.
+ *
+ * which host is writing a file is known only by the file_openings in the
+ * memory of the master gfmd, and a new master does not know it after a
+ * failover or a restart.  the new master then schedules another host to
+ * write the file, or replicates or removes the replica which is being
+ * written, and what was written is lost by a conflict.
+ *
+ * the number of the writers on the host (spool_writers) is recorded in
+ * an extended attribute of the file, i.e. in the journal and the backend DB,
+ * as "<number> <hostname>".  a gfmd which becomes the master recovers
+ * the writers from the records, see inode_recovered_writers_activate().
+ * the recovered writers are not file_openings, they are released by
+ * GFM_PROTO_FHCLOSE_WRITE from the host, or when the host is disconnected.
+ */
+static const char xattr_writing_host[] = GFARM_EA_PREFIX "writing_host";
+
+/*
+ * sets of inode numbers:
+ * the files which may have the record, i.e. a superset of them,
+ * and the files whose record could not be updated in read_only mode.
+ * these are to avoid scanning all the inodes at a failover.
+ */
+#define WRITING_RECORD_SET_SIZE	3079	/* prime */
+static struct gfarm_hash_table *writing_record_set = NULL;
+static struct gfarm_hash_table *writing_record_dirty_set = NULL;
+
+static void
+inum_set_add(struct gfarm_hash_table **setp, gfarm_ino_t inum)
+{
+	int created;
+
+	if (*setp == NULL)
+		*setp = gfarm_hash_table_alloc(WRITING_RECORD_SET_SIZE,
+		    gfarm_hash_default, gfarm_hash_key_equal_default);
+	if (*setp == NULL ||
+	    gfarm_hash_enter(*setp, &inum, sizeof(inum), 0, &created) == NULL)
+		gflog_error(GFARM_MSG_UNFIXED, "inode %lld: no memory "
+		    "to remember the record of the writing host",
+		    (long long)inum);
+}
+
+static void
+inum_set_remove(struct gfarm_hash_table *set, gfarm_ino_t inum)
+{
+	if (set != NULL)
+		(void)gfarm_hash_purge(set, &inum, sizeof(inum));
+}
+
+/* the members may be removed while the result is used */
+static gfarm_ino_t *
+inum_set_to_array(struct gfarm_hash_table *set, size_t *np)
+{
+	struct gfarm_hash_iterator it;
+	gfarm_ino_t *inums;
+	size_t n = 0, i = 0;
+
+	*np = 0;
+	if (set == NULL)
+		return (NULL);
+	for (gfarm_hash_iterator_begin(set, &it);
+	    !gfarm_hash_iterator_is_end(&it); gfarm_hash_iterator_next(&it))
+		n++;
+	if (n == 0)
+		return (NULL);
+	GFARM_MALLOC_ARRAY(inums, n);
+	if (inums == NULL) {
+		gflog_error(GFARM_MSG_UNFIXED, "no memory to handle "
+		    "the records of the writing hosts of %lld files",
+		    (long long)n);
+		return (NULL);
+	}
+	for (gfarm_hash_iterator_begin(set, &it);
+	    !gfarm_hash_iterator_is_end(&it); gfarm_hash_iterator_next(&it))
+		inums[i++] = *(gfarm_ino_t *)gfarm_hash_entry_key(
+		    gfarm_hash_iterator_access(&it));
+	*np = n;
+	return (inums);
+}
+
+static int
+xattr_is_writing_host(int xmlMode, const char *attrname)
+{
+	return (!xmlMode && strcmp(attrname, xattr_writing_host) == 0);
+}
+
+static int
+inode_writing_record_parse(struct inode *inode, int *np, struct host **hostp)
+{
+	struct xattr_entry *entry =
+	    xattr_find(&inode->i_xattrs, xattr_writing_host);
+	char buf[GFARM_HOST_NAME_MAX + 32], *s;
+	long n;
+
+	if (entry == NULL || entry->cached_attrvalue == NULL ||
+	    entry->cached_attrsize <= 0 ||
+	    entry->cached_attrsize >= sizeof(buf))
+		return (0);
+	memcpy(buf, entry->cached_attrvalue, entry->cached_attrsize);
+	buf[entry->cached_attrsize] = '\0';
+	n = strtol(buf, &s, 10);
+	if (s == buf || *s != ' ' || n <= 0 || n > INT_MAX)
+		return (0);
+	*np = n;
+	*hostp = host_lookup(s + 1); /* may be NULL */
+	return (1);
+}
+
+/*
+ * make the record follow spool_writers.
+ * `host' is the writing host, or NULL if the host is unknown, or
+ * spool_writers is 0.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: dbq.mutex
+ * SLEEPS: yes (dbq.mutex)
+ */
+static void
+inode_writing_record_update(struct inode *inode, struct host *host)
+{
+	gfarm_error_t e;
+	struct inode_activity *ia = inode->u.c.activity;
+	struct xattr_entry *entry;
+	int n = ia != NULL ? ia->u.f.spool_writers : 0;
+	char buf[GFARM_HOST_NAME_MAX + 32];
+	size_t size;
+
+	if (!inode_is_file(inode))
+		return;
+	/*
+	 * the files are closed at the shutdown of gfmd, although they are
+	 * still opened by gfsd.  keep the records for the next master.
+	 */
+	if (gfmd_is_terminating())
+		return;
+	entry = xattr_find(&inode->i_xattrs, xattr_writing_host);
+	if (n <= 0 && entry == NULL)
+		return;
+	if (gfarm_read_only_mode()) {
+		/* see inode_writing_record_read_only_disabled() */
+		inum_set_add(&writing_record_dirty_set, inode->i_number);
+		return;
+	}
+	if (n <= 0) {
+		(void)inode_xattr_remove(inode, 0, xattr_writing_host);
+		e = db_xattr_remove(0, inode->i_number, xattr_writing_host);
+	} else {
+		if (host == NULL)
+			host = ia->u.f.recovered_host;
+		if (host == NULL)
+			host = inode_writing_spool_host(inode);
+		if (host == NULL) /* should not happen, leave the record */
+			return;
+		snprintf(buf, sizeof(buf), "%d %s", n, host_name(host));
+		size = strlen(buf);
+		if (entry != NULL && entry->cached_attrvalue != NULL &&
+		    entry->cached_attrsize == size &&
+		    memcmp(entry->cached_attrvalue, buf, size) == 0)
+			return;
+		if (entry != NULL) {
+			e = inode_xattr_modify(inode, 0, xattr_writing_host,
+			    buf, size);
+			if (e == GFARM_ERR_NO_ERROR)
+				e = db_xattr_modify(0, inode->i_number,
+				    (char *)xattr_writing_host, /* UNCONST */
+				    buf, size, NULL);
+		} else {
+			e = inode_xattr_add(inode, 0, xattr_writing_host,
+			    buf, size);
+			if (e == GFARM_ERR_NO_ERROR)
+				e = db_xattr_add(0, inode->i_number,
+				    (char *)xattr_writing_host, /* UNCONST */
+				    buf, size, NULL);
+		}
+	}
+	if (e != GFARM_ERR_NO_ERROR)
+		gflog_error(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
+		    "cannot record the writing host: %s",
+		    (long long)inode->i_number, (long long)inode->i_gen,
+		    gfarm_error_string(e));
+}
+
+/*
+ * read_only mode is disabled: fix the records which could not be updated.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: dbq.mutex
+ * SLEEPS: yes (dbq.mutex)
+ */
+static void
+inode_writing_record_read_only_disabled(void)
+{
+	struct inode *inode;
+	gfarm_ino_t *inums;
+	size_t i, n;
+
+	inums = inum_set_to_array(writing_record_dirty_set, &n);
+	for (i = 0; i < n; i++) {
+		inum_set_remove(writing_record_dirty_set, inums[i]);
+		if ((inode = inode_lookup(inums[i])) != NULL &&
+		    inode_is_file(inode))
+			inode_writing_record_update(inode, NULL);
+	}
+	free(inums);
+}
+
+/* the files which have recovered writers */
+struct inode_recovered_writers {
+	struct inode_recovered_writers *next;
+	gfarm_ino_t inum;
+};
+static struct inode_recovered_writers *recovered_writers_list = NULL;
+static time_t recovered_writers_activated;
+static int recovered_writers_watching = 0;
+
+static void
+inode_recovered_writers_activate_one(struct inode *inode, int *countp)
+{
+	struct inode_activity *ia;
+	struct inode_recovered_writers *r;
+	struct host *host;
+	int n;
+
+	if (!inode_is_file(inode) ||
+	    xattr_find(&inode->i_xattrs, xattr_writing_host) == NULL)
+		return;
+	ia = inode->u.c.activity;
+	/* already activated */
+	if (ia != NULL && ia->u.f.recovered_writers > 0)
+		return;
+	if (!inode_writing_record_parse(inode, &n, &host) || host == NULL ||
+	    !inode_has_replica(inode, host)) {
+		gflog_notice(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
+		    "the record of the writing host is invalid, removed",
+		    (long long)inode->i_number, (long long)inode->i_gen);
+		inode_writing_record_update(inode, NULL);
+		return;
+	}
+	GFARM_MALLOC(r);
+	if (r != NULL)
+		ia = inode_activity_alloc_or_update(&inode->u.c.activity,
+		    inode_get_tdirset(inode));
+	if (r == NULL || ia == NULL) {
+		free(r);
+		gflog_error(GFARM_MSG_UNFIXED, "inode %lld:%lld: no memory "
+		    "to recover the writers on %s",
+		    (long long)inode->i_number, (long long)inode->i_gen,
+		    host_name(host));
+		return;
+	}
+	r->inum = inode->i_number;
+	r->next = recovered_writers_list;
+	recovered_writers_list = r;
+	ia->u.f.recovered_host = host;
+	ia->u.f.recovered_writers = n;
+	ia->u.f.recovered_claimed = 0;
+	ia->u.f.recovered_desired_number =
+	    inode_get_ncopy_with_dead_host(inode);
+	ia->u.f.writers += n;
+	ia->u.f.spool_writers += n;
+	++*countp;
+	gflog_debug(GFARM_MSG_UNFIXED, "inode %lld:%lld: %d writer(s) on %s "
+	    "recovered", (long long)inode->i_number, (long long)inode->i_gen,
+	    n, host_name(host));
+}
+
+static void
+inode_recovered_writers_forget(gfarm_ino_t inum)
+{
+	struct inode_recovered_writers *r, **rp;
+
+	for (rp = &recovered_writers_list; (r = *rp) != NULL; rp = &r->next) {
+		if (r->inum == inum) {
+			*rp = r->next;
+			free(r);
+			return;
+		}
+	}
+}
+
+/*
+ * release `n' recovered writers of the file on `host' (all, if n <= 0).
+ * returns the number of the released writers.
+ * if `abandon', the writers disappeared without closing the file.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_replica_abandon_modified(), inode_remove()
+ * SLEEPS: yes (dbq.mutex)
+ */
+static int
+inode_recovered_writers_release_n(struct inode *inode, struct host *host,
+	int n, int abandon, const char *diag)
+{
+	struct inode_activity *ia = inode->u.c.activity;
+	struct dirset *tdirset;
+
+	if (!inode_is_file(inode) || ia == NULL ||
+	    ia->u.f.recovered_writers <= 0 || ia->u.f.recovered_host != host)
+		return (0);
+	if (n <= 0 || n > ia->u.f.recovered_writers)
+		n = ia->u.f.recovered_writers;
+	ia->u.f.recovered_writers -= n;
+	ia->u.f.writers -= n;
+	ia->u.f.spool_writers -= n;
+	inode_writing_record_update(inode, host);
+	if (ia->u.f.recovered_writers > 0)
+		return (n);
+
+	ia->u.f.recovered_host = NULL;
+	inode_recovered_writers_forget(inode->i_number);
+	/*
+	 * the replica_spec at the open is unknown, keep the number of
+	 * the replicas at least.  if this is a close, that is done by
+	 * inode_new_generation_by_cookie_finish().
+	 */
+	if (ia->u.f.spool_writers == 0 && abandon) {
+		(void)inode_replica_abandon_modified(inode, host,
+		    ia->u.f.recovered_desired_number, NULL, diag);
+		ia->u.f.recovered_desired_number = 0;
+	}
+	if (ia->u.f.writers == 0)
+		dead_file_copy_release_held_at_close(inode->i_number);
+
+	tdirset = inode_get_tdirset(inode);
+	/* inode_activity_free_try() may free tdirset, so we need protection */
+	if (tdirset != TDIRSET_IS_UNKNOWN && tdirset != TDIRSET_IS_NOT_SET)
+		dirset_add_ref(tdirset);
+	if (inode_activity_free_try(inode))
+		inode_remove_try(inode, tdirset);
+	if (tdirset != TDIRSET_IS_UNKNOWN && tdirset != TDIRSET_IS_NOT_SET)
+		dirset_del_ref(tdirset);
+	return (n);
+}
+
+/*
+ * the recovered writers which are claimed by the gfsd processes.
+ *
+ * a gfsd process which reconnected to this gfmd after the failover
+ * tells the files which it is still opening for writing by
+ * GFM_PROTO_WRITE_OPEN_CLAIM.  the recovered writer is bound to the peer
+ * then, and it is handled like a writer of a file_opening:
+ * it is aborted when the peer is disconnected.
+ */
+struct inode_recovered_claim {
+	struct inode_recovered_claim *next;
+	struct peer *peer;
+	gfarm_ino_t inum;
+};
+static struct inode_recovered_claim *recovered_claims = NULL;
+
+/* returns TRUE, if there was a claim */
+static int
+inode_recovered_claim_remove(struct peer *peer, gfarm_ino_t inum)
+{
+	struct inode_recovered_claim *c, **cp;
+
+	for (cp = &recovered_claims; (c = *cp) != NULL; cp = &c->next) {
+		if (c->peer == peer && c->inum == inum) {
+			*cp = c->next;
+			free(c);
+			return (1);
+		}
+	}
+	return (0);
+}
+
+/*
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+gfarm_error_t
+inode_recovered_writer_claim(struct inode *inode, struct host *host,
+	struct peer *peer)
+{
+	struct inode_activity *ia = inode->u.c.activity;
+	struct inode_recovered_claim *c;
+
+	if (!inode_is_file(inode) || ia == NULL ||
+	    ia->u.f.recovered_host != host ||
+	    ia->u.f.recovered_writers <= ia->u.f.recovered_claimed)
+		return (GFARM_ERR_NO_SUCH_OBJECT);
+	GFARM_MALLOC(c);
+	if (c == NULL)
+		return (GFARM_ERR_NO_MEMORY);
+	c->peer = peer;
+	c->inum = inode->i_number;
+	c->next = recovered_claims;
+	recovered_claims = c;
+	++ia->u.f.recovered_claimed;
+	return (GFARM_ERR_NO_ERROR);
+}
+
+/*
+ * a recovered writer on `host' closed the file by the `peer'.
+ * returns TRUE, if a recovered writer is released.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_recovered_writers_release_n()
+ * SLEEPS: yes (dbq.mutex)
+ */
+int
+inode_recovered_writer_release(struct inode *inode, struct host *host,
+	struct peer *peer, const char *diag)
+{
+	struct inode_activity *ia = inode->u.c.activity;
+
+	if (!inode_is_file(inode) || ia == NULL ||
+	    ia->u.f.recovered_writers <= 0 || ia->u.f.recovered_host != host)
+		return (0);
+	if (inode_recovered_claim_remove(peer, inode->i_number))
+		--ia->u.f.recovered_claimed;
+	else if (ia->u.f.recovered_writers <= ia->u.f.recovered_claimed)
+		return (0); /* all of them belong to the other peers */
+	return (inode_recovered_writers_release_n(inode, host, 1, 0, diag));
+}
+
+/*
+ * the peer is disconnected: the gfsd process exited without closing
+ * the files which it claimed.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_recovered_writers_release_n()
+ * SLEEPS: yes (dbq.mutex)
+ */
+void
+inode_recovered_writers_peer_free(struct peer *peer)
+{
+	struct inode_recovered_claim *c, **cp;
+	struct inode *inode;
+	struct inode_activity *ia;
+	gfarm_ino_t inum;
+	static const char diag[] = "inode_recovered_writers_peer_free";
+
+	if (recovered_claims == NULL)
+		return;
+	for (cp = &recovered_claims; (c = *cp) != NULL; ) {
+		if (c->peer != peer) {
+			cp = &c->next;
+			continue;
+		}
+		inum = c->inum;
+		*cp = c->next;
+		free(c);
+		/* the records are kept for the next master, see above */
+		if (gfmd_is_terminating())
+			continue;
+		inode = inode_lookup(inum);
+		if (inode == NULL || !inode_is_file(inode) ||
+		    (ia = inode->u.c.activity) == NULL ||
+		    ia->u.f.recovered_claimed <= 0)
+			continue; /* should not happen */
+		--ia->u.f.recovered_claimed;
+		gflog_notice(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
+		    "gfsd on %s exited without closing the file "
+		    "which was opened for writing before this gfmd "
+		    "became the master",
+		    (long long)inode->i_number, (long long)inode->i_gen,
+		    host_name(ia->u.f.recovered_host));
+		(void)inode_recovered_writers_release_n(inode,
+		    ia->u.f.recovered_host, 1, 1, diag);
+	}
+}
+
+/*
+ * the recovered writers which are not claimed are not bound to a connection
+ * from the gfsd, unlike the writers of the file_openings.  watch the hosts
+ * instead:
+ * - if the host is disconnected, or is not connected for a while after
+ *   this gfmd became the master, the recovered writers on the host are gone,
+ *   or will close the files by GFM_PROTO_FHCLOSE_WRITE after the host is
+ *   connected again.
+ * - if the gfsd supports GFM_PROTO_WRITE_OPEN_CLAIM and the writers are
+ *   not claimed for a while, the gfsd processes exited without closing
+ *   the file, or the record was stale.
+ * release them as the writers of the file_openings are aborted,
+ * see inode_replica_abandon_modified() and
+ * inode_replica_unabandon_modified().
+ *
+ * NOTE: a disconnection is known by the disconnect time of the host,
+ * thus the time must not be changed after inode_recovered_writers_activate().
+ */
+#define RECOVERED_WRITERS_WATCH_INTERVAL	10 /* seconds */
+
+static void *
+inode_recovered_writers_watcher(void *arg)
+{
+	struct inode_recovered_writers *r, *next;
+	struct inode *inode;
+	struct inode_activity *ia;
+	struct host *host;
+	int done, expired, disconnected, unclaimed;
+	const char *reason;
+	static const char diag[] = "inode_recovered_writers_watcher";
+
+	for (;;) {
+		gfarm_sleep(RECOVERED_WRITERS_WATCH_INTERVAL);
+		giant_lock();
+		expired = time(NULL) - recovered_writers_activated >=
+		    gfarm_metadb_heartbeat_interval * 2;
+		done = 1;
+		for (r = recovered_writers_list; r != NULL; r = next) {
+			next = r->next; /* `r' may be freed */
+			inode = inode_lookup(r->inum);
+			if (inode == NULL || !inode_is_file(inode) ||
+			    (ia = inode->u.c.activity) == NULL ||
+			    (host = ia->u.f.recovered_host) == NULL) {
+				/* should not happen */
+				inode_recovered_writers_forget(r->inum);
+				continue;
+			}
+			unclaimed = ia->u.f.recovered_writers -
+			    ia->u.f.recovered_claimed;
+			if (unclaimed <= 0)
+				continue; /* see recovered_claims */
+			disconnected = host_get_disconnect_time(host) >
+			    recovered_writers_activated;
+			if (disconnected)
+				reason = "the host is disconnected";
+			else if (!expired)
+				reason = NULL;
+			else if (!host_is_up(host))
+				reason = "the host is not connected";
+			else if (host_supports_write_open_claim(host))
+				reason = "the gfsd does not claim them";
+			else
+				reason = NULL;
+			if (reason == NULL) {
+				done = 0;
+				continue;
+			}
+			gflog_notice(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
+			    "%d recovered writer(s) on %s are abandoned, "
+			    "since %s",
+			    (long long)inode->i_number,
+			    (long long)inode->i_gen,
+			    unclaimed, host_name(host), reason);
+			(void)inode_recovered_writers_release_n(inode, host,
+			    unclaimed, 1, diag);
+		}
+		if (done)
+			recovered_writers_watching = 0;
+		giant_unlock();
+		if (done)
+			break;
+	}
+	return (NULL);
+}
+
+/*
+ * this gfmd becomes the master (or is started as the master):
+ * recover the writers from the records.
+ *
+ * PREREQUISITE: giant_lock, or no other thread accesses the inodes
+ * LOCKS: dbq.mutex
+ * SLEEPS: yes (dbq.mutex)
+ */
+void
+inode_recovered_writers_activate(void)
+{
+	gfarm_error_t e;
+	struct inode *inode;
+	gfarm_ino_t *inums;
+	size_t i, n;
+	int count = 0;
+
+	inums = inum_set_to_array(writing_record_set, &n);
+	for (i = 0; i < n; i++) {
+		if ((inode = inode_lookup(inums[i])) != NULL)
+			inode_recovered_writers_activate_one(inode, &count);
+		else
+			inum_set_remove(writing_record_set, inums[i]);
+	}
+	free(inums);
+	if (count == 0)
+		return;
+	gflog_notice(GFARM_MSG_UNFIXED,
+	    "the writers of %d file(s) are recovered", count);
+	recovered_writers_activated = time(NULL);
+	if (recovered_writers_watching)
+		return;
+	e = create_detached_thread(inode_recovered_writers_watcher, NULL);
+	if (e != GFARM_ERR_NO_ERROR)
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "create_detached_thread(recovered_writers_watcher): %s",
+		    gfarm_error_string(e));
+	else
+		recovered_writers_watching = 1;
 }
 
 int
@@ -3879,6 +4502,7 @@ inode_generation_uncertain_read_only_disabled(void)
 	struct inode *inode;
 
 	inode_replica_abandon_pending_read_only_disabled();
+	inode_writing_record_read_only_disabled();
 
 	for (u = generation_uncertain_list; u != NULL; u = u->next) {
 		u->answered_in_read_only = 0;
@@ -4637,9 +5261,17 @@ inode_new_generation_by_cookie_finish(struct inode *inode,
 		    0, /* desired_file_number is unknown */ 1,
 		    /* repattr is unknown */ NULL, diag);
 	} else {
+		int desired_number = 1; /* desired_file_number is unknown */
+
+		/* see inode_recovered_writers_release_n() */
+		ia = inode->u.c.activity;
+		if (ia != NULL && ia->u.f.recovered_writers == 0 &&
+		    ia->u.f.recovered_desired_number > 1) {
+			desired_number = ia->u.f.recovered_desired_number;
+			ia->u.f.recovered_desired_number = 0;
+		}
 		inode_generation_updated(inode, peer_get_host(peer),
-		    /* desired_file_number is unknown */ 1,
-		    /* repattr is unknown */ NULL, diag);
+		    desired_number, /* repattr is unknown */ NULL, diag);
 	}
 
 	if (uncertain)
@@ -7358,6 +7990,9 @@ inode_is_opened_on(struct inode *inode, struct host *spool_host)
 				return (1);
 		}
 	}
+	if (ia != NULL && ia->u.f.recovered_writers > 0 &&
+	    spool_host == ia->u.f.recovered_host)
+		return (1);
 	return (0);
 }
 
@@ -7386,6 +8021,9 @@ inode_get_open_status_by_host(struct inode *inode, struct host *spool_host)
 			}
 		}
 	}
+	if (ia != NULL && ia->u.f.recovered_writers > 0 &&
+	    spool_host == ia->u.f.recovered_host)
+		opening |= GFM_PROTO_REPLICA_OPENED_WRITE;
 	return (opening);
 }
 
@@ -7633,6 +8271,8 @@ inode_writing_spool_host(struct inode *inode)
 				return (fo->u.f.spool_host);
 		}
 	}
+	if (ia != NULL && ia->u.f.recovered_writers > 0)
+		return (ia->u.f.recovered_host);
 	return (NULL);
 }
 
@@ -7751,6 +8391,22 @@ inode_schedule_file_default(struct file_opening *opening,
 		    (unsigned long long)inode_get_gen(opening->inode),
 		    (unsigned long long)inode_get_size(opening->inode));
 		return (GFARM_ERR_STALE_FILE_HANDLE);
+	}
+	if ((write_mode || truncate_flag) && ia != NULL &&
+	    ia->u.f.recovered_writers > 0) {
+		/*
+		 * already opened for writing before this gfmd became
+		 * the master.  only that replica is allowed.
+		 */
+		GFARM_MALLOC_ARRAY(hosts, 1);
+		if (hosts == NULL) {
+			gflog_error(GFARM_MSG_UNFIXED, "no memory");
+			return (GFARM_ERR_NO_MEMORY);
+		}
+		hosts[0] = ia->u.f.recovered_host;
+		*np = 1;
+		*hostsp = hosts;
+		return (GFARM_ERR_NO_ERROR);
 	}
 	if ((write_mode || truncate_flag) && ia != NULL &&
 	    (fo = ia->openings.opening_next) != &ia->openings) {
@@ -10370,6 +11026,8 @@ xattr_add_one(void *closure, struct xattr_info *info)
 			gflog_error(GFARM_MSG_1000367, "xattr_add_one: "
 				"cannot add attrname %s to %lld",
 				info->attrname, (unsigned long long)info->inum);
+		else if (xattr_is_writing_host(xmlMode, info->attrname))
+			inum_set_add(&writing_record_set, info->inum);
 	}
 }
 
@@ -10400,6 +11058,8 @@ xattr_init(void)
 		gfarm_xattr_caching_pattern_add(xattr_ncopy);
 	if (!gfarm_xattr_caching(xattr_md5))
 		gfarm_xattr_caching_pattern_add(xattr_md5);
+	if (!gfarm_xattr_caching(xattr_writing_host))
+		gfarm_xattr_caching_pattern_add(xattr_writing_host);
 	if (!gfarm_xattr_caching(xattr_repattr))
 		gfarm_xattr_caching_pattern_add(xattr_repattr);
 
@@ -10453,6 +11113,8 @@ inode_xattr_add(struct inode *inode, int xmlMode, const char *attrname,
 			"xattr of inode already exists: %s", attrname);
 		e = GFARM_ERR_ALREADY_EXISTS;
 	} else if (xattr_add(xattrs, xmlMode, attrname, value, size) != NULL) {
+		if (xattr_is_writing_host(xmlMode, attrname))
+			inum_set_add(&writing_record_set, inode->i_number);
 		e = GFARM_ERR_NO_ERROR;
 	} else {
 		gflog_debug(GFARM_MSG_1001780,
@@ -10750,6 +11412,8 @@ inode_xattr_remove(struct inode *inode, int xmlMode, const char *attrname)
 		else
 			next->prev = prev;
 		xattr_entry_free(entry);
+		if (xattr_is_writing_host(xmlMode, attrname))
+			inum_set_remove(writing_record_set, inode->i_number);
 		return GFARM_ERR_NO_ERROR;
 	} else {
 		gflog_debug(GFARM_MSG_1001781,
@@ -10771,7 +11435,9 @@ inode_xattr_list(struct inode *inode, int xmlMode, char **namesp, size_t *sizep)
 
 	entry = xattrs->head;
 	while (entry != NULL) {
-		size += (strlen(entry->name) + 1);
+		/* xattr_writing_host is internal */
+		if (xmlMode || strcmp(entry->name, xattr_writing_host) != 0)
+			size += (strlen(entry->name) + 1);
 		entry = entry->next;
 	}
 	if (size == 0)
@@ -10783,6 +11449,10 @@ inode_xattr_list(struct inode *inode, int xmlMode, char **namesp, size_t *sizep)
 	entry = xattrs->head;
 	p = names;
 	while (entry != NULL) {
+		if (!xmlMode && strcmp(entry->name, xattr_writing_host) == 0) {
+			entry = entry->next;
+			continue;
+		}
 		len = strlen(entry->name) + 1; // +1 is '\0'
 		memcpy(p, entry->name, len);
 		p += len;

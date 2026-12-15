@@ -948,6 +948,8 @@ free_gfm_server(void)
 	gfm_server = NULL;
 }
 
+static void file_table_claim_write_open(const char *);
+
 static void
 reconnect_gfm_server_for_failover(const char *diag)
 {
@@ -966,6 +968,7 @@ reconnect_gfm_server_for_failover(const char *diag)
 		    diag, gfarm_error_string(e));
 	}
 	fd_usable_to_gfmd = 0;
+	file_table_claim_write_open(diag);
 }
 
 
@@ -2109,6 +2112,50 @@ file_table_for_each(void (*callback)(struct gfp_xdr *, void *, gfarm_int32_t),
 	for (net_fd = 0; net_fd < file_table_size; net_fd++) {
 		if (file_table[net_fd].local_fd != -1)
 			(*callback)(client, closure, net_fd);
+	}
+}
+
+/*
+ * tell the new gfmd the files which this process is still opening for
+ * writing.  the gfmd knows that there are writers on this host by its
+ * record, but does not know which process they belong to.  by this,
+ * the gfmd can notice that the files are not closed if this process dies,
+ * and can forget the writers which nobody claims.
+ * the files are closed by GFM_PROTO_FHCLOSE_WRITE as before.
+ */
+static void
+file_table_claim_write_open(const char *diag)
+{
+	gfarm_error_t e;
+	gfarm_int32_t net_fd;
+	struct file_entry *fe;
+
+	if (file_table == NULL || gfm_server == NULL)
+		return;
+
+	for (net_fd = 0; net_fd < file_table_size; net_fd++) {
+		fe = &file_table[net_fd];
+		if (fe->local_fd == -1 ||
+		    (fe->flags & FILE_FLAG_WRITABLE) == 0)
+			continue;
+		e = gfm_client_write_open_claim(gfm_server, fe->ino, fe->gen);
+		if (e == GFARM_ERR_NO_ERROR) {
+			gflog_info(GFARM_MSG_UNFIXED,
+			    "%s: inode %lld:%lld: claimed as write-opened",
+			    diag, (long long)fe->ino, (long long)fe->gen);
+		} else if (IS_CONNECTION_ERROR(e)) {
+			gflog_notice(GFARM_MSG_UNFIXED,
+			    "%s: inode %lld:%lld: cannot claim: %s",
+			    diag, (long long)fe->ino, (long long)fe->gen,
+			    gfarm_error_string(e));
+			return; /* will be claimed after the next reconnect */
+		} else {
+			/* e.g. the gfmd did not fail over */
+			gflog_info(GFARM_MSG_UNFIXED,
+			    "%s: inode %lld:%lld: not claimed: %s",
+			    diag, (long long)fe->ino, (long long)fe->gen,
+			    gfarm_error_string(e));
+		}
 	}
 }
 

@@ -1181,6 +1181,7 @@ peer_free(struct peer *peer)
 		transaction = 1;
 
 	peer_unset_pending_new_generation(peer, GFARM_ERR_CONNECTION_ABORTED);
+	inode_recovered_writers_peer_free(peer);
 
 	peer->findxmlattrctx = NULL;
 

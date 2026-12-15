@@ -97,5 +97,6 @@ gfarm_error_t gfm_server_replica_get_my_entries_range(struct peer *, int, int);
 gfarm_error_t gfm_server_replica_create_file_in_lost_found(struct peer *,
 	int, int);
 gfarm_error_t gfm_server_replica_open_status(struct peer *, int, int);
+gfarm_error_t gfm_server_write_open_claim(struct peer *, int, int);
 gfarm_error_t gfm_server_replica_get_cksum(struct peer *, int, int);
 gfarm_error_t gfm_server_fhset_cksum(struct peer *, int, int);

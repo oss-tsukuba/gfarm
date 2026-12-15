@@ -702,6 +702,19 @@ host_supports_status2_protocols(struct host *h)
 		>= GFS_PROTOCOL_VERSION_V2_7_13);
 }
 
+/* the gfsd sends GFM_PROTO_WRITE_OPEN_CLAIM after a failover of gfmd */
+/*
+ * PREREQUISITE: nothing
+ * LOCKS: abstract_host::mutex
+ * SLEEPS: no
+ */
+int
+host_supports_write_open_claim(struct host *h)
+{
+	return (abstract_host_get_protocol_version(&h->ah)
+		>= GFS_PROTOCOL_VERSION_V2_8_14);
+}
+
 #ifdef COMPAT_GFARM_2_3
 
 /*
@@ -855,6 +868,19 @@ host_is_up_with_grace(struct host *h, gfarm_time_t grace)
 	rv = h->disconnect_time + grace > time(NULL) ? 1 : 0;
 	abstract_host_mutex_unlock(&h->ah, diag);
 	return (rv);
+}
+
+/* when the host was disconnected, or was created if it has not been */
+gfarm_time_t
+host_get_disconnect_time(struct host *h)
+{
+	static const char diag[] = "host_get_disconnect_time";
+	gfarm_time_t t;
+
+	abstract_host_mutex_lock(&h->ah, diag);
+	t = h->disconnect_time;
+	abstract_host_mutex_unlock(&h->ah, diag);
+	return (t);
 }
 
 static void host_status_get_unlocked(struct host *, struct host_status *, int);
