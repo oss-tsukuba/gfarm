@@ -105,6 +105,8 @@ struct host {
 #endif
 
 	int status_reply_waiting;
+	gfarm_time_t status_request_time; /* valid if status_reply_waiting */
+	int status_request_again; /* request the status again at the reply */
 	gfarm_int32_t report_flags; /* exclude GFM_PROTO_SCHED_FLAG_READONLY */
 	int is_readonly;	/* in-memory only */
 	struct host_status status;
@@ -1138,6 +1140,7 @@ host_status_reply_waiting_set(struct host *host)
 
 	abstract_host_mutex_lock(&host->ah, diag);
 	host->status_reply_waiting = 1;
+	host->status_request_time = time(NULL);
 	abstract_host_mutex_unlock(&host->ah, diag);
 }
 
@@ -1153,6 +1156,7 @@ host_status_reply_waiting_reset(struct host *host)
 
 	abstract_host_mutex_lock(&host->ah, diag);
 	host->status_reply_waiting = 0;
+	host->status_request_again = 0;
 	abstract_host_mutex_unlock(&host->ah, diag);
 }
 
@@ -1172,6 +1176,65 @@ host_status_reply_is_waiting(struct host *host)
 	abstract_host_mutex_unlock(&host->ah, diag);
 
 	return (waiting);
+}
+
+/*
+ * the status callout is invoked while the reply of the previous request
+ * is awaited.
+ * returns 0, if the gfsd does not reply for the heartbeat interval,
+ * i.e. it should be disconnected.  otherwise this is an early request by
+ * host_status_request_now(): returns the seconds until the previous
+ * request expires, and the status will be requested again at the reply.
+ *
+ * PREREQUISITE: nothing
+ * LOCKS: abstract_host::mutex
+ * SLEEPS: no
+ */
+int
+host_status_reply_waiting_remaining(struct host *host)
+{
+	gfarm_time_t age;
+	int remaining = 0;
+	static const char diag[] = "host_status_reply_waiting_remaining";
+
+	abstract_host_mutex_lock(&host->ah, diag);
+	if (host->status_reply_waiting) {
+		age = time(NULL) - host->status_request_time;
+		if (age >= 0 && age < gfarm_metadb_heartbeat_interval) {
+			remaining = gfarm_metadb_heartbeat_interval - age;
+			host->status_request_again = 1;
+		}
+	}
+	abstract_host_mutex_unlock(&host->ah, diag);
+	return (remaining);
+}
+
+/*
+ * request the status of the host now, instead of at the next heartbeat,
+ * to tell the gfsd host_info_flags which were changed, see
+ * GFS_PROTO_STATUS2.
+ *
+ * PREREQUISITE: nothing
+ * LOCKS: abstract_host::mutex -> callout_module.mutex
+ * SLEEPS: no
+ */
+void
+host_status_request_now(struct host *host)
+{
+	static const char diag[] = "host_status_request_now";
+
+	abstract_host_mutex_lock(&host->ah, diag);
+	/*
+	 * the callout is stopped while the host is down, see
+	 * host_unset_peer().  the status is requested when it is connected.
+	 */
+	if (host_is_up_unlocked(host)) {
+		if (host->status_reply_waiting)
+			host->status_request_again = 1;
+		else
+			callout_schedule(host->status_callout, 0);
+	}
+	abstract_host_mutex_unlock(&host->ah, diag);
 }
 
 /*
@@ -1262,6 +1325,12 @@ host_status_update(struct host *host, struct host_status *status)
 	abstract_host_mutex_lock(&host->ah, diag);
 
 	host->status_reply_waiting = 0;
+	if (host->status_request_again) {
+		/* see host_status_request_now() */
+		host->status_request_again = 0;
+		if (host_is_up_unlocked(host))
+			callout_schedule(host->status_callout, 0);
+	}
 
 	if (host->report_flags & GFM_PROTO_SCHED_FLAG_LOADAVG_AVAIL) {
 		saved_used = host->status.disk_used;
@@ -1362,6 +1431,7 @@ host_set_peer_locked(struct abstract_host *ah, struct peer *p)
 	h->back_channel_callback_closure = NULL;
 #endif
 	h->status_reply_waiting = 0;
+	h->status_request_again = 0;
 }
 
 /*
@@ -1512,6 +1582,7 @@ host_new(struct gfarm_host_info *hi, struct callout *callout)
 	h->back_channel_callback_closure = NULL;
 #endif
 	h->status_reply_waiting = 0;
+	h->status_request_again = 0;
 	h->report_flags = 0;
 	h->is_readonly = gfarm_host_info_is_readonly(hi);
 	h->status.loadavg_1min =
@@ -2312,7 +2383,7 @@ gfm_server_host_info_modify(struct peer *peer, int from_client, int skip)
 	gfarm_int32_t ncpu, port, flags;
 	struct gfarm_host_info hi;
 	struct host *h;
-	int needs_free = 0, is_readonly_old, is_file_removable;
+	int needs_free = 0, is_readonly_old, is_file_removable, flags_old;
 	static const char diag[] = "GFM_PROTO_HOST_INFO_MODIFY";
 
 	e = gfm_server_get_request(peer, diag, "ssiii",
@@ -2360,9 +2431,20 @@ gfm_server_host_info_modify(struct peer *peer, int from_client, int skip)
 		needs_free = 1;
 	} else {
 		is_readonly_old = host_is_readonly(h);
+		flags_old = h->hi.flags;
 
 		host_modify(h, &hi);
 		free(hi.hostname);
+
+		/*
+		 * tell the gfsd the change at once, instead of at the next
+		 * heartbeat.  a gfsd which does not support
+		 * GFS_PROTO_STATUS2 is not told the flags.
+		 */
+		if (gfarm_host_info_flags_is_readonly(flags_old) !=
+		    gfarm_host_info_flags_is_readonly(h->hi.flags) &&
+		    host_supports_status2_protocols(h))
+			host_status_request_now(h);
 
 		is_file_removable = host_is_file_removable(h);
 		if (is_readonly_old) {

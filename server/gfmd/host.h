@@ -96,6 +96,8 @@ int host_select_one(int, struct host **, const char *);
 void host_status_reply_waiting_set(struct host *);
 void host_status_reply_waiting_reset(struct host *);
 int host_status_reply_is_waiting(struct host *);
+int host_status_reply_waiting_remaining(struct host *);
+void host_status_request_now(struct host *);
 void host_status_update(struct host *, struct host_status *);
 
 float host_status_get_disk_usage_percent(struct host *);
