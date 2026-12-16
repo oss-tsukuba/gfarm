@@ -47,6 +47,15 @@ Bug fix
   specified by -h fails, e.g. with "file migrated" when the file is
   being written by another client on another host.  Only a file
   created by gfreg is removed [#1409]
+* gfsd - a file in the spool which gfmd does not know, i.e. a file
+  whose metadata was lost at a failover of gfmd, is taken over by
+  a new file which uses the same inode number, or overwritten by
+  the close of the new file, by a replication, or by a file moved
+  to /lost+found.  It is moved to /lost+found with a warning
+  "a file which gfmd does not know was in the spool".  When that is
+  not possible at that time, e.g. before a replication, it is moved to
+  the top directory of the spool, and registered to /lost+found by the
+  spool_check at the next start of gfsd [#1419]
 
 Release note for Gfarm 2.8.13
 =============================

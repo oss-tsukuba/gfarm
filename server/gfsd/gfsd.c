@@ -1755,8 +1755,9 @@ confirm_local_path(gfarm_ino_t inum, gfarm_uint64_t gen, const char *diag)
 	return (n == 1);
 }
 
-static void
-move_to_local_lost_found(char *path, const char *diag)
+/* returns the new pathname which should be free(3)ed, or NULL */
+char *
+move_to_local_lost_found(char *path, const char *reason, const char *diag)
 {
 	char *p, *pp, *root = NULL;
 	int i;
@@ -1771,7 +1772,7 @@ move_to_local_lost_found(char *path, const char *diag)
 	if (root == NULL || i == gfarm_spool_root_num) {
 		gflog_error(GFARM_MSG_1004493, "%s: no spool root, "
 		    "move inconsistent file manually: %s", diag, path);
-		return;
+		return (NULL);
 	}
 	p = strdup(path);
 	if (p == NULL)
@@ -1785,10 +1786,155 @@ move_to_local_lost_found(char *path, const char *diag)
 		gflog_error(GFARM_MSG_1004495,
 		    "%s: rename(%s, %s) failed, move inconsistent file "
 		    "manually: %s", diag, path, p, strerror(errno));
+		free(p);
+		return (NULL);
 	} else
-		gflog_warning(GFARM_MSG_1004496, "%s: race detected: "
-		    "%s moved to %s", diag, path, p);
-	free(p);
+		gflog_warning(GFARM_MSG_1004496, "%s: %s: "
+		    "%s moved to %s", diag, reason, path, p);
+	return (p);
+}
+
+/*
+ * a file which gfmd does not know may remain in the spool, if an update
+ * of the metadata was lost at a failover of gfmd, since the inode number
+ * and the generation are used again for another file.
+ * move it away before the path is used, otherwise the new file takes over
+ * the content, or the content is lost silently.
+ * register it to /lost+found, or move it to the top directory of the spool,
+ * if that fails.
+ */
+static void
+unknown_file_move(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
+	const char *diag)
+{
+	int fd;
+	struct stat st;
+
+	if ((fd = open(path, O_RDONLY)) == -1) {
+		if (errno != ENOENT)
+			gflog_error_errno(GFARM_MSG_UNFIXED,
+			    "%s: %lld:%lld: a file which gfmd does not know "
+			    "is in the spool: open(%s)", diag,
+			    (long long)ino, (long long)gen, path);
+		return;
+	}
+	if (fstat(fd, &st) == -1) {
+		gflog_error_errno(GFARM_MSG_UNFIXED, "%s: fstat(%s)",
+		    diag, path);
+	} else if (st.st_size == 0) {
+		if (unlink(path) == -1)
+			gflog_error_errno(GFARM_MSG_UNFIXED, "%s: unlink(%s)",
+			    diag, path);
+	} else if (register_to_lost_found(0, fd, ino, gen)
+	    == GFARM_ERR_NO_ERROR) {
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: %lld:%lld: a file which gfmd does not know "
+		    "was in the spool (%lld bytes), "
+		    "moved to /lost+found/%016llX%016llX-%s", diag,
+		    (long long)ino, (long long)gen, (long long)st.st_size,
+		    (unsigned long long)ino, (unsigned long long)gen,
+		    canonical_self_name);
+	} else {
+		free(move_to_local_lost_found(path,
+		    "a file which gfmd does not know was in the spool", diag));
+	}
+	close(fd);
+}
+
+/*
+ * the same, but where a request cannot be sent to gfmd, i.e. before
+ * a replica is received.  it is moved to the top directory of the spool,
+ * and registered to /lost+found at the next spool_check.
+ */
+static void
+unknown_file_move_aside(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
+	const char *diag)
+{
+	struct stat st;
+
+	if (lstat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0)
+		free(move_to_local_lost_found(path,
+		    "a file which gfmd does not know was in the spool", diag));
+}
+
+/*
+ * the same, but in the middle of a close, where a request cannot be sent to
+ * gfmd.  move it to the top directory of the spool for now, and register it
+ * to /lost+found by unknown_file_held_register() after the close.
+ */
+static struct {
+	int fd;
+	char *path;
+	gfarm_ino_t ino;
+	gfarm_uint64_t gen;
+} unknown_file_held = { -1, NULL, 0, 0 };
+
+static void
+unknown_file_hold(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
+	const char *diag)
+{
+	int fd;
+	struct stat st;
+	char *held;
+
+	if ((fd = open(path, O_RDONLY)) == -1) {
+		if (errno != ENOENT)
+			gflog_error_errno(GFARM_MSG_UNFIXED,
+			    "%s: %lld:%lld: a file which gfmd does not know "
+			    "is in the spool: open(%s)", diag,
+			    (long long)ino, (long long)gen, path);
+		return;
+	}
+	if (fstat(fd, &st) == -1 || st.st_size == 0) {
+		/* an empty file is just replaced */
+		close(fd);
+		return;
+	}
+	held = move_to_local_lost_found(path,
+	    "a file which gfmd does not know was in the spool", diag);
+	if (held == NULL || unknown_file_held.fd != -1) {
+		/* remains in the top directory of the spool */
+		free(held);
+		close(fd);
+		return;
+	}
+	unknown_file_held.fd = fd;
+	unknown_file_held.path = held;
+	unknown_file_held.ino = ino;
+	unknown_file_held.gen = gen;
+}
+
+static void
+unknown_file_held_register(const char *diag)
+{
+	if (unknown_file_held.fd == -1)
+		return;
+	if (register_to_lost_found(1, unknown_file_held.fd,
+	    unknown_file_held.ino, unknown_file_held.gen)
+	    != GFARM_ERR_NO_ERROR) {
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: %lld:%lld: a file which gfmd does not know "
+		    "remains at %s", diag,
+		    (long long)unknown_file_held.ino,
+		    (long long)unknown_file_held.gen, unknown_file_held.path);
+	} else {
+		if (unlink(unknown_file_held.path) == -1)
+			gflog_error_errno(GFARM_MSG_UNFIXED, "%s: unlink(%s)",
+			    diag, unknown_file_held.path);
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: %lld:%lld: a file which gfmd does not know "
+		    "was in the spool, "
+		    "moved to /lost+found/%016llX%016llX-%s", diag,
+		    (long long)unknown_file_held.ino,
+		    (long long)unknown_file_held.gen,
+		    (unsigned long long)unknown_file_held.ino,
+		    (unsigned long long)unknown_file_held.gen,
+		    canonical_self_name);
+	}
+	close(unknown_file_held.fd);
+	free(unknown_file_held.path);
+	unknown_file_held.fd = -1;
+	unknown_file_held.path = NULL;
 }
 
 static gfarm_error_t
@@ -1808,6 +1954,17 @@ file_table_add(gfarm_int32_t net_fd,
 		if (errno != ENOENT)
 			fatal_errno(GFARM_MSG_1003769, "%s: %s", diag, path);
 		is_new_file = 1;
+	} else if ((flags & O_CREAT) != 0 && st.st_size > 0) {
+		/* gfmd says that this host does not have the file */
+		unknown_file_move(path, ino, gen, diag);
+		r = lstat(path, &st);
+		if (r == 0) {
+			free(path);
+			return (GFARM_ERR_ALREADY_EXISTS);
+		}
+		if (errno != ENOENT)
+			fatal_errno(GFARM_MSG_UNFIXED, "%s: %s", diag, path);
+		is_new_file = 1;
 	}
 	local_fd = open_data(path, flags);
 	if (local_fd == -1) {
@@ -1816,7 +1973,7 @@ file_table_add(gfarm_int32_t net_fd,
 	}
 	if (is_new_file && !confirm_local_path(ino, gen, diag)) {
 		close(local_fd);
-		move_to_local_lost_found(path, diag);
+		free(move_to_local_lost_found(path, "race detected", diag));
 		free(path);
 		return (GFARM_ERR_INTERNAL_ERROR);
 	}
@@ -2379,7 +2536,7 @@ gfsd_copy_file(int fd, gfarm_ino_t inum, gfarm_uint64_t gen, const char *diag,
 	}
 	if (!confirm_local_path(inum, gen, diag)) {
 		close(dst);
-		move_to_local_lost_found(path, diag);
+		free(move_to_local_lost_found(path, "race detected", diag));
 		free(path);
 		return (GFARM_ERR_INTERNAL_ERROR);
 	}
@@ -2907,6 +3064,9 @@ update_local_file_generation(struct file_entry *fe, gfarm_int64_t old_gen,
 
 	gfsd_local_path2(fe->ino, old_gen, "close_write: old", &old,
 	    fe->ino, new_gen, "close_write: new", &new);
+	if (old_gen != new_gen && lstat(old, &old_st) == 0 &&
+	    lstat(new, &new_st) == 0)
+		unknown_file_hold(new, fe->ino, new_gen, "close_write");
 	rv = rename(old, new);
 	if (rv == -1 && errno == ENOENT)
 		rv = rename_opened_replica(fe, old_gen, new_gen, &new);
@@ -3515,6 +3675,8 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 		    (long long)fe->ino, (long long)fe->gen,
 		    fe->md_type_name, (int)fe->md_strlen, fe->md_string);
 	}
+	if (!IS_CONNECTION_ERROR(e))
+		unknown_file_held_register(diag);
 	return (e);
 }
 
@@ -3596,6 +3758,8 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 		}
 	}
 
+	if (!IS_CONNECTION_ERROR(e))
+		unknown_file_held_register(diag);
 	return (e);
 }
 
@@ -4871,6 +5035,7 @@ gfs_server_replica_add_from(struct gfp_xdr *client)
 	}
 
 	gfsd_local_path(ino, gen, diag, &path);
+	unknown_file_move_aside(path, ino, gen, diag);
 	local_fd = open_data(path, O_WRONLY|O_CREAT|O_TRUNC);
 	save_errno = errno;
 	free(path);
@@ -5667,6 +5832,7 @@ replicator_main(int req_fd, int res_fd,
 
 		/* open local file for receiving replica */
 		gfsd_local_path(req.ino, req.gen, diag, &local_path);
+		unknown_file_move_aside(local_path, req.ino, req.gen, diag);
 		local_fd = open_data(local_path, O_WRONLY|O_CREAT|O_TRUNC);
 
 		if (local_fd == -1) {
