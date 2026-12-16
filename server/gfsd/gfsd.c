@@ -5484,10 +5484,17 @@ replica_receive(struct replication_request *rep,
 		if (!reused || !IS_CONNECTION_ERROR(conn_err))
 			break;
 		reused = 0; /* only once */
+		/*
+		 * this is not an error, do not show the error code at this
+		 * level.  e.g. an EOF at the reply is "protocol error"
+		 */
 		gflog_info(GFARM_MSG_UNFIXED,
-		    "%s: %s %lld:%lld from %s:%d: %s, "
-		    "the connection may have been closed, reconnecting",
+		    "%s: %s %lld:%lld from %s:%d: the connection kept by "
+		    "the replication worker was closed, reconnecting",
 		    diag, issue_diag,
+		    (long long)rep->ino, (long long)rep->gen, host, port);
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s: %s %lld:%lld from %s:%d: %s", diag, issue_diag,
 		    (long long)rep->ino, (long long)rep->gen, host, port,
 		    gfarm_error_string(conn_err));
 		gfs_client_connection_free(src_gfsd);
