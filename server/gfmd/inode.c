@@ -1964,6 +1964,8 @@ inode_get_gen(struct inode *inode)
 	return (inode->i_gen);
 }
 
+static void inode_writing_record_update(struct inode *, struct host *);
+
 void
 inode_increment_gen(struct inode *inode)
 {
@@ -1971,6 +1973,8 @@ inode_increment_gen(struct inode *inode)
 	int xmlmode;
 
 	++inode->i_gen;
+	/* the record of the writing host has the generation */
+	inode_writing_record_update(inode, NULL);
 
 	e = db_inode_gen_modify(inode->i_number, inode->i_gen);
 	if (e != GFARM_ERR_NO_ERROR)
@@ -2801,7 +2805,6 @@ inode_del_ref_writers(struct inode *inode)
 	}
 }
 
-static void inode_writing_record_update(struct inode *, struct host *);
 static struct xattr_entry *xattr_find(struct xattrs *, const char *);
 
 void
@@ -2936,13 +2939,16 @@ xattr_is_writing_host(int xmlMode, const char *attrname)
 	return (!xmlMode && strcmp(attrname, xattr_writing_host) == 0);
 }
 
+/* the record is "<number of the writers> <generation> <hostname>" */
 static int
-inode_writing_record_parse(struct inode *inode, int *np, struct host **hostp)
+inode_writing_record_parse(struct inode *inode, int *np,
+	gfarm_uint64_t *genp, struct host **hostp)
 {
 	struct xattr_entry *entry =
 	    xattr_find(&inode->i_xattrs, xattr_writing_host);
-	char buf[GFARM_HOST_NAME_MAX + 32], *s;
+	char buf[GFARM_HOST_NAME_MAX + 48], *s, *t;
 	long n;
+	unsigned long long gen;
 
 	if (entry == NULL || entry->cached_attrvalue == NULL ||
 	    entry->cached_attrsize <= 0 ||
@@ -2953,8 +2959,12 @@ inode_writing_record_parse(struct inode *inode, int *np, struct host **hostp)
 	n = strtol(buf, &s, 10);
 	if (s == buf || *s != ' ' || n <= 0 || n > INT_MAX)
 		return (0);
+	gen = strtoull(++s, &t, 10);
+	if (t == s || *t != ' ')
+		return (0);
 	*np = n;
-	*hostp = host_lookup(s + 1); /* may be NULL */
+	*genp = gen;
+	*hostp = host_lookup(t + 1); /* may be NULL */
 	return (1);
 }
 
@@ -2973,8 +2983,9 @@ inode_writing_record_update(struct inode *inode, struct host *host)
 	gfarm_error_t e;
 	struct inode_activity *ia = inode->u.c.activity;
 	struct xattr_entry *entry;
-	int n = ia != NULL ? ia->u.f.spool_writers : 0;
-	char buf[GFARM_HOST_NAME_MAX + 32];
+	int n = ia != NULL ? ia->u.f.spool_writers : 0, old_n;
+	gfarm_uint64_t old_gen;
+	char buf[GFARM_HOST_NAME_MAX + 48];
 	size_t size;
 
 	if (!inode_is_file(inode))
@@ -3001,9 +3012,18 @@ inode_writing_record_update(struct inode *inode, struct host *host)
 			host = ia->u.f.recovered_host;
 		if (host == NULL)
 			host = inode_writing_spool_host(inode);
+		if (host == NULL && entry != NULL) /* keep the host */
+			(void)inode_writing_record_parse(inode,
+			    &old_n, &old_gen, &host);
 		if (host == NULL) /* should not happen, leave the record */
 			return;
-		snprintf(buf, sizeof(buf), "%d %s", n, host_name(host));
+		/*
+		 * the generation tells whether the record is stale, e.g. it
+		 * is not updated while gfmd of Gfarm 2.8.13 or older is the
+		 * master, see inode_recovered_writers_activate_one().
+		 */
+		snprintf(buf, sizeof(buf), "%d %llu %s", n,
+		    (unsigned long long)inode->i_gen, host_name(host));
 		size = strlen(buf);
 		if (entry != NULL && entry->cached_attrvalue != NULL &&
 		    entry->cached_attrsize == size &&
@@ -3072,6 +3092,7 @@ inode_recovered_writers_activate_one(struct inode *inode, int *countp)
 	struct inode_activity *ia;
 	struct inode_recovered_writers *r;
 	struct host *host;
+	gfarm_uint64_t gen;
 	int n;
 
 	if (!inode_is_file(inode) ||
@@ -3081,10 +3102,17 @@ inode_recovered_writers_activate_one(struct inode *inode, int *countp)
 	/* already activated */
 	if (ia != NULL && ia->u.f.recovered_writers > 0)
 		return;
-	if (!inode_writing_record_parse(inode, &n, &host) || host == NULL ||
+	/*
+	 * the record follows the generation, see inode_increment_gen().
+	 * if they differ, the file was updated while the record was not
+	 * maintained, and the writers of the record are gone.
+	 */
+	if (!inode_writing_record_parse(inode, &n, &gen, &host) ||
+	    host == NULL || gen != inode->i_gen ||
 	    !inode_has_replica(inode, host)) {
 		gflog_notice(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
-		    "the record of the writing host is invalid, removed",
+		    "the record of the writing host is stale or invalid, "
+		    "removed",
 		    (long long)inode->i_number, (long long)inode->i_gen);
 		/*
 		 * removed by inode_recovered_writers_watcher(), since
