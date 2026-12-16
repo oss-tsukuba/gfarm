@@ -1460,12 +1460,7 @@ transform_to_master(void)
 
 	mdhost_set_self_as_master();
 
-	/*
-	 * the grace of the hosts which are down starts now.
-	 * this must be before inode_recovered_writers_activate(), since
-	 * its watcher regards a host whose disconnect_time is newer than
-	 * the activation as disconnected after this gfmd became the master.
-	 */
+	/* the grace of the hosts which are down starts now */
 	host_transformed_to_master();
 	inode_recovered_writers_activate();
 
