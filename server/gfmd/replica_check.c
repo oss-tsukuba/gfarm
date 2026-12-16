@@ -1496,6 +1496,36 @@ replica_check_start_host_down(void)
 }
 
 /*
+ * replica_check_host_down_thresh is changed by the config file which is
+ * read at a failover.  replica_check_init() may have been called before
+ * that, since the main thread is already running, and then the check for
+ * the hosts which are down is scheduled according to the old value.
+ * schedule that again.
+ * replica_check_cond_signal() cannot be used, since it is ignored until
+ * the first check.
+ *
+ * PREREQUISITE: nothing
+ * LOCKS: replica_check_mutex -> config_var_mutex
+ * SLEEPS: no
+ */
+void
+replica_check_host_down_thresh_changed(void)
+{
+	static const char diag[] = "replica_check_host_down_thresh_changed";
+
+	gfarm_mutex_lock(&replica_check_mutex, diag, REPLICA_CHECK_DIAG);
+	if (targets != NULL) { /* otherwise replica_check_init() does this */
+		/* read this in the mutex, as replica_check_init() does */
+		replica_check_targets_add(
+		    replica_check_host_down_thresh_locked());
+		if (replica_check_initialized)
+			gfarm_cond_signal(
+			    &replica_check_cond, diag, REPLICA_CHECK_DIAG);
+	}
+	gfarm_mutex_unlock(&replica_check_mutex, diag, REPLICA_CHECK_DIAG);
+}
+
+/*
  * PREREQUISITE: nothing
  * LOCKS: replica_check_mutex
  * SLEEPS: no
@@ -2009,6 +2039,7 @@ replica_check_init(void)
 {
 	gfarm_error_t e;
 	int host_down_thresh;
+	static const char diag[] = "replica_check_init";
 
 	if (gfarm_replica_check)
 		replica_check_ctrl_set(ENABLE);
@@ -2025,8 +2056,15 @@ replica_check_init(void)
 	else
 		replica_check_reduced_log_set(DISABLE);
 
-	if (!replica_check_stack_init() || !replica_check_targets_init())
+	if (!replica_check_stack_init())
 		return;
+	/* see replica_check_host_down_thresh_changed() about the mutex */
+	gfarm_mutex_lock(&replica_check_mutex, diag, REPLICA_CHECK_DIAG);
+	if (!replica_check_targets_init()) {
+		gfarm_mutex_unlock(&replica_check_mutex, diag,
+		    REPLICA_CHECK_DIAG);
+		return;
+	}
 	/* initial target: wait for startup of gfsd hosts */
 	replica_check_targets_add(gfarm_metadb_heartbeat_interval);
 	/*
@@ -2039,6 +2077,7 @@ replica_check_init(void)
 	host_down_thresh = replica_check_host_down_thresh_locked();
 	if (host_down_thresh > gfarm_metadb_heartbeat_interval)
 		replica_check_targets_add(host_down_thresh);
+	gfarm_mutex_unlock(&replica_check_mutex, diag, REPLICA_CHECK_DIAG);
 
 	if ((e = create_detached_thread(replica_check_thread, NULL))
 	    != GFARM_ERR_NO_ERROR)
