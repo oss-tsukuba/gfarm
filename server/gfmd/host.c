@@ -884,6 +884,38 @@ host_get_disconnect_time(struct host *h)
 	return (t);
 }
 
+/*
+ * this gfmd becomes the master.
+ *
+ * a slave gfmd does not know when the hosts were disconnected from
+ * the previous master, and disconnect_time is still the time when this gfmd
+ * was started (or when the host was added).  regard the hosts as
+ * disconnected just now, otherwise the grace of host_is_up_with_grace()
+ * has already expired, if this gfmd was running as a slave longer than
+ * the grace, although it is not expired after a restart of the master.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: abstract_host::mutex
+ * SLEEPS: no
+ */
+void
+host_transformed_to_master(void)
+{
+	struct gfarm_hash_iterator it;
+	struct host *h;
+	time_t now = time(NULL);
+	static const char diag[] = "host_transformed_to_master";
+
+	HOST_FOREACH(&it) {
+		h = host_iterator_access(&it);
+		if (!host_is_valid(h) || host_is_up(h))
+			continue;
+		abstract_host_mutex_lock(&h->ah, diag);
+		h->disconnect_time = now;
+		abstract_host_mutex_unlock(&h->ah, diag);
+	}
+}
+
 static void host_status_get_unlocked(struct host *, struct host_status *, int);
 
 /*

@@ -5490,13 +5490,22 @@ union replication_results {
 	} recv_cksum;
 };
 
-/* error codes are returned by *res */
+/*
+ * error codes are returned by *res.
+ *
+ * the connection to the source gfsd is kept while the replicator is idle,
+ * and it may be closed in the meantime, e.g. by a restart of the gfsd.
+ * if `reused' and a connection error happens, reconnect and try once more.
+ * *src_gfsdp is NULL, if the reconnection fails.
+ */
 static void
 replica_receive(struct replication_request *rep,
-	struct gfs_connection *src_gfsd, int local_fd,
+	struct gfs_connection **src_gfsdp, int reused, int local_fd,
 	union replication_results *res,
-	const char *host, int port, const char *diag)
+	const char *host, int port, const char *user,
+	struct sockaddr *peer_addr, const char *diag)
 {
+	struct gfs_connection *src_gfsd = *src_gfsdp;
 	gfarm_int32_t conn_err;
 	gfarm_int32_t src_err = GFARM_ERR_NO_ERROR;
 	gfarm_int32_t dst_err = GFARM_ERR_NO_ERROR;
@@ -5513,35 +5522,78 @@ replica_receive(struct replication_request *rep,
 	    "GFS_PROTO_REPLICA_RECV_CKSUM" :
 	    "GFS_PROTO_REPLICA_RECV";
 
-	if (rep->handling_cksum_protocol) {
-		md_ctx = gfsd_msgdigest_alloc(
-		    rep->cksum_type, diag, rep->ino, rep->gen);
-		if (md_ctx == NULL) {
-			/* do NOT return an error to caller here */
+	for (;;) {
+		if (rep->handling_cksum_protocol) {
+			md_ctx = gfsd_msgdigest_alloc(
+			    rep->cksum_type, diag, rep->ino, rep->gen);
+			if (md_ctx == NULL) {
+				/* do NOT return an error to caller here */
+			}
 		}
-	}
-	if (rep->issue_cksum_protocol) {
-		conn_err = gfs_client_replica_recv_cksum_md(src_gfsd,
-		    &src_err, &dst_err,
-		    rep->ino, rep->gen, rep->filesize,
-		    rep->cksum_type, rep->cksum_len, rep->cksum,
-		    rep->cksum_request_flags,
-		    sizeof(src_cksum), &src_cksum_len, src_cksum,
-		    &cksum_result_flags,
-		    local_fd, md_ctx);
-	} else {
-		conn_err = gfs_client_replica_recv_md(src_gfsd,
-		    &src_err, &dst_err,
-		    rep->ino, rep->gen, local_fd, md_ctx);
-	}
+		if (rep->issue_cksum_protocol) {
+			conn_err = gfs_client_replica_recv_cksum_md(src_gfsd,
+			    &src_err, &dst_err,
+			    rep->ino, rep->gen, rep->filesize,
+			    rep->cksum_type, rep->cksum_len, rep->cksum,
+			    rep->cksum_request_flags,
+			    sizeof(src_cksum), &src_cksum_len, src_cksum,
+			    &cksum_result_flags,
+			    local_fd, md_ctx);
+		} else {
+			conn_err = gfs_client_replica_recv_md(src_gfsd,
+			    &src_err, &dst_err,
+			    rep->ino, rep->gen, local_fd, md_ctx);
+		}
 
-	if (md_ctx != NULL) {
+		if (md_ctx != NULL) {
+			/*
+			 * call EVP_DigestFinal() even if an error happens,
+			 * otherwise memory leaks
+			 */
+			md_strlen = gfarm_msgdigest_to_string_and_free(
+			    md_ctx, md_string);
+		}
+
+		if (!reused || !IS_CONNECTION_ERROR(conn_err))
+			break;
+		reused = 0; /* only once */
 		/*
-		 * call EVP_DigestFinal() even if an error happens,
-		 * otherwise memory leaks
+		 * this is not an error, do not show the error code at this
+		 * level.  e.g. an EOF at the reply is "protocol error"
 		 */
-		md_strlen = gfarm_msgdigest_to_string_and_free(
-		    md_ctx, md_string);
+		gflog_info(GFARM_MSG_UNFIXED,
+		    "%s: %s %lld:%lld from %s:%d: the connection kept by "
+		    "the replication worker was closed, reconnecting",
+		    diag, issue_diag,
+		    (long long)rep->ino, (long long)rep->gen, host, port);
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s: %s %lld:%lld from %s:%d: %s", diag, issue_diag,
+		    (long long)rep->ino, (long long)rep->gen, host, port,
+		    gfarm_error_string(conn_err));
+		gfs_client_connection_free(src_gfsd);
+		src_gfsd = NULL;
+		if (ftruncate(local_fd, 0) == -1 ||
+		    lseek(local_fd, 0, SEEK_SET) == -1) {
+			save_errno = errno;
+			dst_err = gfarm_errno_to_error(save_errno);
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "%s: %s %lld:%lld: cannot truncate to retry: %s",
+			    diag, issue_diag,
+			    (long long)rep->ino, (long long)rep->gen,
+			    strerror(save_errno));
+		}
+		conn_err = gfs_client_connect(host, port, user, peer_addr,
+		    &src_gfsd);
+		*src_gfsdp = src_gfsd =
+		    conn_err == GFARM_ERR_NO_ERROR ? src_gfsd : NULL;
+		if (conn_err != GFARM_ERR_NO_ERROR ||
+		    dst_err != GFARM_ERR_NO_ERROR)
+			break;
+		md_ctx = NULL;
+		md_strlen = 0;
+		src_cksum_len = 0;
+		cksum_result_flags = 0;
+		src_err = GFARM_ERR_NO_ERROR;
 	}
 
 	if (conn_err != GFARM_ERR_NO_ERROR) {
@@ -5641,12 +5693,14 @@ replicator_main(int req_fd, int res_fd,
 {
     gfarm_error_t e;
     struct gfs_connection *gfs_server = NULL;
+    int reused;
 
 	gflog_debug(GFARM_MSG_1005836,
 		"%s: connecting to %s:%d as %s",
 		diag, host, port, user);
 
     e = gfs_client_connect(host, port, user, peer_addr, &gfs_server);
+    reused = 0;
     if (e != GFARM_ERR_NO_ERROR) {
 		size_t sz;
 		ssize_t rv;
@@ -5755,11 +5809,13 @@ replicator_main(int req_fd, int res_fd,
 				"%s: %lld:%lld: race detected",
 				diag, (long long)req.ino, (long long)req.gen);
 		}
+		free(local_path);
 
 		if (dst_err == GFARM_ERR_NO_ERROR) {
-			replica_receive(&req, gfs_server, local_fd,
-				&res, host, port, diag);
+			replica_receive(&req, &gfs_server, reused, local_fd,
+				&res, host, port, user, peer_addr, diag);
 			local_fd = -1;
+			reused = 1;
 		} else {
 			res.recv.e.dst_errcode = dst_err;
 
@@ -5788,6 +5844,8 @@ replicator_main(int req_fd, int res_fd,
 				rv, sz);
 			break;
 		}
+		if (gfs_server == NULL) /* failed to reconnect */
+			break;
     }
 
     if (gfs_server != NULL)

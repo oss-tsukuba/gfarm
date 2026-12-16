@@ -60,7 +60,11 @@ Bug fix
   removed the replica.  The host is recorded in the metadata now, and
   the gfmd which becomes the master takes over the writers.  gfsd
   tells the new master which files it is still writing, so that the
-  writers are released if the gfsd process exits without closing them
+  writers are released if the gfsd process exits without closing them.
+  If a writer is given up and the file is updated on another host, the
+  late close of the writer is refused instead of updating the
+  generation in vain, and what it wrote is saved in /lost+found
+  [#1422]
 * gfsd - the close of a file opened for reading waits until the
   read_only mode of gfmd is disabled, and the client may time out, when
   the whole file without a checksum is read.  The checksum calculated by
@@ -70,6 +74,22 @@ Bug fix
   specified by -h fails, e.g. with "file migrated" when the file is
   being written by another client on another host.  Only a file
   created by gfreg is removed [#1409]
+* gfmd - after a failover, replicas were created at once for the files
+  on the hosts which had not reconnected yet, if the new master had
+  been running as a slave longer than replica_check_host_down_thresh.
+  The hosts are regarded as disconnected at the failover now, and
+  replica_check_host_down_thresh is counted from that [#1414]
+* gfmd - the replicas on a host which was down when gfmd was restarted
+  or became the master were not complemented when
+  replica_check_host_down_thresh passed, but at the next replica_check,
+  e.g. the periodic one of every 6 hours.  replica_check runs when
+  replica_check_host_down_thresh passes now [#1414]
+* gfsd - the first replication from a host fails with "protocol
+  error" or "broken pipe" on each destination host after gfsd on the
+  source host is restarted, and the file remains with fewer replicas
+  unless ncopy is specified.  The replication worker of gfsd, which is
+  introduced in Gfarm 2.8.11, reconnects to the source gfsd and tries
+  again [#1417]
 
 Release note for Gfarm 2.8.13
 =============================

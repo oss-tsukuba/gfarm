@@ -2859,6 +2859,8 @@ replica_check機能が出力するログメッセージの数を削減するこ�
 gfsdが停止した場合、ここで指定した秒数までそのgfsdが停止していない(そ
 のgfsd上のファイル複製は正常である)とreplica_checkがみなします。これは
 gfsdを保守するために有用です。デフォルトは10800秒(3時間)です。
+gfmdの起動時、またはフェイルオーバーによるマスターへの昇格時にすでに停
+止しているgfsdについては、その時点から数えます。
 </para>
 <para>
 <command moreinfo="none">gfrepcheck host_down_thresh</command>

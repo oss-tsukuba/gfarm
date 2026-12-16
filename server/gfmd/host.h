@@ -66,6 +66,7 @@ void host_set_network(struct host *, struct gfarm_hostspec *);
 int host_is_up(struct host *);
 int host_is_up_with_grace(struct host *, gfarm_time_t);
 gfarm_time_t host_get_disconnect_time(struct host *);
+void host_transformed_to_master(void);
 int host_is_valid(struct host *);
 
 void host_profile_add_sent(struct host *, gfarm_off_t, double,
