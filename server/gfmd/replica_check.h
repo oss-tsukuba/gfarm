@@ -6,6 +6,7 @@ void replica_check_init(void);
 
 void replica_check_start_host_up(void);
 void replica_check_start_host_down(void);
+void replica_check_host_down_thresh_changed(void);
 void replica_check_start_xattr_update(void);
 void replica_check_start_move(void);
 void replica_check_start_rep_request_failed(void);
