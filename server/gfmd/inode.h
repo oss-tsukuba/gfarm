@@ -186,7 +186,7 @@ void inode_recovered_writers_activate(void);
 gfarm_error_t inode_recovered_writer_claim(struct inode *, struct host *,
 	struct peer *);
 int inode_recovered_writer_release(struct inode *, struct host *,
-	struct peer *, const char *);
+	struct peer *, int, const char *);
 void inode_recovered_writers_peer_free(struct peer *);
 void inode_del_ref_spool_writers(struct inode *);
 void inode_check_pending_replication(struct file_opening *);

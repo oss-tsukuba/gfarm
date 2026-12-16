@@ -3064,6 +3064,7 @@ struct inode_recovered_writers {
 static struct inode_recovered_writers *recovered_writers_list = NULL;
 static time_t recovered_writers_activated;
 static int recovered_writers_watching = 0;
+static int recovered_records_invalid = 0;
 
 static void
 inode_recovered_writers_activate_one(struct inode *inode, int *countp)
@@ -3085,7 +3086,12 @@ inode_recovered_writers_activate_one(struct inode *inode, int *countp)
 		gflog_notice(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
 		    "the record of the writing host is invalid, removed",
 		    (long long)inode->i_number, (long long)inode->i_gen);
-		inode_writing_record_update(inode, NULL);
+		/*
+		 * removed by inode_recovered_writers_watcher(), since
+		 * this may be called before the journal can be written.
+		 */
+		inum_set_add(&writing_record_dirty_set, inode->i_number);
+		recovered_records_invalid = 1;
 		return;
 	}
 	GFARM_MALLOC(r);
@@ -3133,15 +3139,19 @@ inode_recovered_writers_forget(gfarm_ino_t inum)
 /*
  * release `n' recovered writers of the file on `host' (all, if n <= 0).
  * returns the number of the released writers.
- * if `abandon', the writers disappeared without closing the file.
+ * `how' is one of RECOVERED_WRITERS_*.
  *
  * PREREQUISITE: giant_lock
  * LOCKS: the locks of inode_replica_abandon_modified(), inode_remove()
  * SLEEPS: yes (dbq.mutex)
  */
+#define RECOVERED_WRITERS_CLOSED	0 /* the generation is being updated */
+#define RECOVERED_WRITERS_ABANDONED	1 /* disappeared without a close */
+#define RECOVERED_WRITERS_UNMODIFIED	2 /* closed without a write */
+
 static int
 inode_recovered_writers_release_n(struct inode *inode, struct host *host,
-	int n, int abandon, const char *diag)
+	int n, int how, const char *diag)
 {
 	struct inode_activity *ia = inode->u.c.activity;
 	struct dirset *tdirset;
@@ -3165,9 +3175,14 @@ inode_recovered_writers_release_n(struct inode *inode, struct host *host,
 	 * the replicas at least.  if this is a close, that is done by
 	 * inode_new_generation_by_cookie_finish().
 	 */
-	if (ia->u.f.spool_writers == 0 && abandon) {
+	if (ia->u.f.spool_writers == 0 &&
+	    how == RECOVERED_WRITERS_ABANDONED) {
 		(void)inode_replica_abandon_modified(inode, host,
 		    ia->u.f.recovered_desired_number, NULL, diag);
+		ia->u.f.recovered_desired_number = 0;
+	} else if (how == RECOVERED_WRITERS_UNMODIFIED &&
+	    !inode_new_generation_is_pending(inode)) {
+		/* no generation update follows */
 		ia->u.f.recovered_desired_number = 0;
 	}
 	if (ia->u.f.writers == 0)
@@ -3245,6 +3260,8 @@ inode_recovered_writer_claim(struct inode *inode, struct host *host,
 
 /*
  * a recovered writer on `host' closed the file by the `peer'.
+ * `modified' is FALSE, if the file was not written
+ * (GFM_PROTO_WRITE_OPEN_RELEASE), that is only for a claimed writer.
  * returns TRUE, if a recovered writer is released.
  *
  * PREREQUISITE: giant_lock
@@ -3253,7 +3270,7 @@ inode_recovered_writer_claim(struct inode *inode, struct host *host,
  */
 int
 inode_recovered_writer_release(struct inode *inode, struct host *host,
-	struct peer *peer, const char *diag)
+	struct peer *peer, int modified, const char *diag)
 {
 	struct inode_activity *ia = inode->u.c.activity;
 
@@ -3262,9 +3279,15 @@ inode_recovered_writer_release(struct inode *inode, struct host *host,
 		return (0);
 	if (inode_recovered_claim_remove(peer, inode->i_number))
 		--ia->u.f.recovered_claimed;
+	else if (!modified)
+		return (0);
 	else if (ia->u.f.recovered_writers <= ia->u.f.recovered_claimed)
 		return (0); /* all of them belong to the other peers */
-	return (inode_recovered_writers_release_n(inode, host, 1, 0, diag));
+	else if (host_supports_write_open_claim(host))
+		return (0); /* this gfsd process is not a recovered writer */
+	return (inode_recovered_writers_release_n(inode, host, 1,
+	    modified ? RECOVERED_WRITERS_CLOSED : RECOVERED_WRITERS_UNMODIFIED,
+	    diag));
 }
 
 /*
@@ -3310,7 +3333,8 @@ inode_recovered_writers_peer_free(struct peer *peer)
 		    (long long)inode->i_number, (long long)inode->i_gen,
 		    host_name(ia->u.f.recovered_host));
 		(void)inode_recovered_writers_release_n(inode,
-		    ia->u.f.recovered_host, 1, 1, diag);
+		    ia->u.f.recovered_host, 1, RECOVERED_WRITERS_ABANDONED,
+		    diag);
 	}
 }
 
@@ -3341,13 +3365,27 @@ inode_recovered_writers_watcher(void *arg)
 	struct inode *inode;
 	struct inode_activity *ia;
 	struct host *host;
-	int done, expired, disconnected, unclaimed;
+	int done, expired, disconnected, unclaimed, transaction;
 	const char *reason;
 	static const char diag[] = "inode_recovered_writers_watcher";
 
 	for (;;) {
 		gfarm_sleep(RECOVERED_WRITERS_WATCH_INTERVAL);
 		giant_lock();
+		if (recovered_records_invalid) {
+			/*
+			 * the invalid records which were found by
+			 * inode_recovered_writers_activate().  if this is
+			 * in read_only mode, they are removed when it is
+			 * disabled.
+			 */
+			recovered_records_invalid = 0;
+			if (!gfarm_read_only_mode() &&
+			    db_begin(diag) == GFARM_ERR_NO_ERROR) {
+				inode_writing_record_read_only_disabled();
+				db_end(diag);
+			}
+		}
 		expired = time(NULL) - recovered_writers_activated >=
 		    gfarm_metadb_heartbeat_interval * 2;
 		done = 1;
@@ -3387,8 +3425,11 @@ inode_recovered_writers_watcher(void *arg)
 			    (long long)inode->i_number,
 			    (long long)inode->i_gen,
 			    unclaimed, host_name(host), reason);
+			transaction = db_begin(diag) == GFARM_ERR_NO_ERROR;
 			(void)inode_recovered_writers_release_n(inode, host,
-			    unclaimed, 1, diag);
+			    unclaimed, RECOVERED_WRITERS_ABANDONED, diag);
+			if (transaction)
+				db_end(diag);
 		}
 		if (done)
 			recovered_writers_watching = 0;
@@ -3424,12 +3465,13 @@ inode_recovered_writers_activate(void)
 			inum_set_remove(writing_record_set, inums[i]);
 	}
 	free(inums);
-	if (count == 0)
-		return;
-	gflog_notice(GFARM_MSG_UNFIXED,
-	    "the writers of %d file(s) are recovered", count);
-	recovered_writers_activated = time(NULL);
-	if (recovered_writers_watching)
+	if (count > 0) {
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "the writers of %d file(s) are recovered", count);
+		recovered_writers_activated = time(NULL);
+	}
+	if ((count == 0 && !recovered_records_invalid) ||
+	    recovered_writers_watching)
 		return;
 	e = create_detached_thread(inode_recovered_writers_watcher, NULL);
 	if (e != GFARM_ERR_NO_ERROR)
@@ -11309,6 +11351,8 @@ inode_xattr_list_get_cached_by_patterns(gfarm_ino_t inum,
 		++nxattrs;
 
 	for (entry = xattrs->head; entry != NULL; entry = entry->next) {
+		if (xattr_is_writing_host(0, entry->name))
+			continue; /* internal use only */
 		for (j = 0; j < npattern; j++) {
 			if (gfarm_pattern_match(patterns[j], entry->name, 0)) {
 				++nxattrs;
@@ -11347,6 +11391,8 @@ inode_xattr_list_get_cached_by_patterns(gfarm_ino_t inum,
 	for (entry = xattrs->head;
 	     entry != NULL && i < nxattrs;
 	     entry = entry->next) {
+		if (xattr_is_writing_host(0, entry->name))
+			continue; /* internal use only */
 		for (j = 0; j < npattern; j++) {
 			if (gfarm_pattern_match(patterns[j], entry->name, 0)) {
 				list[i].name = strdup_log(entry->name, diag);

@@ -584,6 +584,9 @@ protocol_switch(struct peer *peer, int from_client, int skip, int level,
 	case GFM_PROTO_WRITE_OPEN_CLAIM:
 		e = gfm_server_write_open_claim(peer, from_client, skip);
 		break;
+	case GFM_PROTO_WRITE_OPEN_RELEASE:
+		e = gfm_server_write_open_release(peer, from_client, skip);
+		break;
 	case GFM_PROTO_REPLICA_GET_CKSUM:
 		e = gfm_server_replica_get_cksum(peer, from_client, skip);
 		break;

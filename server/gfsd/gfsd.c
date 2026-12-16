@@ -3572,7 +3572,26 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 	gfarm_uint64_t cookie;
 	gfarm_int32_t gen_update_result = -1;
 
-	if ((e = fhclose_request(fe))!= GFARM_ERR_NO_ERROR)
+	/*
+	 * a file which is opened for writing but is not written is not
+	 * closed by GFM_PROTO_FHCLOSE_WRITE.  tell gfmd that this process
+	 * does not write the file any more, see file_table_claim_write_open().
+	 * the error is ignored except a connection error, since gfmd does
+	 * not know this writer unless the gfmd failed over.
+	 */
+	e = GFARM_ERR_NO_ERROR;
+	if ((fe->flags & (FILE_FLAG_WRITABLE|FILE_FLAG_WRITTEN)) ==
+	    FILE_FLAG_WRITABLE) {
+		e = gfm_client_write_open_release(gfm_server,
+		    fe->ino, fe->gen);
+		if (!IS_CONNECTION_ERROR(e))
+			e = GFARM_ERR_NO_ERROR;
+	}
+	if (e != GFARM_ERR_NO_ERROR)
+		gflog_gfmd_problem(GFARM_MSG_UNFIXED, e,
+		    "%s: write open release: %s", diag,
+		    gfarm_error_string(e));
+	else if ((e = fhclose_request(fe)) != GFARM_ERR_NO_ERROR)
 		gflog_gfmd_problem(GFARM_MSG_1003344, e,
 		   "%s: fhclose request: %s", diag, gfarm_error_string(e));
 	else if ((e = fhclose_result(fe, &cookie, &gen_update_result))
