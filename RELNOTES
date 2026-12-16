@@ -57,6 +57,12 @@ Bug fix
   replica_check_host_down_thresh passed, but at the next replica_check,
   e.g. the periodic one of every 6 hours.  replica_check runs when
   replica_check_host_down_thresh passes now [#1414]
+* gfsd - the first replication from a host fails with "protocol
+  error" or "broken pipe" on each destination host after gfsd on the
+  source host is restarted, and the file remains with fewer replicas
+  unless ncopy is specified.  The replication worker of gfsd, which is
+  introduced in Gfarm 2.8.11, reconnects to the source gfsd and tries
+  again [#1417]
 
 Release note for Gfarm 2.8.13
 =============================
