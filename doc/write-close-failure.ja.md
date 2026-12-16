@@ -187,6 +187,38 @@ gfmd <notice> inode_new_generation_by_fd_finish: inode I:G: the checksum is remo
 gfmd <info> [1005130] config changed by (USER@HOST): read_only disabled
 ```
 
+### スプールに残ったファイルと同じ名前が、gfsd の再起動より前に使われた
+
+gfmd が知らないファイルがスプールに残ることがあります。たとえば、旧マスターが成功を返したメタデータの更新が、フェイルオーバーで新しいマスターに届いていなかった場合（同期スレーブの時間切れ、非同期スレーブの昇格）です。新しいマスターは、失われた更新で使われた inode 番号と世代を、別のファイルや次の更新にもう一度割り当てます。そのため、gfsd を再起動する（スプールチェックが `/lost+found` に移す）より前に、残ったファイルと同じスプール上の名前が使われることがあります。
+
+Gfarm 2.8.13 以前の gfsd では、新しいファイルが残ったファイルの内容を引き継ぐ、または残ったファイルが黙って上書きされることがありました。Gfarm 2.8.14 以降の gfsd は、スプール上の名前を使う前に、そこにある gfmd が知らないファイルを退避します。空のファイルは退避せず、削除するか置き換えます。
+
+| 場面 | gfsd の動作 |
+| --- | --- |
+| ファイルの新規作成 | その場で `/lost+found` に登録する |
+| 書き込んだファイルのクローズ（新しい世代への名前の変更先） | スプールの最上位ディレクトリに移し、クローズのあとで `/lost+found` に登録する |
+| `/lost+found` に移すファイルの移動先（スプールチェック） | 同上（移動のあとで登録する） |
+| 複製の受け取り | スプールの最上位ディレクトリに移し、複製を受け取ったあとで比べる。同じ内容なら削除する。違う場合、比べられない場合、複製が失敗した場合は残し、次回の起動時のスプールチェックが `/lost+found` に登録する |
+
+```
+gfsd <warning> open: I:G: a file which gfmd does not know was in the spool (S bytes), moved to /lost+found/X-HOST
+gfsd <warning> GFS_PROTO_CLOSE: I:G: a file which gfmd does not know was in the spool, moved to /lost+found/X-HOST
+gfsd <warning> GFS_PROTO_REPLICA_ADD_FROM: I:G: a file which gfmd does not know was in the spool (it differs from the replica which is received now), moved to PATH, it will be registered to /lost+found at the next spool_check
+gfsd <info> GFS_PROTO_REPLICA_ADD_FROM: I:G: a file which gfmd does not know was in the spool, it has the same content as the replica which is received now, removed
+```
+
+`I:G` は、その名前を使おうとした（新しい）ファイルの inode 番号と世代です。退避されたファイルは、同じ番号を持っていた別のファイル、または同じファイルの失われた更新の内容です。行頭の `open` などは、見つけた処理の名前です。`PATH` はスプールの最上位ディレクトリのファイルで、スプール内のパス名の `/` を `_` に変えた名前（`data_00000000_00_00_00_...`）です。
+
+最後の info は、複製の途中で gfmd がフェイルオーバーした場合に出ます。新しいマスターはその複製作成を知らないので、受け取りを終えた複製は登録されずに残ります（gfmd のログは `orphan replication`）。同じホストにもう一度複製が作られると、残っていたファイルは受け取った複製と同じ内容なので、削除されます。対応は不要です。
+
+`/lost+found` に同じ名前がすでにあるなど、その場で登録できない場合は、スプールの最上位ディレクトリに残り、次回の起動時のスプールチェックがもう一度登録します。
+
+```
+gfsd <warning> GFS_PROTO_CLOSE: I:G: a file which gfmd does not know was in the spool, it cannot be registered to /lost+found now (ERROR), moved to PATH, it will be registered at the next spool_check
+```
+
+warning が出たファイルは、利用者の書き込んだ内容である可能性があります。`/lost+found` のファイルの内容を確認し、必要なら利用者に渡すか、書き戻します（「複製なしになったファイルを復旧する」の手順 4）。フェイルオーバーで失われた更新そのものは、この動作では戻りません。
+
 ### 9. 読み出し専用モードの間に、書き込んだファイルをクローズした（クローズの遅延）
 
 書き込んだ内容が失われるわけではありませんが、クライアントにはエラーを返すので、関連する動作としてまとめます。gfmd は読み出し専用モードの間、書き込んだファイルのクローズを断ります（メタデータを更新できないため）。gfsd は、読み出し専用モードが解除されるまでクローズをやり直します。間隔は最初が 1 秒で、`spool_server_read_only_retry_interval`（デフォルト 10 秒）まで倍にしていきます。
@@ -278,6 +310,9 @@ gfmd がフェイルオーバーした場合、`gfstatus -Mm` で設定した読
 | gfmd notice [1003497] | `inode I:G on HOST -> I2:G2: moved to lost+found` | スプール上のファイルを `/lost+found` に登録した |
 | gfsd notice [1003528] | `(I:G): size mismatch, moved to /lost+found/X-HOST` | メタデータとサイズが合わないファイルを `/lost+found` に移した |
 | gfsd notice [1003529] | `unknown file is found: registered to /lost+found/X-HOST` | メタデータにないファイルを `/lost+found` に登録した |
+| gfsd warning | `I:G: a file which gfmd does not know was in the spool ..., moved to /lost+found/X-HOST` | スプール上の名前を使う前に、そこにあった gfmd が知らないファイルを `/lost+found` に登録した。内容を確認する |
+| gfsd warning | `I:G: a file which gfmd does not know was in the spool ..., moved to PATH, it will be registered ... at the next spool_check` | 同上。その場では登録できないので、スプールの最上位ディレクトリに移した。括弧内は理由。次回の起動時のスプールチェックが `/lost+found` に登録する |
+| gfsd info | `I:G: a file which gfmd does not know was in the spool, it has the same content as the replica which is received now, removed` | 複製の受け取り先に、同じ内容のファイルが残っていた（フェイルオーバーで記録されなかった複製）。対応は不要 |
 | gfsd warning [1000484] | `fd F: stat failed at close: ERROR` | クローズのとき、スプール上のファイルの `fstat` が失敗した。開いているファイルなので、通常はディスクの入出力エラー。サイズと更新時刻をファイルから取り直さずにクローズを続ける。クライアントのクローズは、このエラーで失敗する（クローズが遅延した場合は `close delayed until read-only mode is disabled`）。ディスクとそのホストの複製を確認する |
 
 ## 管理者の対応
@@ -350,6 +385,8 @@ $ gfwhere -al <path>   # 複製のあるホストと状態
 
 名前の変更に失敗したケース（ケース 3）では、gfsd の再起動なしに、その場で `/lost+found` に登録されています。
 
+gfsd を再起動する前に、スプール上の同じ名前が別のファイルや次の更新で使われた場合も、Gfarm 2.8.14 以降の gfsd はその場で `/lost+found` に登録するか、スプールの最上位ディレクトリに移します（「スプールに残ったファイルと同じ名前が、gfsd の再起動より前に使われた」を参照）。gfsd のログで `a file which gfmd does not know` を探してください。`/lost+found` の名前は上と同じ形式です。
+
 スプールチェックを無効にしている場合（`spool_check_level disable`）は、gfsd の再起動で `/lost+found` に移らず、無効にされた複製は削除されます。必要な場合は、再起動の前にスプールから直接コピーしてください。
 
 ### 複製なしになったファイルを復旧する
@@ -384,3 +421,4 @@ gfmd の再起動やフェイルオーバーが重なった場合（ケース 8�
 - **読み出し専用モードの間に gfsd がクローズせず終了した場合、複製を無効にするのは解除時です（ケース 5）。** それまでは gfmd のメモリ上で読み出しの対象から外しているだけです。解除前に gfmd が再起動またはフェイルオーバーすると、この状態は失われ、書き換えられた可能性のある複製が有効なまま残ります。その gfsd を再起動するまで、どの複製を読むかによって、書き込んだ内容（メタデータのサイズまで）と前の内容のどちらかが読めます。書き込みでサイズが変わっていれば、gfsd の再起動時のスプールチェックがその複製を `/lost+found` に移します。サイズが同じ場合は検出されません。
 - **読み出し専用モードの間のクローズは、成功を返しても、gfsd の停止で完了しないことがあります（ケース 9）。** 遅延中のクローズは gfsd のメモリにだけあります。解除前に gfsd が強制終了されると、ケース 5 と同じ結果になります。読み出し専用モードは、書き込み中のファイルがないときに有効にしてください。
 - **gfsd の再起動で内容が動きます。** 無効にされた複製は、その gfsd を再起動するまでスプールに残り、再起動で `/lost+found` に移ります。gfmd を再起動すると、この「残しておく」指定も失われ、通常どおり削除されます。必要な内容は gfmd を再起動する前に取り出してください。
+- **スプールに残った gfmd が知らないファイルは、gfsd の再起動より前に動くことがあります。** 同じ inode 番号と世代の名前が使われると、Gfarm 2.8.14 以降の gfsd は `/lost+found` かスプールの最上位ディレクトリに移します。Gfarm 2.8.13 以前の gfsd では、黙って上書きされるか、新しいファイルの内容として読めてしまいます。スプールの最上位ディレクトリに移ったファイルが `/lost+found` に入るのは、その gfsd の次回の起動時です（`spool_check_level` が `lost_found` の場合）。
