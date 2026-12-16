@@ -227,8 +227,8 @@ lost_found_dst_displace(char *dst, struct lost_found_displaced *d,
 		return (save_errno == ENOENT ? GFARM_ERR_NO_ERROR :
 		    gfarm_errno_to_error(save_errno));
 	}
-	d->path = move_to_local_lost_found(dst,
-	    "a file which gfmd does not know was in the spool", diag);
+	/* lost_found_displaced_register() logs this */
+	d->path = move_to_local_lost_found(dst, diag);
 	if (d->path == NULL) {
 		close(d->fd);
 		d->fd = -1;
@@ -254,8 +254,11 @@ lost_found_displaced_register(struct lost_found_displaced *d,
 	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_warning(GFARM_MSG_UNFIXED,
 		    "%s: %lld:%lld: a file which gfmd does not know "
-		    "remains at %s", diag,
-		    (long long)inum, (long long)gen, d->path);
+		    "was in the spool, it cannot be registered to "
+		    "/lost+found now (%s), moved to %s, "
+		    "it will be registered at the next spool_check", diag,
+		    (long long)inum, (long long)gen, gfarm_error_string(e),
+		    d->path);
 	} else {
 		if (unlink(d->path) == -1)
 			gflog_error_errno(GFARM_MSG_UNFIXED, "%s: unlink(%s)",
