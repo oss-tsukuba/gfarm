@@ -51,7 +51,8 @@ Bug fix
   error" or "broken pipe" on each destination host after gfsd on the
   source host is restarted, and the file remains with fewer replicas
   unless ncopy is specified.  The replication worker of gfsd, which is
-  introduced in Gfarm 2.8.11, reconnects to the source gfsd [#1417]
+  introduced in Gfarm 2.8.11, reconnects to the source gfsd and tries
+  again [#1417]
 
 Release note for Gfarm 2.8.13
 =============================
