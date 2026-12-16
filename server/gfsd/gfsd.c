@@ -5559,6 +5559,40 @@ replica_receive(struct replication_request *rep,
 	}
 }
 
+/*
+ * the connection to the source gfsd is kept while the replicator is idle.
+ * if it becomes readable in the meantime, the source gfsd closed it,
+ * e.g. the gfsd was restarted, since no reply is pending.
+ */
+static int
+replicator_connection_is_closed(struct gfs_connection *gfs_server)
+{
+	int rv, fd = gfs_client_connection_fd(gfs_server);
+#ifdef HAVE_POLL
+	struct pollfd pfd;
+
+	do {
+		pfd.fd = fd;
+		pfd.events = POLLIN;
+		pfd.revents = 0;
+		rv = poll(&pfd, 1, 0);
+	} while (rv == -1 && errno == EINTR);
+#else /* !HAVE_POLL */
+	fd_set fds;
+	struct timeval tv;
+
+	if (fd >= FD_SETSIZE)
+		return (0);
+	do {
+		FD_ZERO(&fds);
+		FD_SET(fd, &fds);
+		tv.tv_sec = tv.tv_usec = 0;
+		rv = select(fd + 1, &fds, NULL, NULL, &tv);
+	} while (rv == -1 && errno == EINTR);
+#endif /* !HAVE_POLL */
+	return (rv > 0);
+}
+
 void
 replicator_main(int req_fd, int res_fd,
 	const char *host, int port,
@@ -5610,6 +5644,7 @@ replicator_main(int req_fd, int res_fd,
 			diag, host, port);
 
 		gfarm_int32_t dst_err = GFARM_ERR_NO_ERROR;
+		gfarm_int32_t src_err = GFARM_ERR_NO_ERROR;
 		struct replication_request req;
 		union replication_results res;
 		char *local_path = NULL;
@@ -5665,11 +5700,32 @@ replicator_main(int req_fd, int res_fd,
 			diag, (long long)req.ino, (long long)req.gen,
 			host, port);
 
+		if (replicator_connection_is_closed(gfs_server)) {
+			gflog_info(GFARM_MSG_UNFIXED,
+				"%s: connection to %s:%d is closed, "
+				"reconnecting", diag, host, port);
+			gfs_client_connection_free(gfs_server);
+			gfs_server = NULL;
+			src_err = gfs_client_connect(host, port, user,
+			    peer_addr, &gfs_server);
+			if (src_err != GFARM_ERR_NO_ERROR) {
+				gflog_notice(GFARM_MSG_UNFIXED,
+					"reconnect to %s:%d failed: %s",
+					host, port,
+					gfarm_error_string(src_err));
+				gfs_server = NULL;
+			}
+		}
+
 		/* open local file for receiving replica */
 		gfsd_local_path(req.ino, req.gen, diag, &local_path);
-		local_fd = open_data(local_path, O_WRONLY|O_CREAT|O_TRUNC);
+		if (src_err == GFARM_ERR_NO_ERROR)
+			local_fd = open_data(local_path,
+			    O_WRONLY|O_CREAT|O_TRUNC);
 
-		if (local_fd == -1) {
+		if (src_err != GFARM_ERR_NO_ERROR) {
+			/* failed to reconnect */
+		} else if (local_fd == -1) {
 			save_errno = errno;
 			dst_err = gfarm_errno_to_error(save_errno);
 			gflog_error(GFARM_MSG_1002182,
@@ -5682,12 +5738,15 @@ replicator_main(int req_fd, int res_fd,
 				"%s: %lld:%lld: race detected",
 				diag, (long long)req.ino, (long long)req.gen);
 		}
+		free(local_path);
 
-		if (dst_err == GFARM_ERR_NO_ERROR) {
+		if (dst_err == GFARM_ERR_NO_ERROR &&
+		    src_err == GFARM_ERR_NO_ERROR) {
 			replica_receive(&req, gfs_server, local_fd,
 				&res, host, port, diag);
 			local_fd = -1;
 		} else {
+			res.recv.e.src_errcode = src_err;
 			res.recv.e.dst_errcode = dst_err;
 
 			if (local_fd >= 0) {
@@ -5715,6 +5774,8 @@ replicator_main(int req_fd, int res_fd,
 				rv, sz);
 			break;
 		}
+		if (gfs_server == NULL) /* failed to reconnect */
+			break;
     }
 
     if (gfs_server != NULL)

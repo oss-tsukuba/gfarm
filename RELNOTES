@@ -47,6 +47,11 @@ Bug fix
   specified by -h fails, e.g. with "file migrated" when the file is
   being written by another client on another host.  Only a file
   created by gfreg is removed [#1409]
+* gfsd - the first replication from a host fails with "protocol
+  error" or "broken pipe" on each destination host after gfsd on the
+  source host is restarted, and the file remains with fewer replicas
+  unless ncopy is specified.  The replication worker of gfsd, which is
+  introduced in Gfarm 2.8.11, reconnects to the source gfsd [#1417]
 
 Release note for Gfarm 2.8.13
 =============================
