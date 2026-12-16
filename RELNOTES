@@ -63,6 +63,11 @@ Bug fix
   unless ncopy is specified.  The replication worker of gfsd, which is
   introduced in Gfarm 2.8.11, reconnects to the source gfsd and tries
   again [#1417]
+* gfrep - "no space" is reported when every destination host already
+  has a replica, e.g. when the number of the destination hosts is less
+  than the number of replicas specified by -N.  "no filesystem node"
+  is reported instead, and "no space" only when a destination host
+  does not have enough space [#1423]
 
 Release note for Gfarm 2.8.13
 =============================
