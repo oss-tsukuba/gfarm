@@ -3318,8 +3318,10 @@ copy_to_lost_found(struct file_entry *fe)
 	if (register_to_lost_found(1,
 	    fe->local_fd_rdonly != -1 ? fe->local_fd_rdonly : fe->local_fd,
 	    fe->ino, fe->gen) == GFARM_ERR_NO_ERROR)
-		gflog_notice(GFARM_MSG_1004193, "lost file due to write "
-		    "conflict is moved to /lost+found/%016llX%016llX-%s",
+		gflog_warning(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
+		    "what was written is not reflected to the file, "
+		    "it is saved as /lost+found/%016llX%016llX-%s",
+		    (long long)fe->ino, (long long)fe->gen,
 		    (unsigned long long)fe->ino, (unsigned long long)fe->gen,
 		    canonical_self_name);
 }
@@ -3615,7 +3617,8 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 				gflog_gfmd_problem(GFARM_MSG_1003509, e,
 				    "inode %lld generation %lld -> %lld: "
 				    "error occurred during close operation "
-				    "for writing after gfmd failover: %s",
+				    "for writing after reconnecting to gfmd: "
+				    "%s",
 				    (long long)fe->ino, (long long)fe->gen,
 				    (long long)fe->new_gen,
 				    gfarm_error_string(e));
@@ -3623,7 +3626,8 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 				gflog_gfmd_problem(GFARM_MSG_1003510, e,
 				    "inode %lld generation %lld: "
 				    "error occurred during close operation "
-				    "for writing after gfmd failover: %s",
+				    "for writing after reconnecting to gfmd: "
+				    "%s",
 				    (long long)fe->ino, (long long)fe->gen,
 				    gfarm_error_string(e));
 			/* the close is retried in the read_only mode */
@@ -3860,11 +3864,14 @@ close_fd_somehow_common(struct gfp_xdr *client,
 				reconnected = 1;
 			}
 			if (e != GFARM_ERR_NO_ERROR) {
-				gflog_error(GFARM_MSG_UNFIXED,
-				    "fhclose_fd: inode %lld generation %lld: "
-				    "%s", (long long)fe->ino,
-				    (long long)fe->gen,
-				    gfarm_error_string(e));
+				/* fhclose_fd() logs that, if it was written */
+				if ((fe->flags & FILE_FLAG_WRITTEN) == 0)
+					gflog_error(GFARM_MSG_UNFIXED,
+					    "fhclose_fd: inode %lld "
+					    "generation %lld: %s",
+					    (long long)fe->ino,
+					    (long long)fe->gen,
+					    gfarm_error_string(e));
 			} else if (reconnected)
 				failedover = 1;
 		}

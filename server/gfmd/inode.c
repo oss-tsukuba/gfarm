@@ -1695,6 +1695,8 @@ update_replicas(struct inode *inode, struct host *spool_host,
  *	total_num_inodes_mutex, dead_file_copy_scan.mutex
  * SLEEPS: yes (dbq.mutex)
  */
+static void inode_orphaned_writer_forget(gfarm_ino_t);
+
 static void
 inode_remove(struct inode *inode, struct dirset *tdirset)
 {
@@ -1708,6 +1710,7 @@ inode_remove(struct inode *inode, struct dirset *tdirset)
 		return;
 	}
 
+	inode_orphaned_writer_forget(inode->i_number);
 	inode_remove_all_xattrs(inode);
 
 	if (inode->u.c.activity != NULL)
@@ -2902,6 +2905,145 @@ inum_set_remove(struct gfarm_hash_table *set, gfarm_ino_t inum)
 		(void)gfarm_hash_purge(set, &inum, sizeof(inum));
 }
 
+/*
+ * the files which a gfsd process may close by GFM_PROTO_FHCLOSE_WRITE
+ * although this gfmd already gave up the writer (an orphaned writer),
+ * i.e. a recovered writer was abandoned.
+ * the replica on the host is not protected then, and the file may be
+ * updated on another host.
+ * (if the connection of a gfsd process is lost without a failover,
+ * the replica is held until the gfsd is restarted, and the close is
+ * refused because the host does not have a replica.)
+ * what the orphaned writer wrote is obsolete after that,
+ * even if the host has a replica again by a replication.
+ * the generation which was the current one at such an update is
+ * remembered, and the close with a generation which is not newer
+ * than that is refused, see inode_file_handle_update().
+ *
+ * a close with an old generation cannot be refused without this,
+ * because a gfsd process does not know the generation updates by
+ * the other processes on the same host.
+ *
+ * this is not recorded in the backend DB, i.e. the close is accepted as
+ * before if this gfmd is restarted or failed over.  only one host is
+ * remembered for a file.
+ */
+struct inode_orphaned_writer {
+	struct host *host;
+	int superseded;
+	gfarm_int64_t superseded_gen;
+};
+#define ORPHANED_WRITER_SET_SIZE	3079	/* prime */
+static struct gfarm_hash_table *orphaned_writer_set = NULL;
+
+static struct inode_orphaned_writer *
+inode_orphaned_writer_lookup(gfarm_ino_t inum)
+{
+	struct gfarm_hash_entry *entry;
+
+	if (orphaned_writer_set == NULL)
+		return (NULL);
+	entry = gfarm_hash_lookup(orphaned_writer_set, &inum, sizeof(inum));
+	return (entry == NULL ? NULL : gfarm_hash_entry_data(entry));
+}
+
+static void
+inode_orphaned_writer_forget(gfarm_ino_t inum)
+{
+	if (orphaned_writer_set != NULL)
+		(void)gfarm_hash_purge(orphaned_writer_set,
+		    &inum, sizeof(inum));
+}
+
+/*
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+static void
+inode_orphaned_writer_add(struct inode *inode, struct host *host)
+{
+	struct gfarm_hash_entry *entry;
+	struct inode_orphaned_writer *o;
+	gfarm_ino_t inum = inode->i_number;
+	int created;
+
+	if (host == NULL || !inode_is_file(inode))
+		return;
+	if (orphaned_writer_set == NULL)
+		orphaned_writer_set = gfarm_hash_table_alloc(
+		    ORPHANED_WRITER_SET_SIZE,
+		    gfarm_hash_default, gfarm_hash_key_equal_default);
+	if (orphaned_writer_set == NULL ||
+	    (entry = gfarm_hash_enter(orphaned_writer_set,
+	    &inum, sizeof(inum), sizeof(*o), &created)) == NULL) {
+		/* the close is accepted as before */
+		gflog_notice(GFARM_MSG_UNFIXED, "inode %lld:%lld: no memory "
+		    "to remember the orphaned writer on %s",
+		    (long long)inum, (long long)inode->i_gen,
+		    host_name(host));
+		return;
+	}
+	o = gfarm_hash_entry_data(entry);
+	if (created || o->host != host) {
+		o->host = host;
+		o->superseded = 0;
+		o->superseded_gen = 0;
+	}
+}
+
+/* the generation `old_gen' of the file was updated on `spool_host' */
+static void
+inode_orphaned_writer_generation_updated(struct inode *inode,
+	struct host *spool_host, gfarm_int64_t old_gen)
+{
+	struct inode_orphaned_writer *o;
+
+	if (orphaned_writer_set == NULL ||
+	    (o = inode_orphaned_writer_lookup(inode->i_number)) == NULL ||
+	    o->host == spool_host)
+		return;
+	o->superseded = 1;
+	o->superseded_gen = old_gen;
+}
+
+/*
+ * returns TRUE, if what the gfsd process on `spool_host' wrote to
+ * the generation `gen' is obsolete.
+ */
+static int
+inode_orphaned_writer_is_superseded(struct inode *inode,
+	struct host *spool_host, gfarm_int64_t gen,
+	gfarm_int64_t *superseded_genp)
+{
+	struct inode_orphaned_writer *o =
+	    inode_orphaned_writer_lookup(inode->i_number);
+
+	if (o == NULL || o->host != spool_host || !o->superseded ||
+	    gen > o->superseded_gen)
+		return (0);
+	*superseded_genp = o->superseded_gen;
+	return (1);
+}
+
+static void
+inode_orphaned_writer_host_removed(struct host *host)
+{
+	struct gfarm_hash_iterator it;
+	struct inode_orphaned_writer *o;
+
+	if (orphaned_writer_set == NULL)
+		return;
+	for (gfarm_hash_iterator_begin(orphaned_writer_set, &it);
+	    !gfarm_hash_iterator_is_end(&it);) {
+		o = gfarm_hash_entry_data(gfarm_hash_iterator_access(&it));
+		if (o->host == host)
+			gfarm_hash_iterator_purge(&it);
+		else
+			gfarm_hash_iterator_next(&it);
+	}
+}
+
 /* the members may be removed while the result is used */
 static gfarm_ino_t *
 inum_set_to_array(struct gfarm_hash_table *set, size_t *np)
@@ -3191,6 +3333,8 @@ inode_recovered_writers_release_n(struct inode *inode, struct host *host,
 		return (0);
 	if (n <= 0 || n > ia->u.f.recovered_writers)
 		n = ia->u.f.recovered_writers;
+	if (how == RECOVERED_WRITERS_ABANDONED)
+		inode_orphaned_writer_add(inode, host);
 	ia->u.f.recovered_writers -= n;
 	ia->u.f.writers -= n;
 	ia->u.f.spool_writers -= n;
@@ -3357,7 +3501,7 @@ inode_recovered_writers_peer_free(struct peer *peer)
 			continue; /* should not happen */
 		--ia->u.f.recovered_claimed;
 		gflog_notice(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
-		    "gfsd on %s exited without closing the file "
+		    "gfsd on %s was disconnected without closing the file "
 		    "which was opened for writing before this gfmd "
 		    "became the master",
 		    (long long)inode->i_number, (long long)inode->i_gen,
@@ -3532,6 +3676,7 @@ inode_recovered_writers_host_removed(struct host *host)
 		(void)inode_recovered_writers_release_n(inode, host, 0,
 		    RECOVERED_WRITERS_ABANDONED, diag);
 	}
+	inode_orphaned_writer_host_removed(host);
 }
 
 /*
@@ -7970,6 +8115,10 @@ inode_file_update_common(struct inode *inode, enum inode_close_mode close_mode,
 		}
 	}
 
+	if (inode->i_gen != old_gen)
+		inode_orphaned_writer_generation_updated(inode, spool_host,
+		    old_gen);
+
 	return (generation_updated);
 }
 
@@ -8042,14 +8191,20 @@ inode_file_handle_update(struct inode *inode, enum inode_close_mode close_mode,
 	char **trace_logp, const char *diag)
 {
 	struct host *writing_spool_host;
+	gfarm_int64_t superseded_gen;
 
 	if (!inode_has_replica(inode, spool_host) &&
 	    inode_replica_abandoned_modified(inode, spool_host) == NULL) {
-		/* this replica became obsolete during gfmd failover */
+		/*
+		 * this replica became obsolete after gfmd gave up the
+		 * writer, at a failover of gfmd or a disconnection of
+		 * the gfsd process
+		 */
 		gflog_error(GFARM_MSG_1004023,
 		    "inode_file_handle_update: "
-		    "inode %lld:%lld modification on %s "
-		    "is lost during gfmd failover, current generation %lld",
+		    "inode %lld:%lld modification on %s is obsolete, "
+		    "the host does not have a replica of the file any more, "
+		    "current generation %lld",
 		    (long long)inode_get_number(inode), (long long)*old_genp,
 		    host_name(spool_host), (long long)inode_get_gen(inode));
 		return (GFARM_ERR_STALE_FILE_HANDLE);
@@ -8065,6 +8220,24 @@ inode_file_handle_update(struct inode *inode, enum inode_close_mode close_mode,
 		    (long long)inode_get_number(inode), (long long)*old_genp,
 		    host_name(spool_host), (long long)inode_get_gen(inode),
 		    host_name(writing_spool_host));
+		return (GFARM_ERR_STALE_FILE_HANDLE);
+	}
+
+	/*
+	 * the file was updated on another host after this gfmd gave up
+	 * the writer, and the host has a replica of the current generation
+	 * by a replication.  that is not what the gfsd process wrote.
+	 */
+	if (inode_orphaned_writer_is_superseded(inode, spool_host, *old_genp,
+	    &superseded_gen)) {
+		gflog_error(GFARM_MSG_UNFIXED,
+		    "inode_file_handle_update: "
+		    "inode %lld:%lld modification on %s is obsolete, "
+		    "the file was updated on another host "
+		    "at generation %lld, current generation %lld",
+		    (long long)inode_get_number(inode), (long long)*old_genp,
+		    host_name(spool_host), (long long)superseded_gen,
+		    (long long)inode_get_gen(inode));
 		return (GFARM_ERR_STALE_FILE_HANDLE);
 	}
 
