@@ -92,13 +92,13 @@ gfmd <notice> [1005917] ...: inode I:G: the replica on HOST is the only one, the
 他に有効な複製がある場合は、書き込みホストの複製を無効にし、他の複製の内容を保ちます。
 
 ```
-gfmd <warning> [1005933] gfsd on USER@HOST exited without closing write-opened file (pid:P fd:F). inode I:G: the replica on the host may be modified and is abandoned, the file keeps the content of the other replicas. the replica is kept on the host until the gfsd is restarted, and then moved to /lost+found/X-HOST (or removed, if the spool check is disabled)
+gfmd <warning> [1005933] gfsd on USER@HOST was disconnected without closing write-opened file (pid:P fd:F). inode I:G: the replica on the host may be modified and is abandoned, the file keeps the content of the other replicas. the replica is kept on the host until the gfsd is restarted, and then moved to /lost+found/X-HOST (or removed, if the spool check is disabled)
 ```
 
 gfmd が読み出し専用モードの間は、メタデータを更新できないので、その場では無効にできません。gfmd はその複製をメモリ上でだけ読み出しの対象から外し、読み出し専用モードの解除時に無効にします。その間も、ファイルは他の複製の内容（前の内容）で読めます。
 
 ```
-gfmd <notice> gfsd on USER@HOST exited without closing write-opened file (pid:P fd:F). inode I:G: the replica on the host may be modified, it is not read in read_only mode, and is abandoned when read_only mode is disabled
+gfmd <notice> gfsd on USER@HOST was disconnected without closing write-opened file (pid:P fd:F). inode I:G: the replica on the host may be modified, it is not read in read_only mode, and is abandoned when read_only mode is disabled
 gfmd <warning> inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified is abandoned, the file keeps the content of the other replicas. the replica is kept on the host until the gfsd is restarted, and then moved to /lost+found/X-HOST (or removed, if the spool check is disabled)
 ```
 
@@ -111,13 +111,13 @@ gfmd <notice> [1005912] ...: inode I:G: the gfsd on HOST is closing the file, th
 複製が 1 つしかない場合や、同じ複製を別のプロセスが書き込み中の場合は無効にできません。複製が 1 つの場合は、gfmd が gfsd にサイズを問い合わせて合わせます（続きはケース 4 と同じログ）。
 
 ```
-gfmd <notice> [1005934] gfsd on USER@HOST exited without closing write-opened file (pid:P fd:F). inode I:G might be modified, the gfsd will be asked about the replica
+gfmd <notice> [1005934] gfsd on USER@HOST was disconnected without closing write-opened file (pid:P fd:F). inode I:G might be modified, the gfsd will be asked about the replica
 ```
 
 問い合わせない場合は、次のメッセージが出ます。
 
 ```
-gfmd <warning> [1004354] gfsd on USER@HOST exited without closing write-opened file (pid:P fd:F). inode I:G might be modified, run gfspooldigest
+gfmd <warning> [1004354] gfsd on USER@HOST was disconnected without closing write-opened file (pid:P fd:F). inode I:G might be modified, run gfspooldigest
 ```
 
 ### 6. 保留中に出るログ
@@ -250,7 +250,7 @@ gfsd <info> failover signal: inode I:G: claimed as write-opened
 知らせた gfsd のプロセスがクローズせずに終了した場合は、ケース 5 と同じ処理（放棄、または複製が 1 つなら問い合わせ）になります。
 
 ```
-gfmd <notice> inode I:G: gfsd on HOST exited without closing the file which was opened for writing before this gfmd became the master
+gfmd <notice> inode I:G: gfsd on HOST was disconnected without closing the file which was opened for writing before this gfmd became the master
 ```
 
 引き継いだ書き込みに対応する gfsd のプロセスが見つからない場合も、ケース 5 と同じ処理になります。理由はログの末尾に出ます。
@@ -267,6 +267,15 @@ gfmd <notice> inode I:G: N recovered writer(s) on HOST are abandoned, since REAS
 | `the gfsd does not claim them` | 書き込みホストは接続したが、どのプロセスも知らせてこない（gfmd の停止中に gfsd のプロセスが終了した、記録が古い、など） | 同上 |
 
 それまでの間、そのファイルの書き込みは記録されたホストに限られます。放棄のあとに gfsd のプロセスがクローズしてきた場合、ファイルがその間に変更されていなければ、複製は有効に戻ります。
+
+放棄のあとにファイルが別のホストで更新されていた場合は、遅れて届いたクローズを拒否します。受け付けると、古い内容に書き足したものが新しい更新を置き換えてしまうためです。書き込んだ内容は反映されず、gfsd が `/lost+found` に登録します。
+
+```
+gfmd <err> inode_file_handle_update: inode I:G modification on HOST is obsolete, the file was updated on another host at generation G1, current generation G2
+gfsd <warning> inode I:G: what was written is not reflected to the file, it is saved as /lost+found/X-HOST
+```
+
+同じホストの別のプロセスが更新していた場合は拒否しません（同じ複製に書き込んでいるので、内容は失われません）。放棄したことは gfmd のメモリにだけあるので、そのあとに gfmd がもう一度再起動またはフェイルオーバーすると、この確認は行われません。
 
 注意点:
 
@@ -297,8 +306,8 @@ gfmd <notice> inode I:G: N recovered writer(s) on HOST are abandoned, since REAS
 | gfmd warning [1005919] | `the gfsd on HOST reported that the replica of generation G does not exist, reverted to G-1: the file keeps the previous content` | 解決。前の内容に戻った。書き込みは反映されていない | 書き込んだ内容が必要なら `/lost+found` から取り出す |
 | gfmd notice [1005922] | `the gfsd on HOST reported that the replica was not renamed to generation G, reverted to G-1: the file has what was written` | 解決（複製 1 つ）。世代だけ戻り、内容は書き込んだもの | 不要 |
 | gfmd err [1005923] | `the gfsd on HOST reported that the replica does not exist, the file has no replica` | 複製 1 つのファイルで、複製がどちらの世代名でも見つからない | `/lost+found` から復旧する |
-| gfmd warning [1005933] | `gfsd on USER@HOST exited without closing write-opened file ... the replica on the host may be modified and is abandoned, the file keeps the content of the other replicas ...` | gfsd がクローズせず終了。書き込みホストの複製を無効にした | 書き込み途中の内容が必要なら、HOST の gfsd を再起動して `/lost+found` から取り出す |
-| gfmd notice | `gfsd on USER@HOST exited without closing write-opened file ... it is not read in read_only mode, and is abandoned when read_only mode is disabled` | 読み出し専用モード中に gfsd がクローズせず終了。書き込みホストの複製を読み出しの対象から外した。解除時に無効にする | 不要 |
+| gfmd warning [1005933] | `gfsd on USER@HOST was disconnected without closing write-opened file ... the replica on the host may be modified and is abandoned, the file keeps the content of the other replicas ...` | gfsd がクローズせず終了。書き込みホストの複製を無効にした | 書き込み途中の内容が必要なら、HOST の gfsd を再起動して `/lost+found` から取り出す |
+| gfmd notice | `gfsd on USER@HOST was disconnected without closing write-opened file ... it is not read in read_only mode, and is abandoned when read_only mode is disabled` | 読み出し専用モード中に gfsd がクローズせず終了。書き込みホストの複製を読み出しの対象から外した。解除時に無効にする | 不要 |
 | gfmd warning | `inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified is abandoned ...` | 読み出し専用モードの解除時に、上の複製を無効にした | 書き込み途中の内容が必要なら、HOST の gfsd を再起動して `/lost+found` から取り出す |
 | gfmd warning | `inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified cannot be abandoned, it is valid again, run gfspooldigest` | 解除時に無効にできなかった（他に有効な複製がなくなった場合など）。複製は有効に戻した | `gfspooldigest` で内容を確認する |
 | gfsd info | `GFS_PROTO_CLOSE_WRITE: inode I:G: the close is delayed until read_only disabled` | 読み出し専用モードの間に書き込んだファイルをクローズした。gfsd がクライアントに遅延を返した。クライアントのクローズは `close delayed until read-only mode is disabled` で失敗し、gfsd が解除後に完了させる（ケース 9） | 不要。クライアントのユーザーは、解除後にファイルを確認する |
@@ -308,7 +317,7 @@ gfmd <notice> inode I:G: N recovered writer(s) on HOST are abandoned, since REAS
 | gfmd notice [1005912] | `the gfsd on HOST is closing the file, the replica which was abandoned is valid again` | 接続が切れただけだった。無効にした複製を戻した | 不要 |
 | gfmd notice [1005915] | `HOST was removed before the gfsd reported whether the replica of generation G exists, reverted to G-1` | 保留中に書き込みホストが削除された。前の内容に戻した | 不要 |
 | gfmd warning [1005914] | `inode I:G: the replica on HOST has not been confirmed for T seconds ...` | 保留や問い合わせ待ちが 10 分以上続いている。保留中のファイルは読めない | HOST の gfsd が停止していれば起動する。接続済みなら、書き込みで開いたままのクライアントや、停止中の他ホストを確認する |
-| gfmd notice [1005934] | `gfsd on USER@HOST exited without closing write-opened file ... might be modified, the gfsd will be asked about the replica` | gfsd がクローズせず終了。複製が 1 つなので、gfsd にサイズを問い合わせる | 不要 |
+| gfmd notice [1005934] | `gfsd on USER@HOST was disconnected without closing write-opened file ... might be modified, the gfsd will be asked about the replica` | gfsd がクローズせず終了。複製が 1 つなので、gfsd にサイズを問い合わせる | 不要 |
 | gfmd notice [1005906] | `GFM_PROTO_REPLICA_LOST: I:G on HOST: the gfsd will be asked about this replica, ignored` | 保留中。複製が見つからないという報告を無視した | 不要 |
 | gfmd notice [1005907] | `I:G on HOST: the gfsd will be asked about this replica, leave it as it is` | 保留中。スプールチェックが見つけた複製をそのままにした | 不要 |
 | gfmd notice [1005908] | `I:G on HOST: abandoned replica, let the gfsd move it to /lost+found` | 無効にした複製をスプールチェックが見つけた。`/lost+found` に移させる | 不要 |
@@ -325,14 +334,16 @@ gfmd <notice> inode I:G: N recovered writer(s) on HOST are abandoned, since REAS
 | gfmd warning [1005932]（行末に `: エラー` が付く場合は err [1005486]） | `gfsd connection to HOST is lost (...) during GFM_PROTO_CLOSE_WRITE: inode I:G may be lost. (size:S)` | クローズの途中で gfsd との接続が切れ、保留も問い合わせもしなかった。複製の状態は不明のまま。行末に `: エラー` が付く `[1005486]` は、gfmd 内部の後始末も失敗したことを示す |
 | gfmd warning [1004010] | `gfsd connection is lost during GFM_PROTO_FHCLOSE_WRITE: inode I:G may be lost.` | 同上（再接続後のクローズの場合） |
 | gfmd warning [1003484] | `inode I:G on host HOST, fd N: new generation rename: ...` | gfsd が名前の変更に失敗したと報告した |
-| gfmd warning [1004354] | `gfsd on USER@HOST exited without closing write-opened file ... might be modified, run gfspooldigest` | gfsd がクローズせず終了したが、複製を無効にできず、gfsd にも問い合わせない（別の書き込みがある、など） |
+| gfmd warning [1004354] | `gfsd on USER@HOST was disconnected without closing write-opened file ... might be modified, run gfspooldigest` | gfsd がクローズせず終了したが、複製を無効にできず、gfsd にも問い合わせない（別の書き込みがある、など） |
 | gfmd notice | `the writers of N file(s) are recovered` | マスターになった gfmd が、書き込み中の状態を引き継いだ（ケース 10） |
 | gfmd notice | `inode I:G: N recovered writer(s) on HOST are abandoned, since REASON` | 引き継いだ書き込みを、クローズされないまま解除した（ケース 10） |
-| gfmd notice | `inode I:G: gfsd on HOST exited without closing the file which was opened for writing before this gfmd became the master` | 同上（gfsd のプロセスが終了した） |
+| gfmd notice | `inode I:G: gfsd on HOST was disconnected without closing the file which was opened for writing before this gfmd became the master` | 同上（gfsd のプロセスが終了した） |
 | gfmd notice | `inode I:G: the record of the writing host is stale or invalid, removed` | 記録が古い（記録のあとにファイルが更新された、ホストや複製がない）ので引き継がなかった（ケース 10） |
 | gfmd notice | `inode I:G: N recovered writer(s) on HOST remain, ... restart the gfsd to release them, if the file is not being written` | 2.8.13 以前の gfsd のホストに、引き継いだ書き込みが残っている（ケース 10 の注意点） |
 | gfsd info | `inode I:G: claimed as write-opened` | gfsd が、書き込みで開いているファイルを新しいマスターに知らせた（ケース 10） |
-| gfmd err [1004023] | `inode I:G modification on HOST is lost during gfmd failover, current generation G2` | フェイルオーバー後、古い世代への書き込みのクローズが届いた。その書き込みは反映されない |
+| gfmd err [1004023] | `inode I:G modification on HOST is obsolete, the host does not have a replica of the file any more, current generation G2` | gfmd との再接続後に届いた書き込みのクローズを拒否した。そのホストの複製は、すでに無効にされ、ファイルから外されている。その書き込みは反映されず、gfsd が `/lost+found` に登録する |
+| gfmd err | `inode I:G modification on HOST is obsolete, the file was updated on another host at generation G1, current generation G2` | 同上。引き継いだ書き込みを放棄したあと、ファイルが別のホストで更新されていた（ケース 10） |
+| gfsd warning | `inode I:G: what was written is not reflected to the file, it is saved as /lost+found/X-HOST` | 再接続後のクローズが拒否された。書き込んだ内容を `/lost+found` に登録した。内容を確認し、必要なら利用者に渡す |
 | gfmd err [1003624] | `replica_check: I:G:USER: lost all replicas` | 有効な複製が 1 つもない。解決するまで繰り返し出る |
 | gfmd warning [1003485] | `inode I:G on HOST: invalid metadata deleted` | gfsd が「複製の実体がない」と報告し、gfmd が複製の登録を外した |
 | gfmd notice [1003558] / warning [1003557] | `I:G on HOST: invalid file replica(, rejected)` | スプールチェックが見つけたファイルは有効な複製ではない |
