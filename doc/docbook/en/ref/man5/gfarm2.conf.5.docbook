@@ -2901,7 +2901,9 @@ This parameter is only available in gfmd.conf.
 <para>
 This statement specifies an interval to start replica check after a
 gfsd is down.  The default value is 10800 seconds (3 hours).
-This behavior can be dynamically chagned by the
+For a gfsd which is already down when gfmd is started or becomes the
+master by a failover, the interval is counted from that time.
+This behavior can be dynamically changed by the
 <command moreinfo="none">gfrepcheck host_down_thresh</command> command.
 </para>
 <para>

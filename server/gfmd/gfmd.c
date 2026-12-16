@@ -1405,6 +1405,7 @@ static void
 transform_to_master(void)
 {
 	struct mdhost *master;
+	int host_down_thresh, host_down_thresh_changed;
 	static const char diag[] = "transform_to_master";
 
 	if (mdhost_self_is_master()) {
@@ -1453,6 +1454,9 @@ transform_to_master(void)
 
 	mdhost_set_self_as_master();
 
+	/* the grace of the hosts which are down starts now */
+	host_transformed_to_master();
+
 	/* this must be after db_journal_wait_for_apply_thread() */
 	dead_file_copy_init_load();
 
@@ -1471,9 +1475,20 @@ transform_to_master(void)
 	start_gfmdc_threads();
 
 	giant_lock();
+	host_down_thresh = gfarm_replica_check_host_down_thresh;
 	dynamic_config_read_file(failover_config_file);
+	host_down_thresh_changed =
+	    host_down_thresh != gfarm_replica_check_host_down_thresh;
 	mdhost_set_self_as_default_master();
 	giant_unlock();
+	/*
+	 * replica_check_init() may have been called before the config file
+	 * is read, since the main thread is already running.  in that case,
+	 * the check for the hosts which are down was scheduled according
+	 * to the old replica_check_host_down_thresh, schedule that again.
+	 */
+	if (host_down_thresh_changed)
+		replica_check_host_down_thresh_changed();
 
 	gflog_info(GFARM_MSG_1002731,
 	    "end transforming to the master gfmd");
