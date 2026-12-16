@@ -3079,6 +3079,7 @@ inode_writing_record_read_only_disabled(void)
 /* the files which have recovered writers */
 struct inode_recovered_writers {
 	struct inode_recovered_writers *next;
+	int unreleasable_logged;
 	gfarm_ino_t inum;
 };
 static struct inode_recovered_writers *recovered_writers_list = NULL;
@@ -3135,6 +3136,7 @@ inode_recovered_writers_activate_one(struct inode *inode, int *countp)
 		return;
 	}
 	r->inum = inode->i_number;
+	r->unreleasable_logged = 0;
 	r->next = recovered_writers_list;
 	recovered_writers_list = r;
 	ia->u.f.recovered_host = host;
@@ -3445,6 +3447,27 @@ inode_recovered_writers_watcher(void *arg)
 				reason = NULL;
 			if (reason == NULL) {
 				done = 0;
+				if (expired && !r->unreleasable_logged) {
+					/*
+					 * the gfsd does not support the
+					 * claim, and does not tell a close
+					 * without a write.
+					 */
+					r->unreleasable_logged = 1;
+					gflog_notice(GFARM_MSG_UNFIXED,
+					    "inode %lld:%lld: "
+					    "%d recovered writer(s) on %s "
+					    "remain, they are not released "
+					    "if the file was closed without "
+					    "a write, since the gfsd is "
+					    "Gfarm 2.8.13 or older.  "
+					    "restart the gfsd to release "
+					    "them, if the file is not "
+					    "being written",
+					    (long long)inode->i_number,
+					    (long long)inode->i_gen,
+					    unclaimed, host_name(host));
+				}
 				continue;
 			}
 			gflog_notice(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
@@ -3466,6 +3489,49 @@ inode_recovered_writers_watcher(void *arg)
 			break;
 	}
 	return (NULL);
+}
+
+/*
+ * the host is removed: the recovered writers on the host are gone,
+ * even if they are claimed, since the file cannot be written on the host
+ * any more.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_recovered_writers_release_n()
+ * SLEEPS: yes (dbq.mutex)
+ */
+void
+inode_recovered_writers_host_removed(struct host *host)
+{
+	struct inode_recovered_writers *r, *next;
+	struct inode_recovered_claim *c, **cp;
+	struct inode *inode;
+	struct inode_activity *ia;
+	static const char diag[] = "inode_recovered_writers_host_removed";
+
+	for (r = recovered_writers_list; r != NULL; r = next) {
+		next = r->next; /* `r' may be freed */
+		inode = inode_lookup(r->inum);
+		if (inode == NULL || !inode_is_file(inode) ||
+		    (ia = inode->u.c.activity) == NULL ||
+		    ia->u.f.recovered_host != host)
+			continue;
+		for (cp = &recovered_claims; (c = *cp) != NULL; ) {
+			if (c->inum == r->inum) {
+				*cp = c->next;
+				free(c);
+			} else
+				cp = &c->next;
+		}
+		ia->u.f.recovered_claimed = 0;
+		gflog_notice(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
+		    "%d recovered writer(s) on %s are abandoned, "
+		    "since the host is removed",
+		    (long long)inode->i_number, (long long)inode->i_gen,
+		    ia->u.f.recovered_writers, host_name(host));
+		(void)inode_recovered_writers_release_n(inode, host, 0,
+		    RECOVERED_WRITERS_ABANDONED, diag);
+	}
 }
 
 /*
