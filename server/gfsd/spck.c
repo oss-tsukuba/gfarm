@@ -241,16 +241,26 @@ static void
 lost_found_displaced_register(struct lost_found_displaced *d,
 	gfarm_ino_t inum, gfarm_uint64_t gen, const char *diag)
 {
-	gfarm_error_t e = GFARM_ERR_TOO_MANY_OPEN_FILES;
+	gfarm_error_t e;
 
 	if (d->fd == -1)
 		return;
-	if (lost_found_displace_depth < LOST_FOUND_DISPLACE_DEPTH_MAX) {
-		++lost_found_displace_depth;
-		e = move_or_copy_to_lost_found(1, NULL, d->fd, &d->st,
-		    inum, gen, diag);
-		--lost_found_displace_depth;
+	if (lost_found_displace_depth >= LOST_FOUND_DISPLACE_DEPTH_MAX) {
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: %lld:%lld: a file which gfmd does not know "
+		    "was in the spool, it is not registered to /lost+found "
+		    "now (%d files were moved in a row), moved to %s, "
+		    "it will be registered at the next spool_check", diag,
+		    (long long)inum, (long long)gen,
+		    LOST_FOUND_DISPLACE_DEPTH_MAX, d->path);
+		close(d->fd);
+		free(d->path);
+		return;
 	}
+	++lost_found_displace_depth;
+	e = move_or_copy_to_lost_found(1, NULL, d->fd, &d->st, inum, gen,
+	    diag);
+	--lost_found_displace_depth;
 	if (e != GFARM_ERR_NO_ERROR) {
 		unknown_file_log_not_registered(inum, gen, e, d->path, diag);
 	} else {
@@ -273,7 +283,7 @@ move_or_copy_to_lost_found(int op, const char *file, int fd, struct stat *stp,
 	char *newpath = NULL, *newfile, *path = NULL;
 	gfarm_ino_t inum_new;
 	gfarm_uint64_t gen_new;
-	struct stat sb1;
+	struct stat sb1, sb2;
 	struct lost_found_displaced displaced = { -1, NULL };
 
 	mtime.tv_sec = stp->st_mtime;
@@ -320,8 +330,14 @@ move_or_copy_to_lost_found(int op, const char *file, int fd, struct stat *stp,
 			free(newpath);
 			return (gfarm_errno_to_error(save_errno));
 		}
-		if ((e = lost_found_dst_displace(newpath, &displaced, diag))
-		    != GFARM_ERR_NO_ERROR) {
+		if (lstat(file, &sb1) == 0 && lstat(newpath, &sb2) == 0 &&
+		    sb1.st_dev == sb2.st_dev && sb1.st_ino == sb2.st_ino) {
+			/*
+			 * gfmd assigned the same inode number and generation
+			 * as those of the file: it is at the destination.
+			 */
+		} else if ((e = lost_found_dst_displace(newpath, &displaced,
+		    diag)) != GFARM_ERR_NO_ERROR) {
 			gflog_error(GFARM_MSG_UNFIXED,
 			    "%s: cannot rename to %s: a file which gfmd "
 			    "does not know is there: %s", file, newfile,
