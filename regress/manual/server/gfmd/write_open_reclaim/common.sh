@@ -64,9 +64,11 @@ other=$localtmp.other	# what is written on the other host
 fifo=$localtmp.fifo
 writer_pid=
 gfsd_pid=
+read_only=
 inum=
 
 clean_all() {
+	[ -n "$read_only" ] && gfstatus -Mm 'read_only disable'
 	[ -n "$gfsd_pid" ] && $SUDO kill -CONT $gfsd_pid 2>/dev/null
 	[ -n "$writer_pid" ] && kill -KILL $writer_pid 2>/dev/null
 	exec 3>&-

@@ -5946,7 +5946,9 @@ gfm_server_write_open_release(struct peer *peer, int from_client, int skip)
 	} else if ((inode = inode_lookup(inum)) == NULL) {
 		e = GFARM_ERR_NO_SUCH_OBJECT;
 	} else {
-		if (db_begin(diag) == GFARM_ERR_NO_ERROR)
+		/* db_begin() is not allowed in read_only mode */
+		if (!gfarm_read_only_mode() &&
+		    db_begin(diag) == GFARM_ERR_NO_ERROR)
 			transaction = 1;
 		/* do not use `inode' after this, since it may be removed */
 		if (!inode_recovered_writer_release(inode, spool_host, peer,

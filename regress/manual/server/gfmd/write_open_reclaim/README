@@ -8,6 +8,12 @@ restart.sh	a client keeps a file open for writing on this host, and
 gfsd_kill.sh	the same, and the gfsd process for the client is killed
 		after it claimed the file to the new master:
 		the file can be written on another host soon
+read_only.sh	a client keeps a file open for writing on this host without
+		writing it, the master gfmd is restarted or failed over and
+		is set to read_only mode, and then the client closes the
+		file:
+		the close succeeds, gfmd keeps running, and the file can be
+		written on another host after read_only mode is disabled
 late_close.sh	(takes a long time, 6 minutes or more by default)
 		the same, but the gfsd process for the client is stopped
 		(SIGSTOP) and cannot claim the file.  the new master abandons
@@ -17,7 +23,8 @@ late_close.sh	(takes a long time, 6 minutes or more by default)
 		the close is refused, the file keeps the update on the other
 		host, and what the first client wrote is in /lost+found
 
-restart.sh and gfsd_kill.sh take about 10 seconds each.  late_close.sh
+restart.sh and gfsd_kill.sh take about 10 seconds each, and read_only.sh
+takes about 40 seconds.  late_close.sh
 waits until gfmd abandons the writer, which takes
 metadb_server_heartbeat_interval * 2 (360 seconds by default) after gfmd
 becomes the master, and gives up after 480 seconds (ABANDON_WAIT_MAX).
@@ -42,5 +49,6 @@ How to run:
 2. change the directory to regress of the build directory, and
 	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/restart.sh
 	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/gfsd_kill.sh
+	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/read_only.sh
 	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/late_close.sh
    the exit status is 0 if the test passes

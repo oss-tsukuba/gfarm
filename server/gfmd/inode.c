@@ -3377,7 +3377,30 @@ inode_recovered_writers_release_n(struct inode *inode, struct host *host,
 		ia->u.f.recovered_desired_number = 0;
 	} else if (how == RECOVERED_WRITERS_UNMODIFIED &&
 	    !inode_new_generation_is_pending(inode)) {
-		/* no generation update follows */
+		/*
+		 * no generation update follows.  start the replication
+		 * which was postponed at the close of another writer,
+		 * see inode_check_pending_replication().
+		 */
+		if (ia->u.f.spool_writers == 0 &&
+		    ia->u.f.replication_pending) {
+			gfarm_error_t e;
+			int desired = ia->u.f.recovered_desired_number > 1 ?
+			    ia->u.f.recovered_desired_number : 1;
+
+			ia->u.f.replication_pending = 0;
+			if (gfarm_read_only_mode())
+				e = GFARM_ERR_READ_ONLY_FILE_SYSTEM;
+			else
+				e = make_replicas_except(inode, ia->tdirset,
+				    host, desired, NULL,
+				    inode->u.c.s.f.copies);
+			if (IS_REPLICA_CHECK_REQUIRED(e)) {
+				replica_check_enqueue(inode, ia->tdirset,
+				    desired, NULL, diag);
+				replica_check_start_rep_request_failed();
+			}
+		}
 		ia->u.f.recovered_desired_number = 0;
 	}
 	if (ia->u.f.writers == 0)
@@ -3665,7 +3688,9 @@ inode_recovered_writers_watcher(void *arg)
 			    (long long)inode->i_number,
 			    (long long)inode->i_gen,
 			    unclaimed, host_name(host), reason);
-			transaction = db_begin(diag) == GFARM_ERR_NO_ERROR;
+			/* db_begin() is not allowed in read_only mode */
+			transaction = !gfarm_read_only_mode() &&
+			    db_begin(diag) == GFARM_ERR_NO_ERROR;
 			(void)inode_recovered_writers_release_n(inode, host,
 			    unclaimed, RECOVERED_WRITERS_ABANDONED, diag);
 			if (transaction)
