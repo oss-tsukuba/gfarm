@@ -213,6 +213,8 @@ gfsd <info> GFS_PROTO_REPLICA_ADD_FROM: I:G: a file which gfmd does not know was
 
 最後の 3 つの info は、複製の途中や直後に gfmd がフェイルオーバーした場合に出ます。新しいマスターはその複製作成を知らないので、受け取りを終えた複製（gfmd のログは `orphan replication`）や、途中まで受け取った複製が、登録されずに残ります。複製は先頭から順に書くので、途中までの複製は、複製の先頭部分と同じ内容です。同じホストにもう一度複製が作られると、残っていたファイルの内容はすべて受け取った複製に含まれているので、削除されます。対応は不要です。
 
+スプールディレクトリが複数ある場合、クローズや `/lost+found` への移動では、ほかのスプールディレクトリにある同じ inode 番号と世代のファイルも、そのスプールの最上位ディレクトリに移します（gfsd は先頭のスプールから順に探すので、残すと正しい複製の代わりに使われるため）。
+
 `/lost+found` に同じ名前がすでにあるなど、その場で登録できない場合は、スプールの最上位ディレクトリに残り、次回の起動時のスプールチェックがもう一度登録します。
 
 ```
@@ -314,6 +316,7 @@ gfmd がフェイルオーバーした場合、`gfstatus -Mm` で設定した読
 | gfsd notice [1003529] | `unknown file is found: registered to /lost+found/X-HOST` | メタデータにないファイルを `/lost+found` に登録した |
 | gfsd warning | `I:G: a file which gfmd does not know was in the spool ..., moved to /lost+found/X-HOST` | スプール上の名前を使う前に、そこにあった gfmd が知らないファイルを `/lost+found` に登録した。内容を確認する |
 | gfsd warning | `I:G: a file which gfmd does not know was in the spool ..., moved to PATH, it will be registered ... at the next spool_check` | 同上。その場では登録できないので、スプールの最上位ディレクトリに移した。括弧内は理由。次回の起動時のスプールチェックが `/lost+found` に登録する |
+| gfsd warning | `I:G: a file which gfmd does not know was in the spool, it is not registered to /lost+found now (N files were moved in a row), moved to PATH, it will be registered at the next spool_check` | スプールチェックで、`/lost+found` に移すファイルの移動先にも gfmd が知らないファイルがあり、それが N 回続いた。残りはスプールの最上位ディレクトリに移した。スプールチェックが続けて、または次回の起動時に `/lost+found` に登録する |
 | gfsd info | `I:G: a file which gfmd does not know was in the spool, it has the same size and the same checksum as the file which is replicated now, removed` | 複製の受け取り先に、同じ内容のファイルが残っていた（フェイルオーバーで記録されなかった複製）。受け取る前にチェックサムで確かめて削除した。対応は不要 |
 | gfsd info | `I:G: a file which gfmd does not know was in the spool, it has the same content as the replica which is received now, removed` | 複製の受け取り先に、同じ内容のファイルが残っていた（フェイルオーバーで記録されなかった複製）。対応は不要 |
 | gfsd info | `I:G: a file which gfmd does not know was in the spool, it has the same content as the first S bytes of the replica which is received now, removed` | 同上。残っていたのは、複製の先頭部分と同じ内容のファイル（フェイルオーバーで中断した複製）。対応は不要 |
