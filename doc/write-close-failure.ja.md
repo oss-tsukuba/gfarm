@@ -198,19 +198,20 @@ Gfarm 2.8.13 以前の gfsd では、新しいファイルが残ったファイ�
 | ファイルの新規作成 | その場で `/lost+found` に登録する |
 | 書き込んだファイルのクローズ（新しい世代への名前の変更先） | スプールの最上位ディレクトリに移し、クローズのあとで `/lost+found` に登録する |
 | `/lost+found` に移すファイルの移動先（スプールチェック） | 同上（移動のあとで登録する） |
-| 複製の受け取り | スプールの最上位ディレクトリに移し、複製を受け取ったあとで比べる。受け取った複製と同じ内容か、その先頭部分と同じ内容なら削除する。違う場合、比べられない場合、複製が失敗した場合は残し、次回の起動時のスプールチェックが `/lost+found` に登録する |
+| 複製の受け取り | サイズが同じで、gfmd から渡されたチェックサムと一致すれば、受け取る前に削除する（大きなファイルを二重に持たず、二度読まないため）。チェックサムが違えば、スプールの最上位ディレクトリに移して残す。それ以外（サイズが違う、チェックサムがない）は、スプールの最上位ディレクトリに移し、複製を受け取ったあとで比べる。受け取った複製と同じ内容か、その先頭部分と同じ内容なら削除する。違う場合、比べられない場合、複製が失敗した場合は残し、次回の起動時のスプールチェックが `/lost+found` に登録する |
 
 ```
 gfsd <warning> open: I:G: a file which gfmd does not know was in the spool (S bytes), moved to /lost+found/X-HOST
 gfsd <warning> GFS_PROTO_CLOSE: I:G: a file which gfmd does not know was in the spool (S bytes), moved to /lost+found/X-HOST
 gfsd <warning> GFS_PROTO_REPLICA_ADD_FROM: I:G: a file which gfmd does not know was in the spool (it differs from the replica which is received now), moved to PATH, it will be registered to /lost+found at the next spool_check
+gfsd <info> GFS_PROTO_REPLICA_ADD_FROM: I:G: a file which gfmd does not know was in the spool, it has the same size and the same checksum as the file which is replicated now, removed
 gfsd <info> GFS_PROTO_REPLICA_ADD_FROM: I:G: a file which gfmd does not know was in the spool, it has the same content as the replica which is received now, removed
 gfsd <info> GFS_PROTO_REPLICA_ADD_FROM: I:G: a file which gfmd does not know was in the spool, it has the same content as the first S bytes of the replica which is received now, removed
 ```
 
 `I:G` は、その名前を使おうとした（新しい）ファイルの inode 番号と世代です。退避されたファイルは、同じ番号を持っていた別のファイル、または同じファイルの失われた更新の内容です。行頭の `open` などは、見つけた処理の名前です。`PATH` はスプールの最上位ディレクトリのファイルで、スプール内のパス名の `/` を `_` に変えた名前（`data_00000000_00_00_00_...`）です。その名前のファイルがすでにあるときは、上書きしないように `-1` から `-99` までの番号が後ろに付きます。
 
-最後の 2 つの info は、複製の途中や直後に gfmd がフェイルオーバーした場合に出ます。新しいマスターはその複製作成を知らないので、受け取りを終えた複製（gfmd のログは `orphan replication`）や、途中まで受け取った複製が、登録されずに残ります。複製は先頭から順に書くので、途中までの複製は、複製の先頭部分と同じ内容です。同じホストにもう一度複製が作られると、残っていたファイルの内容はすべて受け取った複製に含まれているので、削除されます。対応は不要です。
+最後の 3 つの info は、複製の途中や直後に gfmd がフェイルオーバーした場合に出ます。新しいマスターはその複製作成を知らないので、受け取りを終えた複製（gfmd のログは `orphan replication`）や、途中まで受け取った複製が、登録されずに残ります。複製は先頭から順に書くので、途中までの複製は、複製の先頭部分と同じ内容です。同じホストにもう一度複製が作られると、残っていたファイルの内容はすべて受け取った複製に含まれているので、削除されます。対応は不要です。
 
 `/lost+found` に同じ名前がすでにあるなど、その場で登録できない場合は、スプールの最上位ディレクトリに残り、次回の起動時のスプールチェックがもう一度登録します。
 
@@ -313,6 +314,7 @@ gfmd がフェイルオーバーした場合、`gfstatus -Mm` で設定した読
 | gfsd notice [1003529] | `unknown file is found: registered to /lost+found/X-HOST` | メタデータにないファイルを `/lost+found` に登録した |
 | gfsd warning | `I:G: a file which gfmd does not know was in the spool ..., moved to /lost+found/X-HOST` | スプール上の名前を使う前に、そこにあった gfmd が知らないファイルを `/lost+found` に登録した。内容を確認する |
 | gfsd warning | `I:G: a file which gfmd does not know was in the spool ..., moved to PATH, it will be registered ... at the next spool_check` | 同上。その場では登録できないので、スプールの最上位ディレクトリに移した。括弧内は理由。次回の起動時のスプールチェックが `/lost+found` に登録する |
+| gfsd info | `I:G: a file which gfmd does not know was in the spool, it has the same size and the same checksum as the file which is replicated now, removed` | 複製の受け取り先に、同じ内容のファイルが残っていた（フェイルオーバーで記録されなかった複製）。受け取る前にチェックサムで確かめて削除した。対応は不要 |
 | gfsd info | `I:G: a file which gfmd does not know was in the spool, it has the same content as the replica which is received now, removed` | 複製の受け取り先に、同じ内容のファイルが残っていた（フェイルオーバーで記録されなかった複製）。対応は不要 |
 | gfsd info | `I:G: a file which gfmd does not know was in the spool, it has the same content as the first S bytes of the replica which is received now, removed` | 同上。残っていたのは、複製の先頭部分と同じ内容のファイル（フェイルオーバーで中断した複製）。対応は不要 |
 | gfsd error | `I:G: a file which gfmd does not know is in the spool (S bytes), it cannot be moved, and is overwritten by the replica which is received now` | 複製の受け取り先にあったファイルを、スプールの最上位ディレクトリに移せなかった（直前の `[1004495]` に原因）。内容は失われた |

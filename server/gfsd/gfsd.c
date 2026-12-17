@@ -1911,6 +1911,8 @@ unknown_file_move(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 	close(fd);
 }
 
+#define FILE_COMPARE_BUFSIZE	(1024 * 1024)
+
 /*
  * the same, but where a request cannot be sent to gfmd, i.e. before
  * a replica is received.  it is moved to the top directory of the spool,
@@ -1920,26 +1922,90 @@ unknown_file_move(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
  * if gfmd fails over in the middle of a replication or right after it,
  * the new master does not know the replication, and the replica or
  * the first part of it remains (a replica is written from the beginning).
- * so the file is compared with the replica which is received, by
- * unknown_file_aside_done(), and is removed if it is the same as the replica
- * or as the first part of the replica, i.e. nothing is lost by the removal.
+ * so it is removed, if it is the same as the replica or as the first part
+ * of the replica, i.e. nothing is lost by the removal:
+ * - a file of the same size is removed before the replica is received,
+ *   if gfmd tells the checksum of the file and it matches.  the file may
+ *   be large, so do not keep it during the replication, and do not read
+ *   it twice.
+ * - otherwise it is compared with the replica which is received, by
+ *   unknown_file_aside_done().
  */
 static struct {
 	char *path;
 	gfarm_ino_t ino;
 	gfarm_uint64_t gen;
-} unknown_file_aside = { NULL, 0, 0 };
+	int differs; /* known by the checksum, do not compare */
+} unknown_file_aside = { NULL, 0, 0, 0 };
 
+/* returns 1 if the checksum matches, 0 if not, -1 if unknown */
+static int
+unknown_file_cksum_match(const char *path, const char *cksum_type,
+	size_t cksum_len, const char *cksum, gfarm_ino_t ino,
+	gfarm_uint64_t gen, const char *diag)
+{
+	gfarm_error_t e;
+	int fd;
+	char *buf, md_string[GFARM_MSGDIGEST_STRSIZE];
+	size_t md_strlen;
+
+	if ((fd = open(path, O_RDONLY)) == -1)
+		return (-1);
+	GFARM_MALLOC_ARRAY(buf, FILE_COMPARE_BUFSIZE);
+	if (buf == NULL) {
+		close(fd);
+		return (-1);
+	}
+	e = calc_digest(fd, cksum_type, md_string, &md_strlen, NULL,
+	    buf, FILE_COMPARE_BUFSIZE, diag, ino, gen);
+	free(buf);
+	close(fd);
+	if (e != GFARM_ERR_NO_ERROR)
+		return (-1);
+	return (md_strlen == cksum_len &&
+	    memcmp(md_string, cksum, cksum_len) == 0);
+}
+
+/*
+ * `filesize', `cksum_type', `cksum_len' and `cksum' are those of the file
+ * which is replicated.  `cksum_len' is 0, if the checksum is unknown.
+ */
 static void
 unknown_file_move_aside(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
-	const char *diag)
+	gfarm_off_t filesize, const char *cksum_type, size_t cksum_len,
+	const char *cksum, const char *diag)
 {
 	struct stat st;
 
 	free(unknown_file_aside.path); /* should be NULL */
 	unknown_file_aside.path = NULL;
+	unknown_file_aside.differs = 0;
 	if (lstat(path, &st) == -1 || !S_ISREG(st.st_mode) || st.st_size == 0)
 		return;
+	if (st.st_size == filesize && cksum_len > 0 && cksum_type != NULL &&
+	    cksum_type[0] != '\0') {
+		switch (unknown_file_cksum_match(path, cksum_type, cksum_len,
+		    cksum, ino, gen, diag)) {
+		case 1:
+			if (unlink(path) == -1) {
+				gflog_error_errno(GFARM_MSG_UNFIXED,
+				    "%s: unlink(%s)", diag, path);
+				break;
+			}
+			gflog_info(GFARM_MSG_UNFIXED,
+			    "%s: %lld:%lld: a file which gfmd does not know "
+			    "was in the spool, it has the same size and "
+			    "the same checksum as the file which is "
+			    "replicated now, removed", diag,
+			    (long long)ino, (long long)gen);
+			return;
+		case 0:
+			unknown_file_aside.differs = 1;
+			break;
+		default:
+			break;
+		}
+	}
 	/* unknown_file_aside_done() logs the move */
 	unknown_file_aside.path = move_to_local_lost_found(path, diag);
 	unknown_file_aside.ino = ino;
@@ -1963,8 +2029,6 @@ enum file_compare_result {
 	FILE_COMPARE_SAME,
 	FILE_COMPARE_PREFIX	/* the same as the first part of the other */
 };
-
-#define FILE_COMPARE_BUFSIZE	(1024 * 1024)
 
 /* compares `path1' with `path2', or with the first part of `path2' */
 static enum file_compare_result
@@ -2035,6 +2099,9 @@ unknown_file_aside_done(int replicated, const char *diag)
 		return;
 	if (!replicated) {
 		reason = "the replication failed";
+	} else if (unknown_file_aside.differs) {
+		reason = "its checksum differs from that of the file which "
+		    "is replicated now";
 	} else if (lstat(unknown_file_aside.path, &st) == -1) {
 		reason = "it cannot be compared with the replica which is "
 		    "received now";
@@ -5270,7 +5337,8 @@ gfs_server_replica_add_from(struct gfp_xdr *client)
 	}
 
 	gfsd_local_path(ino, gen, diag, &path);
-	unknown_file_move_aside(path, ino, gen, diag);
+	unknown_file_move_aside(path, ino, gen, filesize, cksum_type,
+	    req_cksum_len, req_cksum, diag);
 	local_fd = open_data(path, O_WRONLY|O_CREAT|O_TRUNC);
 	save_errno = errno;
 	free(path);
@@ -6124,7 +6192,13 @@ replicator_main(int req_fd, int res_fd,
 
 		/* open local file for receiving replica */
 		gfsd_local_path(req.ino, req.gen, diag, &local_path);
-		unknown_file_move_aside(local_path, req.ino, req.gen, diag);
+		if (req.handling_cksum_protocol)
+			unknown_file_move_aside(local_path, req.ino, req.gen,
+			    req.filesize, req.cksum_type, req.cksum_len,
+			    req.cksum, diag);
+		else
+			unknown_file_move_aside(local_path, req.ino, req.gen,
+			    0, NULL, 0, NULL, diag);
 		local_fd = open_data(local_path, O_WRONLY|O_CREAT|O_TRUNC);
 
 		if (local_fd == -1) {
