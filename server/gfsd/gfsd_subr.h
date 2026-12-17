@@ -26,6 +26,10 @@ void gfsd_statfs_all(int, gfarm_int32_t *,
 
 gfarm_error_t register_to_lost_found(int, int, gfarm_ino_t, gfarm_uint64_t);
 char *move_to_local_lost_found(char *, const char *);
+void unknown_file_log_registered(gfarm_ino_t, gfarm_uint64_t, gfarm_off_t,
+	const char *);
+void unknown_file_log_not_registered(gfarm_ino_t, gfarm_uint64_t,
+	gfarm_error_t, const char *, const char *);
 void gfsd_spool_check();
 
 void cleanup(int);

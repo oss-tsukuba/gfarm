@@ -252,25 +252,12 @@ lost_found_displaced_register(struct lost_found_displaced *d,
 		--lost_found_displace_depth;
 	}
 	if (e != GFARM_ERR_NO_ERROR) {
-		gflog_warning(GFARM_MSG_UNFIXED,
-		    "%s: %lld:%lld: a file which gfmd does not know "
-		    "was in the spool, it cannot be registered to "
-		    "/lost+found now (%s), moved to %s, "
-		    "it will be registered at the next spool_check", diag,
-		    (long long)inum, (long long)gen, gfarm_error_string(e),
-		    d->path);
+		unknown_file_log_not_registered(inum, gen, e, d->path, diag);
 	} else {
 		if (unlink(d->path) == -1)
 			gflog_error_errno(GFARM_MSG_UNFIXED, "%s: unlink(%s)",
 			    diag, d->path);
-		gflog_warning(GFARM_MSG_UNFIXED,
-		    "%s: %lld:%lld: a file which gfmd does not know "
-		    "was in the spool (%lld bytes), "
-		    "moved to /lost+found/%016llX%016llX-%s", diag,
-		    (long long)inum, (long long)gen,
-		    (long long)d->st.st_size,
-		    (unsigned long long)inum, (unsigned long long)gen,
-		    canonical_self_name);
+		unknown_file_log_registered(inum, gen, d->st.st_size, diag);
 	}
 	close(d->fd);
 	free(d->path);
@@ -665,15 +652,23 @@ check_spool_top(void)
 	unsigned int inum32, inum24, inum16, inum8, inum0, gen32, gen0;
 	gfarm_ino_t inum;
 	gfarm_uint64_t gen;
-	char dummy;
+	int len;
+	const char *suffix;
 
 	if ((dirp = opendir(".")) == NULL)
 		return;
 	while ((dp = readdir(dirp)) != NULL) {
+		len = -1;
 		if (sscanf(dp->d_name,
-		    "data_%08X_%02X_%02X_%02X_%02X%08X%08X%c",
+		    "data_%08X_%02X_%02X_%02X_%02X%08X%08X%n",
 		    &inum32, &inum24, &inum16, &inum8, &inum0, &gen32, &gen0,
-		    &dummy) != 7)
+		    &len) != 7 || len == -1)
+			continue;
+		/* "-<number>" may be appended, if the name was in use */
+		suffix = dp->d_name + len;
+		if (*suffix != '\0' && (*suffix != '-' ||
+		    suffix[1] == '\0' ||
+		    suffix[1 + strspn(suffix + 1, "0123456789")] != '\0'))
 			continue;
 		if (lstat(dp->d_name, &st) == -1 || !S_ISREG(st.st_mode))
 			continue;
