@@ -293,7 +293,7 @@ gfs_client_status_request(void *arg)
 	gfarm_error_t e;
 	struct host *host = arg;
 	struct peer *peer = host_get_peer(host); /* increment refcount */
-	int remaining;
+	int rv;
 	static const char proto_status1[] = "GFS_PROTO_STATUS";
 	static const char proto_status2[] = "GFS_PROTO_STATUS2";
 	const char *diag;
@@ -310,34 +310,20 @@ gfs_client_status_request(void *arg)
 	    "gfs_client_status_request(host=%s) uses %s",
 	     host_name(host), diag);
 
-	if (host_status_reply_is_waiting(host)) {
-		remaining = host_status_reply_waiting_remaining(host);
-		if (remaining > 0) {
-			/*
-			 * this is not a heartbeat, but an early request by
-			 * host_status_request_now() which lost a race with
-			 * the heartbeat.  watch the reply of the previous
-			 * request as before.
-			 */
-			callout_schedule(host_status_callout(host),
-			    remaining * 1000000);
-		} else {
+	rv = host_status_request_start(host);
+	if (rv != 0) {
+		/*
+		 * rv > 0: this is not a heartbeat, but an early request by
+		 * host_status_request_now() which lost a race with the
+		 * heartbeat.  the reply of the previous request is watched
+		 * as before.
+		 */
+		if (rv < 0)
 			gfs_client_status_disconnect_or_message(host, peer,
 			    diag, "request", "no status");
-		}
 		host_put_peer(host, peer); /* decrement refcount */
 		return (NULL);
 	}
-
-	/*
-	 * schedule here instead of the end of gfs_client_status_result(),
-	 * because gfs_client_send_request_notimeout() may block, and we should
-	 * detect it at next call of gfs_client_status_request().
-	 */
-	callout_schedule(host_status_callout(host),
-	    gfarm_metadb_heartbeat_interval * 1000000);
-
-	host_status_reply_waiting_set(host);
 
 	if (diag == proto_status2) {
 		int flags;

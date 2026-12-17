@@ -1179,34 +1179,62 @@ host_status_reply_is_waiting(struct host *host)
 }
 
 /*
- * the status callout is invoked while the reply of the previous request
- * is awaited.
- * returns 0, if the gfsd does not reply for the heartbeat interval,
- * i.e. it should be disconnected.  otherwise this is an early request by
- * host_status_request_now(): returns the seconds until the previous
- * request expires, and the status will be requested again at the reply.
+ * the status callout is invoked: decide what to do, and schedule the
+ * next callout.  these are done at once, since host_status_update() and
+ * host_status_request_now() may run at the same time.
+ *
+ * returns 0, if the status should be requested now.  the reply is
+ *	awaited from now on, and the next callout is the next heartbeat.
+ * returns 1, if the reply of the previous request is still awaited.
+ *	this is an early request by host_status_request_now(), nothing
+ *	should be done now: the status will be requested again at the
+ *	reply, and the next callout is at the time when the previous
+ *	request expires.
+ * returns -1, if the gfsd does not reply to the previous request for
+ *	the heartbeat interval, i.e. it should be disconnected.
  *
  * PREREQUISITE: nothing
- * LOCKS: abstract_host::mutex
+ * LOCKS: abstract_host::mutex -> callout_module.mutex
  * SLEEPS: no
  */
 int
-host_status_reply_waiting_remaining(struct host *host)
+host_status_request_start(struct host *host)
 {
-	gfarm_time_t age;
-	int remaining = 0;
-	static const char diag[] = "host_status_reply_waiting_remaining";
+	gfarm_time_t age, now = time(NULL);
+	int rv = 0, next = gfarm_metadb_heartbeat_interval;
+	static const char diag[] = "host_status_request_start";
 
 	abstract_host_mutex_lock(&host->ah, diag);
 	if (host->status_reply_waiting) {
-		age = time(NULL) - host->status_request_time;
-		if (age >= 0 && age < gfarm_metadb_heartbeat_interval) {
-			remaining = gfarm_metadb_heartbeat_interval - age;
-			host->status_request_again = 1;
+		age = now - host->status_request_time;
+		if (age < 0) { /* the clock was set back */
+			host->status_request_time = now;
+			age = 0;
 		}
+		if (age < gfarm_metadb_heartbeat_interval) {
+			next = gfarm_metadb_heartbeat_interval - age;
+			host->status_request_again = 1;
+			rv = 1;
+		} else {
+			rv = -1;
+		}
+	} else {
+		host->status_reply_waiting = 1;
+		host->status_request_time = now;
 	}
+	/*
+	 * the callout is stopped while the host is down, see
+	 * host_unset_peer().
+	 *
+	 * if the status is requested, schedule here instead of the end of
+	 * gfs_client_status_result(), because
+	 * gfs_client_send_request_notimeout() may block, and we should
+	 * detect it at next call of gfs_client_status_request().
+	 */
+	if (rv >= 0 && host_is_up_unlocked(host))
+		callout_schedule(host->status_callout, next * 1000000);
 	abstract_host_mutex_unlock(&host->ah, diag);
-	return (remaining);
+	return (rv);
 }
 
 /*
