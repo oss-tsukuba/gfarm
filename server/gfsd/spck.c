@@ -326,7 +326,8 @@ move_or_copy_to_lost_found(int op, const char *file, int fd, struct stat *stp,
 			    "%s: cannot rename to %s: a file which gfmd "
 			    "does not know is there: %s", file, newfile,
 			    gfarm_error_string(e));
-		} else if (rename(file, newfile)) {
+		} else if (unknown_file_move_in_other_roots(newpath,
+		    inum_new, gen_new, diag), rename(file, newfile)) {
 			save_errno = errno;
 			gflog_error(GFARM_MSG_1003522,
 			    "%s: cannot rename to %s: %s", file, newfile,

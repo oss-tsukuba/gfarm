@@ -1776,7 +1776,9 @@ move_to_local_lost_found(char *path, const char *diag)
 		root = gfarm_spool_root[i];
 		if (root == NULL)
 			break;
-		if (strncmp(root, path, strlen(root)) == 0)
+		/* a spool root may be a prefix of another, e.g. /spool2 */
+		if (strncmp(root, path, strlen(root)) == 0 &&
+		    path[strlen(root)] == '/')
 			break;
 	}
 	if (root == NULL || i == gfarm_spool_root_num) {
@@ -1860,6 +1862,62 @@ unknown_file_log_not_registered(gfarm_ino_t ino, gfarm_uint64_t gen,
 	    "/lost+found now (%s), moved to %s, "
 	    "it will be registered at the next spool_check", diag,
 	    (long long)ino, (long long)gen, gfarm_error_string(e), moved_to);
+}
+
+static void
+unknown_file_log_moved(gfarm_ino_t ino, gfarm_uint64_t gen,
+	const char *moved_to, const char *diag)
+{
+	gflog_warning(GFARM_MSG_UNFIXED,
+	    "%s: %lld:%lld: a file which gfmd does not know "
+	    "was in the spool, moved to %s, it will be "
+	    "registered to /lost+found at the next spool_check", diag,
+	    (long long)ino, (long long)gen, moved_to);
+}
+
+/*
+ * gfsd uses the first spool root which has the file of the inode and the
+ * generation.  if there are two or more spool roots, a file which gfmd
+ * does not know may be in another spool root than `path', the pathname
+ * where the file of the inode and the generation is going to be placed.
+ * move it to the top directory of its spool root, otherwise it may be used
+ * instead of the right file.
+ */
+void
+unknown_file_move_in_other_roots(const char *path, gfarm_ino_t ino,
+	gfarm_uint64_t gen, const char *diag)
+{
+	int i;
+	size_t len;
+	char *p, *moved;
+	const char *relpath;
+	struct stat st;
+
+	if (gfarm_spool_root_num <= 1)
+		return;
+	relpath = gfsd_skip_spool_root((char *)path);
+	if (relpath == path) /* not in the spool */
+		return;
+	for (i = 0; i < gfarm_spool_root_num; ++i) {
+		if (gfarm_spool_root[i] == NULL)
+			break;
+		len = strlen(gfarm_spool_root[i]);
+		if (strncmp(gfarm_spool_root[i], path, len) == 0 &&
+		    path[len] == '/')
+			continue;
+		len += 1 + strlen(relpath) + 1;
+		GFARM_MALLOC_ARRAY(p, len);
+		if (p == NULL)
+			fatal(GFARM_MSG_UNFIXED, "%s: no memory for %d bytes",
+			    diag, (int)len);
+		snprintf(p, len, "%s/%s", gfarm_spool_root[i], relpath);
+		if (lstat(p, &st) == 0 && S_ISREG(st.st_mode) &&
+		    (moved = move_to_local_lost_found(p, diag)) != NULL) {
+			unknown_file_log_moved(ino, gen, moved, diag);
+			free(moved);
+		}
+		free(p);
+	}
 }
 
 /* returns a file descriptor, or -1 if the file does not exist or an error */
@@ -2197,12 +2255,7 @@ unknown_file_hold(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 	if (held == NULL || unknown_file_held.fd != -1) {
 		/* remains in the top directory of the spool */
 		if (held != NULL)
-			gflog_warning(GFARM_MSG_UNFIXED,
-			    "%s: %lld:%lld: a file which gfmd does not know "
-			    "was in the spool, moved to %s, it will be "
-			    "registered to /lost+found at the next "
-			    "spool_check", diag,
-			    (long long)ino, (long long)gen, held);
+			unknown_file_log_moved(ino, gen, held, diag);
 		free(held);
 		close(fd);
 		return;
@@ -3366,9 +3419,13 @@ update_local_file_generation(struct file_entry *fe, gfarm_int64_t old_gen,
 
 	gfsd_local_path2(fe->ino, old_gen, "close_write: old", &old,
 	    fe->ino, new_gen, "close_write: new", &new);
-	if (old_gen != new_gen && lstat(old, &old_st) == 0 &&
-	    lstat(new, &new_st) == 0)
-		unknown_file_hold(new, fe->ino, new_gen, "close_write");
+	if (old_gen != new_gen && lstat(old, &old_st) == 0) {
+		if (lstat(new, &new_st) == 0)
+			unknown_file_hold(new, fe->ino, new_gen,
+			    "close_write");
+		unknown_file_move_in_other_roots(new, fe->ino, new_gen,
+		    "close_write");
+	}
 	rv = rename(old, new);
 	if (rv == -1 && errno == ENOENT)
 		rv = rename_opened_replica(fe, old_gen, new_gen, &new);
