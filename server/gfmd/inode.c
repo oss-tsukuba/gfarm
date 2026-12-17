@@ -2980,7 +2980,7 @@ inode_orphaned_writer_add(struct inode *inode, struct host *host)
 	    (entry = gfarm_hash_enter(orphaned_writer_set,
 	    &inum, sizeof(inum), sizeof(*o), &created)) == NULL) {
 		/* the close is accepted as before */
-		gflog_notice(GFARM_MSG_UNFIXED, "inode %lld:%lld: no memory "
+		gflog_warning(GFARM_MSG_UNFIXED, "inode %lld:%lld: no memory "
 		    "to remember the orphaned writer on %s",
 		    (long long)inum, (long long)inode->i_gen,
 		    host_name(host));
