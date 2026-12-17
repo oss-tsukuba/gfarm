@@ -2003,12 +2003,17 @@ unknown_file_cksum_match(const char *path, const char *cksum_type,
 	gfarm_uint64_t gen, const char *diag)
 {
 	gfarm_error_t e;
-	int fd;
+	int fd, match;
 	char *buf, md_string[GFARM_MSGDIGEST_STRSIZE];
 	size_t md_strlen;
 
 	if ((fd = open(path, O_RDONLY)) == -1)
 		return (-1);
+	/* a process which gfmd forgot may be still writing it */
+	if (replica_is_being_written(fd)) {
+		close(fd);
+		return (-1);
+	}
 	GFARM_MALLOC_ARRAY(buf, FILE_COMPARE_BUFSIZE);
 	if (buf == NULL) {
 		close(fd);
@@ -2017,18 +2022,28 @@ unknown_file_cksum_match(const char *path, const char *cksum_type,
 	e = calc_digest(fd, cksum_type, md_string, &md_strlen, NULL,
 	    buf, FILE_COMPARE_BUFSIZE, diag, ino, gen);
 	free(buf);
+	match = e == GFARM_ERR_NO_ERROR && md_strlen == cksum_len &&
+	    memcmp(md_string, cksum, cksum_len) == 0;
+	/* it will be used as the replica */
+	if (match && fsync(fd) == -1) {
+		gflog_error_errno(GFARM_MSG_UNFIXED, "%s: fsync(%s)",
+		    diag, path);
+		e = GFARM_ERR_INPUT_OUTPUT;
+	}
 	close(fd);
 	if (e != GFARM_ERR_NO_ERROR)
 		return (-1);
-	return (md_strlen == cksum_len &&
-	    memcmp(md_string, cksum, cksum_len) == 0);
+	return (match);
 }
 
 /*
  * `filesize', `cksum_type', `cksum_len' and `cksum' are those of the file
  * which is replicated.  `cksum_len' is 0, if the checksum is unknown.
+ *
+ * returns 1, if the file has the same size and the same checksum: it is
+ * the replica, and need not be received.  otherwise returns 0.
  */
-static void
+static int
 unknown_file_move_aside(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 	gfarm_off_t filesize, const char *cksum_type, size_t cksum_len,
 	const char *cksum, const char *diag)
@@ -2039,24 +2054,23 @@ unknown_file_move_aside(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 	unknown_file_aside.path = NULL;
 	unknown_file_aside.differs = 0;
 	if (lstat(path, &st) == -1 || !S_ISREG(st.st_mode) || st.st_size == 0)
-		return;
+		return (0);
 	if (st.st_size == filesize && cksum_len > 0 && cksum_type != NULL &&
 	    cksum_type[0] != '\0') {
 		switch (unknown_file_cksum_match(path, cksum_type, cksum_len,
 		    cksum, ino, gen, diag)) {
 		case 1:
-			if (unlink(path) == -1) {
-				gflog_error_errno(GFARM_MSG_UNFIXED,
-				    "%s: unlink(%s)", diag, path);
-				break;
-			}
 			gflog_info(GFARM_MSG_UNFIXED,
 			    "%s: %lld:%lld: a file which gfmd does not know "
 			    "was in the spool, it has the same size and "
 			    "the same checksum as the file which is "
-			    "replicated now, removed", diag,
+			    "replicated now, used as the replica without "
+			    "receiving it", diag,
 			    (long long)ino, (long long)gen);
-			return;
+			if (gfarm_write_verify)
+				write_verify_request(ino, gen, st.st_mtime,
+				    diag);
+			return (1);
 		case 0:
 			unknown_file_aside.differs = 1;
 			break;
@@ -2079,6 +2093,7 @@ unknown_file_move_aside(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 		    "the spool (%lld bytes), it cannot be moved, and is "
 		    "overwritten by the replica which is received now", diag,
 		    (long long)ino, (long long)gen, (long long)st.st_size);
+	return (0);
 }
 
 enum file_compare_result {
@@ -2223,6 +2238,20 @@ unknown_file_aside_done(int replicated, const char *diag)
 	unknown_file_aside.path = NULL;
 }
 
+/* the file was lost */
+static void
+unknown_file_log_replaced(gfarm_ino_t ino, gfarm_uint64_t gen,
+	gfarm_off_t size, const char *reason, const char *diag)
+{
+	gflog_error(GFARM_MSG_UNFIXED,
+	    "%s: %lld:%lld: a file which gfmd does not know was in the spool "
+	    "(%lld bytes), it cannot be moved%s%s%s, and was replaced by "
+	    "the file which is closed now", diag,
+	    (long long)ino, (long long)gen, (long long)size,
+	    reason != NULL ? " nor registered to /lost+found (" : "",
+	    reason != NULL ? reason : "", reason != NULL ? ")" : "");
+}
+
 /*
  * the same, but in the middle of a close, where a request cannot be sent to
  * gfmd.  move it to the top directory of the spool for now, and register it
@@ -2252,14 +2281,21 @@ unknown_file_hold(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 		return;
 	}
 	held = move_to_local_lost_found(path, diag);
-	if (held == NULL || unknown_file_held.fd != -1) {
+	if (unknown_file_held.fd != -1) {
 		/* remains in the top directory of the spool */
 		if (held != NULL)
 			unknown_file_log_moved(ino, gen, held, diag);
+		else
+			unknown_file_log_replaced(ino, gen, st.st_size,
+			    NULL, diag);
 		free(held);
 		close(fd);
 		return;
 	}
+	/*
+	 * if it cannot be moved (held == NULL), it is replaced by the
+	 * rename, but its content is copied to /lost+found via `fd'.
+	 */
 	unknown_file_held.fd = fd;
 	unknown_file_held.path = held;
 	unknown_file_held.ino = ino;
@@ -2277,10 +2313,17 @@ unknown_file_held_register(const char *diag)
 	if ((e = register_to_lost_found(1, unknown_file_held.fd,
 	    unknown_file_held.ino, unknown_file_held.gen))
 	    != GFARM_ERR_NO_ERROR) {
-		unknown_file_log_not_registered(unknown_file_held.ino,
-		    unknown_file_held.gen, e, unknown_file_held.path, diag);
+		if (unknown_file_held.path != NULL)
+			unknown_file_log_not_registered(unknown_file_held.ino,
+			    unknown_file_held.gen, e, unknown_file_held.path,
+			    diag);
+		else
+			unknown_file_log_replaced(unknown_file_held.ino,
+			    unknown_file_held.gen, unknown_file_held.size,
+			    gfarm_error_string(e), diag);
 	} else {
-		if (unlink(unknown_file_held.path) == -1)
+		if (unknown_file_held.path != NULL &&
+		    unlink(unknown_file_held.path) == -1)
 			gflog_error_errno(GFARM_MSG_UNFIXED, "%s: unlink(%s)",
 			    diag, unknown_file_held.path);
 		unknown_file_log_registered(unknown_file_held.ino,
@@ -3356,6 +3399,24 @@ fhclose_request(struct file_entry *fe)
  */
 #define GENERATION_SEARCH_MAX	100
 
+/*
+ * `new' is the pathname to which the replica which this process is
+ * opening is renamed.  a file which is there is not known by gfmd,
+ * unless it is the replica itself.
+ */
+static void
+unknown_file_hold_unless_opened(struct file_entry *fe, char *new,
+	gfarm_int64_t new_gen)
+{
+	struct stat fd_st, st;
+	static const char diag[] = "close_write";
+
+	if (lstat(new, &st) == 0 && (fstat(fe->local_fd, &fd_st) == -1 ||
+	    st.st_dev != fd_st.st_dev || st.st_ino != fd_st.st_ino))
+		unknown_file_hold(new, fe->ino, new_gen, diag);
+	unknown_file_move_in_other_roots(new, fe->ino, new_gen, diag);
+}
+
 static int
 rename_opened_replica(struct file_entry *fe, gfarm_int64_t old_gen,
 	gfarm_int64_t new_gen, char **newp)
@@ -3381,6 +3442,7 @@ rename_opened_replica(struct file_entry *fe, gfarm_int64_t old_gen,
 			free(new);
 			continue;
 		}
+		unknown_file_hold_unless_opened(fe, new, new_gen);
 		rv = rename(path, new);
 		save_errno = errno;
 		if (rv == 0)
@@ -3419,13 +3481,8 @@ update_local_file_generation(struct file_entry *fe, gfarm_int64_t old_gen,
 
 	gfsd_local_path2(fe->ino, old_gen, "close_write: old", &old,
 	    fe->ino, new_gen, "close_write: new", &new);
-	if (old_gen != new_gen && lstat(old, &old_st) == 0) {
-		if (lstat(new, &new_st) == 0)
-			unknown_file_hold(new, fe->ino, new_gen,
-			    "close_write");
-		unknown_file_move_in_other_roots(new, fe->ino, new_gen,
-		    "close_write");
-	}
+	if (old_gen != new_gen && lstat(old, &old_st) == 0)
+		unknown_file_hold_unless_opened(fe, new, new_gen);
 	rv = rename(old, new);
 	if (rv == -1 && errno == ENOENT)
 		rv = rename_opened_replica(fe, old_gen, new_gen, &new);
@@ -5394,8 +5451,14 @@ gfs_server_replica_add_from(struct gfp_xdr *client)
 	}
 
 	gfsd_local_path(ino, gen, diag, &path);
-	unknown_file_move_aside(path, ino, gen, filesize, cksum_type,
-	    req_cksum_len, req_cksum, diag);
+	if (unknown_file_move_aside(path, ino, gen, filesize, cksum_type,
+	    req_cksum_len, req_cksum, diag)) {
+		/* the file is the replica, report its checksum */
+		free(path);
+		md_strlen = req_cksum_len;
+		memcpy(md_string, req_cksum, req_cksum_len);
+		goto adding_cancel;
+	}
 	local_fd = open_data(path, O_WRONLY|O_CREAT|O_TRUNC);
 	save_errno = errno;
 	free(path);
@@ -6249,13 +6312,20 @@ replicator_main(int req_fd, int res_fd,
 
 		/* open local file for receiving replica */
 		gfsd_local_path(req.ino, req.gen, diag, &local_path);
-		if (req.handling_cksum_protocol)
-			unknown_file_move_aside(local_path, req.ino, req.gen,
-			    req.filesize, req.cksum_type, req.cksum_len,
-			    req.cksum, diag);
-		else
-			unknown_file_move_aside(local_path, req.ino, req.gen,
-			    0, NULL, 0, NULL, diag);
+		if (req.handling_cksum_protocol &&
+		    unknown_file_move_aside(local_path, req.ino, req.gen,
+		    req.filesize, req.cksum_type, req.cksum_len,
+		    req.cksum, diag)) {
+			/* the file is the replica, report its checksum */
+			free(local_path);
+			res.recv_cksum.cksum_len = req.cksum_len;
+			memcpy(res.recv_cksum.cksum, req.cksum,
+			    req.cksum_len);
+			goto reply;
+		}
+		if (!req.handling_cksum_protocol)
+			(void)unknown_file_move_aside(local_path, req.ino,
+			    req.gen, 0, NULL, 0, NULL, diag);
 		local_fd = open_data(local_path, O_WRONLY|O_CREAT|O_TRUNC);
 
 		if (local_fd == -1) {
@@ -6289,7 +6359,7 @@ replicator_main(int req_fd, int res_fd,
 		unknown_file_aside_done(
 		    res.recv.e.src_errcode == GFARM_ERR_NO_ERROR &&
 		    res.recv.e.dst_errcode == GFARM_ERR_NO_ERROR, diag);
-
+ reply:
 		sz = req.handling_cksum_protocol ?
 			sizeof(res.recv_cksum) : sizeof(res.recv);
 

@@ -15,7 +15,8 @@ close_write.sh	a file is updated on this host, and the pathname of the new
 		generation is in use at the close
 
 replica_add.sh and replica_update.sh test three files in the spool:
-- the same content as the replica: it is removed
+- the same content as the replica: it is used as the replica if gfmd tells
+  the checksum, otherwise it is removed after the replication
 - the same content as the first part of the replica (a replication which
   was interrupted): it is removed
 - another content: it is moved to the top directory of the spool, and
