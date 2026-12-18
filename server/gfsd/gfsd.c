@@ -2053,6 +2053,7 @@ unknown_file_move_aside(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 	free(unknown_file_aside.path); /* should be NULL */
 	unknown_file_aside.path = NULL;
 	unknown_file_aside.differs = 0;
+	unknown_file_move_in_other_roots(path, ino, gen, diag);
 	if (lstat(path, &st) == -1 || !S_ISREG(st.st_mode) || st.st_size == 0)
 		return (0);
 	if (st.st_size == filesize && cksum_len > 0 && cksum_type != NULL &&
@@ -2304,15 +2305,24 @@ unknown_file_hold(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 }
 
 static void
+unknown_file_held_free(void)
+{
+	close(unknown_file_held.fd);
+	free(unknown_file_held.path);
+	unknown_file_held.fd = -1;
+	unknown_file_held.path = NULL;
+}
+
+static void
 unknown_file_held_register(const char *diag)
 {
 	gfarm_error_t e;
 
 	if (unknown_file_held.fd == -1)
 		return;
-	if ((e = register_to_lost_found(1, unknown_file_held.fd,
-	    unknown_file_held.ino, unknown_file_held.gen))
-	    != GFARM_ERR_NO_ERROR) {
+	if ((e = register_aside_to_lost_found(unknown_file_held.path,
+	    unknown_file_held.fd, unknown_file_held.ino,
+	    unknown_file_held.gen)) != GFARM_ERR_NO_ERROR) {
 		if (unknown_file_held.path != NULL)
 			unknown_file_log_not_registered(unknown_file_held.ino,
 			    unknown_file_held.gen, e, unknown_file_held.path,
@@ -2322,17 +2332,34 @@ unknown_file_held_register(const char *diag)
 			    unknown_file_held.gen, unknown_file_held.size,
 			    gfarm_error_string(e), diag);
 	} else {
+		/* it remains, if it was not renamed but copied */
 		if (unknown_file_held.path != NULL &&
-		    unlink(unknown_file_held.path) == -1)
+		    unlink(unknown_file_held.path) == -1 && errno != ENOENT)
 			gflog_error_errno(GFARM_MSG_UNFIXED, "%s: unlink(%s)",
 			    diag, unknown_file_held.path);
 		unknown_file_log_registered(unknown_file_held.ino,
 		    unknown_file_held.gen, unknown_file_held.size, diag);
 	}
-	close(unknown_file_held.fd);
-	free(unknown_file_held.path);
-	unknown_file_held.fd = -1;
-	unknown_file_held.path = NULL;
+	unknown_file_held_free();
+}
+
+/*
+ * the close was not told to gfmd, e.g. a connection error, and
+ * unknown_file_held_register() was not called.
+ */
+static void
+unknown_file_held_give_up(gfarm_error_t e, const char *diag)
+{
+	if (unknown_file_held.fd == -1)
+		return;
+	if (unknown_file_held.path != NULL)
+		unknown_file_log_not_registered(unknown_file_held.ino,
+		    unknown_file_held.gen, e, unknown_file_held.path, diag);
+	else
+		unknown_file_log_replaced(unknown_file_held.ino,
+		    unknown_file_held.gen, unknown_file_held.size,
+		    gfarm_error_string(e), diag);
+	unknown_file_held_free();
 }
 
 static gfarm_error_t
@@ -2355,6 +2382,7 @@ file_table_add(gfarm_int32_t net_fd,
 	} else if ((flags & O_CREAT) != 0 && st.st_size > 0) {
 		/* gfmd says that this host does not have the file */
 		unknown_file_move(path, ino, gen, diag);
+		unknown_file_move_in_other_roots(path, ino, gen, diag);
 		r = lstat(path, &st);
 		if (r == 0) {
 			free(path);
@@ -2821,6 +2849,33 @@ gfsd_local_path2(gfarm_ino_t inum, gfarm_uint64_t gen, const char *diag,
 		    template2);
 		*pathp2 = p2;
 	}
+}
+
+/*
+ * the pathname of the inode and the generation in the spool root where
+ * `file' is.  NULL, if `file' is not in a spool root.
+ */
+char *
+gfsd_local_path_in_root_of(const char *file, gfarm_ino_t inum,
+	gfarm_uint64_t gen, const char *diag)
+{
+	const char *rel = gfsd_skip_spool_root((char *)file);
+	char *p, *path;
+	size_t rootlen, len;
+
+	if (rel == file)
+		return (NULL);
+	rootlen = rel - file; /* including '/' */
+	gfsd_local_path(inum, gen, diag, &p);
+	len = rootlen + strlen(gfsd_skip_spool_root(p)) + 1;
+	GFARM_MALLOC_ARRAY(path, len);
+	if (path == NULL)
+		fatal(GFARM_MSG_UNFIXED, "%s: no memory for %d bytes",
+		    diag, (int)len);
+	snprintf(path, len, "%.*s%s", (int)rootlen, file,
+	    gfsd_skip_spool_root(p));
+	free(p);
+	return (path);
 }
 
 void
@@ -4383,6 +4438,7 @@ close_fd_somehow_common(struct gfp_xdr *client,
 				failedover = 1;
 		}
 	}
+	unknown_file_held_give_up(e, diag);
 	close_delayed_done(fe, e);
 	if (fe->flags & FILE_FLAG_DIGEST_ERROR) {
 		replica_lost_move_to_lost_found(
@@ -6321,6 +6377,8 @@ replicator_main(int req_fd, int res_fd,
 			res.recv_cksum.cksum_len = req.cksum_len;
 			memcpy(res.recv_cksum.cksum, req.cksum,
 			    req.cksum_len);
+			/* the connection to the source has been idle */
+			reused = 1;
 			goto reply;
 		}
 		if (!req.handling_cksum_protocol)

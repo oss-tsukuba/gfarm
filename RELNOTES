@@ -76,11 +76,13 @@ Bug fix
   "a file which gfmd does not know was in the spool".  When that is
   not possible at that time, e.g. before a replication, it is moved to
   the top directory of the spool, and registered to /lost+found by the
-  spool_check at the next start of gfsd.  A file moved before a
-  replication is removed instead, if it has the same content as the
-  replica which is received or as the first part of it, i.e. it is
-  the replica of a replication which was not recorded or was
-  interrupted because of a failover [#1419]
+  spool_check at the next start of gfsd.  A file at the destination
+  of a replication is used as the replica without receiving it, if it
+  has the same size and the same checksum as the file, or is removed
+  after the replication, if it has the same content as the replica
+  which is received or as the first part of it, i.e. it is the
+  replica of a replication which was not recorded or was interrupted
+  because of a failover [#1419]
 
 Release note for Gfarm 2.8.13
 =============================

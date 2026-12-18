@@ -3,8 +3,10 @@
 # a replica is created by gfrep, where a file which gfmd does not know is
 # in the spool:
 # - the replica has the content of the file in gfmd
-# - the file which was in the spool is removed, if it has the same content
-#   as the replica or as the first part of the replica
+# - the file which was in the spool is used as the replica without
+#   receiving it, if it has the same size and the same checksum
+# - it is removed, if it has the same content as the first part of
+#   the replica
 # - otherwise it is moved to the top directory of the spool, and is
 #   registered to /lost+found when the gfsd is restarted
 
