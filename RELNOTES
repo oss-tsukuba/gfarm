@@ -24,10 +24,14 @@ Update note
   used with gfmd of this version
 * gfmd - opening an existing file for writing costs one more
   transaction of the metadata, since the host which writes the file
-  is recorded.  For example, an open, a write and a close of an
-  existing file took 27 msec instead of 17 msec in a test environment
-  with a synchronous slave gfmd.  A creation of a file, a read, and
-  an open without a write are not affected
+  is recorded, and an open of an existing file for both reading and
+  writing which is closed without a write costs two (the record is
+  added and removed).  For example, in a test environment with a
+  synchronous slave gfmd, where gfchmod took 18 msec, an open, a write
+  and a close of an existing file took 26 msec instead of 18 msec, and
+  an open for reading and writing, a read and a close took 18 msec
+  instead of 0.8 msec.  A creation of a file, an open for reading, and
+  an open for writing which is closed without any I/O are not affected
 
 Updated feature
 * gfsd, libgfarm - the close of a written file in read_only mode of
