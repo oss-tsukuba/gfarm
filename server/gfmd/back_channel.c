@@ -180,7 +180,8 @@ gfs_client_recv_result(struct peer *peer, struct host *host,
 
 /*
  * PREREQUISITE: abstract_host_receiver_lock()
- * LOCKS: abstract_host::mutex, total_disk_mutex, replica_check_mutex,
+ * LOCKS: abstract_host::mutex -> callout_module.mutex,
+ *	total_disk_mutex, replica_check_mutex,
  *	or the locks of abstract_host_disconnect_request() on error
  * SLEEPS: maybe (network I/O)
  */
@@ -278,7 +279,7 @@ gfs_client_send_request_notimeout(struct host *host,
 /*
  * PREREQUISITE: nothing
  * LOCKS: abstract_host::mutex -> peer_closing_queue.mutex,
- *	abstract_host::mutex, callout_module.mutex, giant_lock,
+ *	abstract_host::mutex -> callout_module.mutex, giant_lock,
  *	peer_closing_queue.mutex,
  *	and the locks of gfs_client_send_request_notimeout() and
  *	abstract_host_disconnect_request()
@@ -293,6 +294,7 @@ gfs_client_status_request(void *arg)
 	gfarm_error_t e;
 	struct host *host = arg;
 	struct peer *peer = host_get_peer(host); /* increment refcount */
+	int rv;
 	static const char proto_status1[] = "GFS_PROTO_STATUS";
 	static const char proto_status2[] = "GFS_PROTO_STATUS2";
 	const char *diag;
@@ -309,22 +311,20 @@ gfs_client_status_request(void *arg)
 	    "gfs_client_status_request(host=%s) uses %s",
 	     host_name(host), diag);
 
-	if (host_status_reply_is_waiting(host)) {
-		gfs_client_status_disconnect_or_message(host, peer,
-		    diag, "request", "no status");
+	rv = host_status_request_start(host);
+	if (rv != 0) {
+		/*
+		 * rv > 0: this is not a heartbeat, but e.g. an early
+		 * request by host_status_request_now() which lost a race
+		 * with the heartbeat, or a job of the previous connection.
+		 * the reply of the previous request is watched as before.
+		 */
+		if (rv < 0)
+			gfs_client_status_disconnect_or_message(host, peer,
+			    diag, "request", "no status");
 		host_put_peer(host, peer); /* decrement refcount */
 		return (NULL);
 	}
-
-	/*
-	 * schedule here instead of the end of gfs_client_status_result(),
-	 * because gfs_client_send_request_notimeout() may block, and we should
-	 * detect it at next call of gfs_client_status_request().
-	 */
-	callout_schedule(host_status_callout(host),
-	    gfarm_metadb_heartbeat_interval * 1000000);
-
-	host_status_reply_waiting_set(host);
 
 	if (diag == proto_status2) {
 		int flags;
@@ -342,8 +342,15 @@ gfs_client_status_request(void *arg)
 		    result_callback, gfs_client_status_free, host,
 		    GFM_CLIENT_CHANNEL_TIMEOUT_INFINITY, GFS_PROTO_STATUS, "");
 	if (e != GFARM_ERR_NO_ERROR) {
-		host_status_reply_waiting_reset(host);
 		/*
+		 * the connection which this job tried to use is disconnected
+		 * or is being disconnected, since a failure of a request
+		 * always ends in that.
+		 * the state of the status request is not reset here, but
+		 * by host_set_peer_locked() when the host is connected again:
+		 * if this job waited to send until then, the state is
+		 * already that of the new connection.
+		 *
 		 * the reason of a disconnection is logged by the one
 		 * which disconnected.
 		 * GFARM_ERR_PROTOCOL is not included, since it may be a bug.
