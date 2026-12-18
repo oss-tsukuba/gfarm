@@ -61,6 +61,7 @@ void fd_event_notified(int, int, const char *, const char *);
 void fd_event_notify(int);
 gfarm_error_t connect_gfm_server(const char *);
 void free_gfm_server(void);
+void gfm_server_reconnected(void);
 pid_t do_fork(enum gfsd_type);
 int open_data(char *, int);
 char *gfsd_make_path(const char *, const char *);

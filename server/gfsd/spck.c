@@ -63,6 +63,7 @@ reconnect_gfm_server(const char *diag, gfarm_error_t e)
 		fatal(GFARM_MSG_1005942,
 		    "spool_check: %s: cannot reconnect to gfmd: %s",
 		    diag, gfarm_error_string(e));
+	gfm_server_reconnected();
 }
 
 /*

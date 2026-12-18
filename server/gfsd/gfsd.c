@@ -948,6 +948,19 @@ free_gfm_server(void)
 	gfm_server = NULL;
 }
 
+/*
+ * the connection to gfmd was replaced without
+ * reconnect_gfm_server_for_failover(), e.g. during a registration to
+ * /lost+found: the new connection does not know the descriptors which
+ * this process opened.
+ */
+void
+gfm_server_reconnected(void)
+{
+	if (my_type == type_client)
+		fd_usable_to_gfmd = 0;
+}
+
 static void
 reconnect_gfm_server_for_failover(const char *diag)
 {
@@ -3952,6 +3965,7 @@ replica_lost_move_to_lost_found(gfarm_ino_t ino, gfarm_uint64_t gen,
 			fatal(GFARM_MSG_UNFIXED,
 			    "%s: cannot connect to gfmd: %s, die",
 			    diag, gfarm_error_string(e));
+		gfm_server_reconnected();
 	}
 	if (e == GFARM_ERR_NO_SUCH_OBJECT) {
 		gflog_notice(GFARM_MSG_1004481,
