@@ -1136,10 +1136,11 @@ host_put_peer_for_replication(struct host *h, struct peer *peer)
  * returns 0, if the status should be requested now.  the reply is
  *	awaited from now on, and the next callout is the next heartbeat.
  * returns 1, if the reply of the previous request is still awaited.
- *	this is an early request by host_status_request_now(), nothing
- *	should be done now: the status will be requested again at the
- *	reply, and the next callout is at the time when the previous
- *	request expires.
+ *	this is not a heartbeat but another job, e.g. by
+ *	host_status_request_now(), or of the previous connection.
+ *	nothing should be done now: the status will be requested again
+ *	at the reply, and the next callout is at the time when the
+ *	previous request expires.
  * returns -1, if the gfsd does not reply to the previous request for
  *	the heartbeat interval, i.e. it should be disconnected.
  *
@@ -2363,7 +2364,7 @@ gfm_server_host_info_modify(struct peer *peer, int from_client, int skip)
 	gfarm_int32_t ncpu, port, flags;
 	struct gfarm_host_info hi;
 	struct host *h;
-	int needs_free = 0, is_readonly_old, is_file_removable, flags_old;
+	int needs_free = 0, is_readonly_old, is_file_removable;
 	static const char diag[] = "GFM_PROTO_HOST_INFO_MODIFY";
 
 	e = gfm_server_get_request(peer, diag, "ssiii",
@@ -2411,7 +2412,6 @@ gfm_server_host_info_modify(struct peer *peer, int from_client, int skip)
 		needs_free = 1;
 	} else {
 		is_readonly_old = host_is_readonly(h);
-		flags_old = h->hi.flags;
 
 		host_modify(h, &hi);
 		free(hi.hostname);
@@ -2421,8 +2421,7 @@ gfm_server_host_info_modify(struct peer *peer, int from_client, int skip)
 		 * heartbeat.  a gfsd which does not support
 		 * GFS_PROTO_STATUS2 is not told the flags.
 		 */
-		if (gfarm_host_info_flags_is_readonly(flags_old) !=
-		    gfarm_host_info_flags_is_readonly(h->hi.flags) &&
+		if (is_readonly_old != host_is_readonly(h) &&
 		    host_supports_status2_protocols(h))
 			host_status_request_now(h);
 

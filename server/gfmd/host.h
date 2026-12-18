@@ -27,7 +27,6 @@ struct host *host_lookup_including_invalid(const char *hostname);
 struct host *host_lookup_at_loading(const char *);
 struct host *host_addr_lookup(const char *, struct sockaddr *);
 
-int host_status_callout_retry(struct host *);
 void host_disconnect_request(struct host *, struct peer *);
 struct callout *host_status_callout(struct host *);
 /* void host_status_get(struct host *, struct host_status *, int); */

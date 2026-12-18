@@ -343,8 +343,9 @@ gfs_client_status_request(void *arg)
 		    GFM_CLIENT_CHANNEL_TIMEOUT_INFINITY, GFS_PROTO_STATUS, "");
 	if (e != GFARM_ERR_NO_ERROR) {
 		/*
-		 * the connection which this job tried to use is disconnected,
-		 * since a request fails only in that case.
+		 * the connection which this job tried to use is disconnected
+		 * or is being disconnected, since a failure of a request
+		 * always ends in that.
 		 * the state of the status request is not reset here, but
 		 * by host_set_peer_locked() when the host is connected again:
 		 * if this job waited to send until then, the state is
