@@ -43,8 +43,8 @@ Requirements:
 - a command which restarts the master gfmd, or fails it over to a slave
   gfmd, and returns after that
 - no other client should access the file system node during the tests,
-  since gfsd_kill.sh and late_close.sh send a signal to the newest gfsd
-  process for a client
+  since gfsd_kill.sh, reconnect.sh and late_close.sh send a signal to the
+  newest gfsd process for a client
 
 How to run:
 1. copy example-config.sh to config.sh in this directory, and edit it
@@ -55,6 +55,7 @@ How to run:
 2. change the directory to regress of the build directory, and
 	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/restart.sh
 	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/gfsd_kill.sh
+	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/reconnect.sh
 	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/read_only.sh
 	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/late_close.sh
    the exit status is 0 if the test passes

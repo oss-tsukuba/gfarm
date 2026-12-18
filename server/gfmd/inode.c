@@ -3341,12 +3341,15 @@ enum recovered_writers_release {
 	RECOVERED_WRITERS_UNMODIFIED	/* closed without a write */
 };
 
+static void inode_generation_uncertain_check(gfarm_ino_t);
+
 /*
  * release `n' recovered writers of the file on `host' (all, if n <= 0).
  * returns the number of the released writers.
  *
  * PREREQUISITE: giant_lock
- * LOCKS: the locks of inode_replica_abandon_modified(), inode_remove()
+ * LOCKS: the locks of inode_replica_abandon_modified(), inode_remove(),
+ *	inode_generation_uncertain_check()
  * SLEEPS: yes (dbq.mutex)
  */
 static int
@@ -3410,8 +3413,12 @@ inode_recovered_writers_release_n(struct inode *inode, struct host *host,
 		}
 		ia->u.f.recovered_desired_number = 0;
 	}
-	if (ia->u.f.writers == 0)
+	if (ia->u.f.writers == 0) {
+		/* the same as the close of the last writer */
 		dead_file_copy_release_held_at_close(inode->i_number);
+		/* see inode_generation_fhstat_result() */
+		inode_generation_uncertain_check(inode->i_number);
+	}
 
 	tdirset = inode_get_tdirset(inode);
 	/* inode_activity_free_try() may free tdirset, so we need protection */
