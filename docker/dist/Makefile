@@ -12,7 +12,7 @@ down:
 down-v:
 	$(MAKE) -C jwt-server down-v
 	docker compose down -t 2
-	docker volume rm -f gfarm-data
+	docker volume rm -f gfarm-dist-data
 
 BUILD_USER ?= $(shell id -un)
 BUILD_UID ?= $(shell id -u)

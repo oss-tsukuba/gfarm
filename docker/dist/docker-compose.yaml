@@ -14,7 +14,7 @@ x-common: &x-common
     # spools, PostgreSQL data, journals, and metadata dumps of all
     # nodes; out of OverlayFS, which is slow on ZFS, and the spools and
     # the dumps are kept across DIST
-    - gfarm-data:/var/gfarm-data
+    - data:/var/gfarm-data
   networks:
     - gfarm_net
   cap_add:
@@ -66,6 +66,9 @@ networks:
     name: gfarm_net
 
 volumes:
+  # fixed names, not to depend on the project name; the name of a
+  # volume is global, so it has the gfarm-dist- prefix
   local:
-  gfarm-data:
-    name: gfarm-data
+    name: gfarm-dist-local
+  data:
+    name: gfarm-dist-data

@@ -1,6 +1,6 @@
 #!/bin/sh
 #
-# save the metadata of each Gfarm cluster to the gfarm-data volume,
+# save the metadata of each Gfarm cluster to the gfarm-dist-data volume,
 # which config.sh restores
 #
 set -eu

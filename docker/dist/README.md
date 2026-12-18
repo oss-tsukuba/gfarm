@@ -116,7 +116,7 @@ This section is an option only for VS Code users.
     % make down
 
 Spools, PostgreSQL data, and journals of all nodes are in the
-`gfarm-data` volume, not in OverlayFS of the containers;
+`gfarm-dist-data` volume, not in OverlayFS of the containers;
 `/var/gfarm-spool`, `/var/gfarm-metadata`, and `/var/gfarm-pgsql` are
 symlinks to it.  `make down` saves the metadata of the master of each
 Gfarm cluster to the volume.  When `all.sh` is executed next time, even

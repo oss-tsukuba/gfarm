@@ -19,7 +19,7 @@ grid-proxy-init -q || :
 DN=$(grid-proxy-info -identity || :)
 
 # The metadata (PostgreSQL data and journal) and the spool of each node
-# are in the gfarm-data volume, out of OverlayFS, by the symlinks from
+# are in the gfarm-dist-data volume, out of OverlayFS, by the symlinks from
 # the default paths.  The spools and the metadata dump (dump-metadata.sh)
 # are kept across DIST.
 DATADIR=/var/gfarm-data
@@ -36,10 +36,10 @@ sudo test -s $DUMP && RESTORE=true
 CONFIG_OPTIONS="-A $USER -r -d sha1 -X -l /var/gfarm-metadata/pgsql"
 # gfdump.postgresql and config-gfarm-update read the admin password in it
 PGSQL_LINK="sudo ln -sfnT /var/gfarm-metadata/pgsql /var/gfarm-pgsql"
-# PostgreSQL data and journal of another DIST cannot be used
-NO_CONF="[ ! -f /etc/gfmd.conf ] && [ ! -f /usr/local/etc/gfmd.conf ]"
-CLEAN="{ ! $NO_CONF ||
-	sudo rm -rf /var/gfarm-metadata/pgsql /var/gfarm-metadata/journal; }"
+# PostgreSQL data and journal of another DIST cannot be used; they are
+# removed unless Gfarm is configured
+CLEAN="[ -f /etc/gfmd.conf ] || [ -f /usr/local/etc/gfmd.conf ] ||
+	sudo rm -rf /var/gfarm-metadata/pgsql /var/gfarm-metadata/journal"
 
 sh -c "$CLEAN"
 if $RESTORE; then
@@ -92,16 +92,14 @@ cp $CONFDIR/gfarm2.conf $TMPCONF
 $RESTORE || gfmdhost -m $MASTER -C siteA
 if [ X"$SSLAVE" != X ]; then
 for h in $SSLAVE $ASLAVE; do echo $h; done > $TMPF
-if $RESTORE; then
-	# in the gfarm-data volume shared by all nodes
-	SDUMP=$DUMP
-else
+# the dump for the slaves, in the volume shared by all nodes
+SDUMP=$DUMP
+if ! $RESTORE; then
 	gfmdhost -c $SSLAVE -C siteA
 	[ X"$ASLAVE" = X ] || gfmdhost -c $ASLAVE -C siteB
 	sleep 3
-	sudo gfdump.postgresql -d -f d
-	gfarm-pcp -h $TMPF d .
-	SDUMP=d
+	SDUMP=$DUMP.slave
+	sudo gfdump.postgresql -d -f $SDUMP
 fi
 gfarm-prun -p -h $TMPF "
 	$CLEAN &&
@@ -109,10 +107,8 @@ gfarm-prun -p -h $TMPF "
 	$PGSQL_LINK &&
 	sudo systemctl start gfarm-pgsql &&
 	sudo gfdump.postgresql -r -f $SDUMP &&
-	rm -f d &&
-
 	sudo cp $TMPCONF $CONFDIR/gfarm2.conf"
-sudo rm -f d
+$RESTORE || sudo rm $SDUMP
 fi
 
 # gfsd
