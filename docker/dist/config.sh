@@ -17,12 +17,47 @@ hostfile=$1
 : ${USER:=$(id -un)}
 grid-proxy-init -q || :
 DN=$(grid-proxy-info -identity || :)
-CONFIG_OPTIONS="-A $USER -r -d sha1 -X"
-if [ X"$DN" = X ]; then
+
+# The metadata (PostgreSQL data and journal) and the spool of each node
+# are in the gfarm-dist-data volume, out of OverlayFS, by the symlinks from
+# the default paths.  The spools and the metadata dump (dump-metadata.sh)
+# are kept across DIST.
+DATADIR=/var/gfarm-data
+for h in $(cat $hostfile); do
+	ssh $h "for p in metadata spool; do
+		sudo mkdir -p $DATADIR/$h/\$p &&
+		sudo ln -sfnT $DATADIR/$h/\$p /var/gfarm-\$p || exit 1
+	done"
+done
+DUMP=$DATADIR/$(hostname)/metadata.sql
+RESTORE=false
+sudo test -s $DUMP && RESTORE=true
+# /var/gfarm-pgsql cannot be a symlink for config-gfarm
+CONFIG_OPTIONS="-A $USER -r -d sha1 -X -l /var/gfarm-metadata/pgsql"
+# gfdump.postgresql and config-gfarm-update read the admin password in it
+PGSQL_LINK="sudo ln -sfnT /var/gfarm-metadata/pgsql /var/gfarm-pgsql"
+# PostgreSQL data and journal of another DIST cannot be used; they are
+# removed unless Gfarm is configured
+CLEAN="[ -f /etc/gfmd.conf ] || [ -f /usr/local/etc/gfmd.conf ] ||
+	sudo rm -rf /var/gfarm-metadata/pgsql /var/gfarm-metadata/journal"
+
+sh -c "$CLEAN"
+if $RESTORE; then
+	# Restore the metadata before gfmd and gfsd start; gfsd moves
+	# the files unknown to gfmd to /lost+found.  The slaves restore
+	# the same metadata, and the default master in it, which may be
+	# another host after a failover, becomes the master.
+	sudo config-gfarm -N $CONFIG_OPTIONS
+	$PGSQL_LINK
+	sudo systemctl start gfarm-pgsql
+	sudo gfdump.postgresql -r -f $DUMP	# starts gfmd
+elif [ X"$DN" = X ]; then
 	sudo config-gfarm $CONFIG_OPTIONS
+	$PGSQL_LINK
 else
 	# Keep the spaces in the GSI DN as part of a single argument.
 	sudo config-gfarm $CONFIG_OPTIONS -D "$DN"
+	$PGSQL_LINK
 fi
 
 # find CONFDIR
@@ -53,35 +88,48 @@ metadb_server_list $ML
 _EOF_
 cp $CONFDIR/gfarm2.conf $TMPCONF
 
-# slave metadata servers
-gfmdhost -m $MASTER -C siteA
+# slave metadata servers; the restored metadata has them
+$RESTORE || gfmdhost -m $MASTER -C siteA
 if [ X"$SSLAVE" != X ]; then
-gfmdhost -c $SSLAVE -C siteA
-[ X"$ASLAVE" = X ] || gfmdhost -c $ASLAVE -C siteB
-sleep 3
-sudo gfdump.postgresql -d -f d
-
 for h in $SSLAVE $ASLAVE; do echo $h; done > $TMPF
-gfarm-pcp -h $TMPF d .
+# the dump for the slaves, in the volume shared by all nodes
+SDUMP=$DUMP
+if ! $RESTORE; then
+	gfmdhost -c $SSLAVE -C siteA
+	[ X"$ASLAVE" = X ] || gfmdhost -c $ASLAVE -C siteB
+	sleep 3
+	SDUMP=$DUMP.slave
+	sudo gfdump.postgresql -d -f $SDUMP
+fi
 gfarm-prun -p -h $TMPF "
+	$CLEAN &&
 	sudo config-gfarm -N $CONFIG_OPTIONS &&
+	$PGSQL_LINK &&
 	sudo systemctl start gfarm-pgsql &&
-	sudo gfdump.postgresql -r -f d &&
-	rm d &&
-
+	sudo gfdump.postgresql -r -f $SDUMP &&
 	sudo cp $TMPCONF $CONFDIR/gfarm2.conf"
-sudo rm d
+$RESTORE || sudo rm $SDUMP
 fi
 
 # gfsd
+for h in $GL; do
+	# without the dump, the spool is the one of an old cluster
+	$RESTORE || ssh $h "sudo rm -rf $DATADIR/$h/spool &&
+		sudo mkdir $DATADIR/$h/spool"
+	# the restored metadata has the host
+	gfhost $h > /dev/null 2>&1 ||
+		gfhost -c -a $(ssh $h gfarm.arch.guess) -p 600 -n $(nproc) $h
+done
 for h in $GL; do echo $h; done > $TMPF
 gfarm-prun -a -p -h $TMPF "
 	sudo mkdir -p $CONFDIR &&
 	sudo cp $TMPCONF $CONFDIR/gfarm2.conf &&
 	sudo config-gfsd"
-for h in $GL; do
-	gfhost -c -a $(ssh $h gfarm.arch.guess) -p 600 -n $(nproc) $h
-done
 gfarm-prun -a -p -h $TMPF sudo systemctl start gfsd
+
+# not to restore it again, after all metadata servers restore it
+if $RESTORE; then
+	sudo mv $DUMP $DUMP.restored
+fi
 
 status=0
