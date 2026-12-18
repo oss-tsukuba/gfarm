@@ -247,10 +247,11 @@ Gfarm 2.8.14 以降の gfsd は、新しいマスターに接続し直したと�
 gfsd <info> failover signal: inode I:G: claimed as write-opened
 ```
 
-知らせた gfsd のプロセスがクローズせずに終了した場合は、ケース 5 と同じ処理（放棄、または複製が 1 つなら問い合わせ）になります。
+知らせた gfsd のプロセスの接続が切れると、gfmd は 30 秒待ちます。フェイルオーバーの直後は、生きている gfsd のプロセスが接続し直すことがあるためです（接続エラーで接続し直したあとに、フェイルオーバーの通知でもう一度接続し直す場合）。そのプロセスがもう一度知らせてくれば、書き込みはそのまま続きます。知らせてこなければ、プロセスがクローズせずに終了したものとして、ケース 5 と同じ処理（放棄、または複製が 1 つなら問い合わせ）になります。
 
 ```
-gfmd <notice> inode I:G: gfsd on HOST was disconnected without closing the file which was opened for writing before this gfmd became the master
+gfmd <info> inode I:G: gfsd on HOST was disconnected without closing the file which it claimed, N writer(s) will be abandoned unless claimed again in 30 seconds
+gfmd <notice> inode I:G: N recovered writer(s) on HOST are abandoned, since the gfsd process was disconnected without closing the file
 ```
 
 引き継いだ書き込みに対応する gfsd のプロセスが見つからない場合も、ケース 5 と同じ処理になります。理由はログの末尾に出ます。
@@ -264,7 +265,8 @@ gfmd <notice> inode I:G: N recovered writer(s) on HOST are abandoned, since REAS
 | `the host is disconnected` | gfsd が知らせる前に、書き込みホストとの接続が切れた（Gfarm 2.8.13 以前の gfsd は知らせないので、接続が切れると常にこうなる） | 10 秒以内 |
 | `the host is not connected` | 書き込みホストが新しいマスターに接続しない | マスターになってから `metadb_server_heartbeat_interval` の 2 倍（既定 360 秒）後 |
 | `the host is removed` | 書き込みホストを `gfhost -d` で削除した（知らせたプロセスの分も含む） | 削除時 |
-| `the gfsd does not claim them` | 書き込みホストは接続したが、どのプロセスも知らせてこない（gfmd の停止中に gfsd のプロセスが終了した、記録が古い、など） | 同上 |
+| `the gfsd does not claim them` | 書き込みホストは接続したが、どのプロセスも知らせてこない（gfmd の停止中に gfsd のプロセスが終了した、記録が古い、など） | マスターになってから `metadb_server_heartbeat_interval` の 2 倍（既定 360 秒）後 |
+| `the gfsd process was disconnected without closing the file` | 知らせた gfsd のプロセスの接続が切れ、もう一度知らせてこない（プロセスが終了した） | 接続が切れてから 30 〜 40 秒後 |
 
 それまでの間、そのファイルの書き込みは記録されたホストに限られます。放棄のあとに gfsd のプロセスがクローズしてきた場合、ファイルがその間に変更されていなければ、複製は有効に戻ります。
 
@@ -337,7 +339,7 @@ gfsd <warning> inode I:G: what was written is not reflected to the file, it is s
 | gfmd warning [1004354] | `gfsd on USER@HOST was disconnected without closing write-opened file ... might be modified, run gfspooldigest` | gfsd がクローズせず終了したが、複製を無効にできず、gfsd にも問い合わせない（別の書き込みがある、など） |
 | gfmd notice | `the writers of N file(s) are recovered` | マスターになった gfmd が、書き込み中の状態を引き継いだ（ケース 10） |
 | gfmd notice | `inode I:G: N recovered writer(s) on HOST are abandoned, since REASON` | 引き継いだ書き込みを、クローズされないまま解除した（ケース 10） |
-| gfmd notice | `inode I:G: gfsd on HOST was disconnected without closing the file which was opened for writing before this gfmd became the master` | 同上（gfsd のプロセスが終了した） |
+| gfmd info | `inode I:G: gfsd on HOST was disconnected without closing the file which it claimed, N writer(s) will be abandoned unless claimed again in 30 seconds` | 書き込みを知らせた gfsd のプロセスの接続が切れた。接続し直して知らせてくれば続く。知らせてこなければ、30 〜 40 秒後に上の `are abandoned` が出る |
 | gfmd notice | `inode I:G: the record of the writing host is stale or invalid, removed` | 記録が古い（記録のあとにファイルが更新された、ホストや複製がない）ので引き継がなかった（ケース 10） |
 | gfmd notice | `inode I:G: N recovered writer(s) on HOST remain, ... restart the gfsd to release them, if the file is not being written` | 2.8.13 以前の gfsd のホストに、引き継いだ書き込みが残っている（ケース 10 の注意点） |
 | gfsd info | `inode I:G: claimed as write-opened` | gfsd が、書き込みで開いているファイルを新しいマスターに知らせた（ケース 10） |

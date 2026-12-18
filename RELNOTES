@@ -17,8 +17,9 @@ Update note
 
 * gfmd, gfsd - gfsd of this version cannot connect to gfmd of
   Gfarm 2.8.13 or older, since the protocol version of gfsd is
-  changed.  gfmd logs "unsupported protocol version 5, the gfsd is
-  newer than this gfmd, gfmd must be updated", and gfsd exits.
+  changed.  gfmd of Gfarm 2.8.13 or older logs "unsupported protocol
+  version 5", and gfsd exits with "cannot switch to async back
+  channel".
   Update all gfmd before gfsd.  gfsd of Gfarm 2.8.13 or older can be
   used with gfmd of this version
 * gfmd - opening an existing file for writing costs one more

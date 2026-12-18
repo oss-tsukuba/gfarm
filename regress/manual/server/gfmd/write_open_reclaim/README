@@ -7,7 +7,13 @@ restart.sh	a client keeps a file open for writing on this host, and
 		the close succeeds, and nothing is moved to /lost+found
 gfsd_kill.sh	the same, and the gfsd process for the client is killed
 		after it claimed the file to the new master:
-		the file can be written on another host soon
+		the file can be written on another host, after gfmd waited
+		30 seconds for the gfsd process to claim the file again
+reconnect.sh	the same as restart.sh, and the gfsd process for the client
+		connects to the new master once more after it claimed the
+		file:
+		the file cannot be written on another host until the close,
+		and the close succeeds
 read_only.sh	a client keeps a file open for writing on this host without
 		writing it, the master gfmd is restarted or failed over and
 		is set to read_only mode, and then the client closes the
@@ -23,8 +29,8 @@ late_close.sh	(takes a long time, 6 minutes or more by default)
 		the close is refused, the file keeps the update on the other
 		host, and what the first client wrote is in /lost+found
 
-restart.sh and gfsd_kill.sh take about 10 seconds each, and read_only.sh
-takes about 40 seconds.  late_close.sh
+restart.sh takes about 10 seconds, read_only.sh about 40 seconds,
+gfsd_kill.sh about 50 seconds, and reconnect.sh about 60 seconds.  late_close.sh
 waits until gfmd abandons the writer, which takes
 metadb_server_heartbeat_interval * 2 (360 seconds by default) after gfmd
 becomes the master, and gives up after 480 seconds (ABANDON_WAIT_MAX).

@@ -3228,6 +3228,12 @@ inode_writing_record_fix_pending(void)
  */
 struct inode_recovered_writers {
 	int unreleasable_logged;
+	/*
+	 * the claims whose peers were disconnected, and when the last one
+	 * was, see inode_recovered_writers_peer_free()
+	 */
+	int orphan_claims;
+	time_t orphan_time;
 	/* host_get_disconnect_count() of the host at the recovery */
 	gfarm_uint64_t host_disconnect_count;
 };
@@ -3296,6 +3302,8 @@ inode_recovered_writers_activate_one(struct inode *inode, int *countp)
 	}
 	r = gfarm_hash_entry_data(entry);
 	r->unreleasable_logged = 0;
+	r->orphan_claims = 0;
+	r->orphan_time = 0;
 	r->host_disconnect_count = host_get_disconnect_count(host);
 	ia->u.f.recovered_host = host;
 	ia->u.f.recovered_writers = n;
@@ -3422,15 +3430,19 @@ inode_recovered_writers_release_n(struct inode *inode, struct host *host,
  * a gfsd process which reconnected to this gfmd after the failover
  * tells the files which it is still opening for writing by
  * GFM_PROTO_WRITE_OPEN_CLAIM.  the recovered writer is bound to the peer
- * then, and it is handled like a writer of a file_opening:
- * it is aborted when the peer is disconnected.
+ * then, and it is aborted if the peer is disconnected and the gfsd
+ * process does not claim it again, see inode_recovered_writers_peer_free().
+ *
+ * a gfsd process claims a file for each descriptor which is opened for
+ * writing, see file_table_claim_write_open() of gfsd.
  */
 struct inode_recovered_claim {	/* the key of recovered_claim_set */
 	struct peer *peer;
 	gfarm_ino_t inum;
 };
+/* the data is the number of the claims (int) */
 static struct gfarm_hash_table *recovered_claim_set = NULL;
-static int recovered_claim_count = 0;
+static int recovered_claim_count = 0; /* the number of the entries */
 
 static void
 inode_recovered_claim_key(struct inode_recovered_claim *key,
@@ -3446,13 +3458,21 @@ static int
 inode_recovered_claim_remove(struct peer *peer, gfarm_ino_t inum)
 {
 	struct inode_recovered_claim key;
+	struct gfarm_hash_entry *entry;
+	int *countp;
 
 	if (recovered_claim_set == NULL)
 		return (0);
 	inode_recovered_claim_key(&key, peer, inum);
-	if (!gfarm_hash_purge(recovered_claim_set, &key, sizeof(key)))
+	entry = gfarm_hash_lookup(recovered_claim_set, &key, sizeof(key));
+	if (entry == NULL)
 		return (0);
-	--recovered_claim_count;
+	countp = gfarm_hash_entry_data(entry);
+	if (--*countp <= 0) {
+		(void)gfarm_hash_purge(recovered_claim_set,
+		    &key, sizeof(key));
+		--recovered_claim_count;
+	}
 	return (1);
 }
 
@@ -3467,7 +3487,9 @@ inode_recovered_writer_claim(struct inode *inode, struct host *host,
 {
 	struct inode_activity *ia = inode->u.c.activity;
 	struct inode_recovered_claim key;
-	int created;
+	struct inode_recovered_writers *r;
+	struct gfarm_hash_entry *entry;
+	int created, *countp;
 
 	if (!inode_is_file(inode) || ia == NULL ||
 	    ia->u.f.recovered_host != host ||
@@ -3479,14 +3501,21 @@ inode_recovered_writer_claim(struct inode *inode, struct host *host,
 	if (recovered_claim_set == NULL)
 		return (GFARM_ERR_NO_MEMORY);
 	inode_recovered_claim_key(&key, peer, inode->i_number);
-	if (gfarm_hash_enter(recovered_claim_set, &key, sizeof(key), 0,
-	    &created) == NULL)
+	entry = gfarm_hash_enter(recovered_claim_set, &key, sizeof(key),
+	    sizeof(*countp), &created);
+	if (entry == NULL)
 		return (GFARM_ERR_NO_MEMORY);
-	/* a process claims a file once, see write_open_claim() of gfsd */
+	countp = gfarm_hash_entry_data(entry);
 	if (created) {
+		*countp = 0;
 		++recovered_claim_count;
-		++ia->u.f.recovered_claimed;
 	}
+	++*countp;
+	++ia->u.f.recovered_claimed;
+	/* the gfsd process which was disconnected may be connected again */
+	if ((r = inode_recovered_writers_lookup(inode->i_number)) != NULL &&
+	    r->orphan_claims > 0)
+		--r->orphan_claims;
 	return (GFARM_ERR_NO_ERROR);
 }
 
@@ -3522,35 +3551,50 @@ inode_recovered_writer_release(struct inode *inode, struct host *host,
 	    diag));
 }
 
+static void inode_recovered_writers_watch_start(void);
+
+/*
+ * how long a gfsd process is waited to claim again, after the peer which
+ * claimed is disconnected.
+ * a gfsd process which is alive may connect to this gfmd twice after
+ * a failover, by a connection error and by the notification of the
+ * failover; its claim is bound to the first peer, which is disconnected.
+ */
+#define RECOVERED_WRITERS_RECLAIM_WAIT	30 /* seconds */
+
 /*
  * the peer is disconnected: the gfsd process exited without closing
- * the files which it claimed.
+ * the files which it claimed, or it is connecting again.
+ * the watcher abandons the writers, unless they are claimed again.
  *
  * PREREQUISITE: giant_lock
- * LOCKS: the locks of inode_recovered_writers_release_n()
- * SLEEPS: yes (dbq.mutex)
+ * LOCKS: nothing
+ * SLEEPS: no
  */
 void
 inode_recovered_writers_peer_free(struct peer *peer)
 {
 	struct gfarm_hash_iterator it;
+	struct gfarm_hash_entry *entry;
 	struct inode_recovered_claim *c;
+	struct inode_recovered_writers *r;
 	struct inode *inode;
 	struct inode_activity *ia;
 	gfarm_ino_t inum;
-	static const char diag[] = "inode_recovered_writers_peer_free";
+	int n, found = 0;
 
 	if (recovered_claim_count <= 0) /* i.e. almost always */
 		return;
-	/* the release below does not change recovered_claim_set */
 	for (gfarm_hash_iterator_begin(recovered_claim_set, &it);
 	    !gfarm_hash_iterator_is_end(&it);) {
-		c = gfarm_hash_entry_key(gfarm_hash_iterator_access(&it));
+		entry = gfarm_hash_iterator_access(&it);
+		c = gfarm_hash_entry_key(entry);
 		if (c->peer != peer) {
 			gfarm_hash_iterator_next(&it);
 			continue;
 		}
 		inum = c->inum;
+		n = *(int *)gfarm_hash_entry_data(entry);
 		gfarm_hash_iterator_purge(&it);
 		--recovered_claim_count;
 		/* the records are kept for the next master, see above */
@@ -3559,19 +3603,25 @@ inode_recovered_writers_peer_free(struct peer *peer)
 		inode = inode_lookup(inum);
 		if (inode == NULL || !inode_is_file(inode) ||
 		    (ia = inode->u.c.activity) == NULL ||
-		    ia->u.f.recovered_claimed <= 0)
+		    ia->u.f.recovered_claimed <= 0 ||
+		    (r = inode_recovered_writers_lookup(inum)) == NULL)
 			continue; /* should not happen */
-		--ia->u.f.recovered_claimed;
-		gflog_notice(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
+		if (n > ia->u.f.recovered_claimed)
+			n = ia->u.f.recovered_claimed;
+		ia->u.f.recovered_claimed -= n;
+		r->orphan_claims += n;
+		r->orphan_time = time(NULL);
+		found = 1;
+		gflog_info(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
 		    "gfsd on %s was disconnected without closing the file "
-		    "which was opened for writing before this gfmd "
-		    "became the master",
+		    "which it claimed, %d writer(s) will be abandoned "
+		    "unless claimed again in %d seconds",
 		    (long long)inode->i_number, (long long)inode->i_gen,
-		    host_name(ia->u.f.recovered_host));
-		(void)inode_recovered_writers_release_n(inode,
-		    ia->u.f.recovered_host, 1, RECOVERED_WRITERS_ABANDONED,
-		    diag);
+		    host_name(ia->u.f.recovered_host), n,
+		    RECOVERED_WRITERS_RECLAIM_WAIT);
 	}
+	if (found)
+		inode_recovered_writers_watch_start();
 }
 
 /*
@@ -3612,7 +3662,7 @@ inode_recovered_writers_watcher(void *arg)
 	struct host *host;
 	gfarm_ino_t *inums;
 	size_t i, n;
-	int done, expired, disconnected, unclaimed, transaction;
+	int done, expired, disconnected, unclaimed, abandon, transaction;
 	const char *reason;
 	static const char diag[] = "inode_recovered_writers_watcher";
 
@@ -3652,13 +3702,30 @@ inode_recovered_writers_watcher(void *arg)
 			}
 			unclaimed = ia->u.f.recovered_writers -
 			    ia->u.f.recovered_claimed;
+			/* e.g. closed by GFM_PROTO_FHCLOSE_WRITE */
+			if (r->orphan_claims > unclaimed)
+				r->orphan_claims = unclaimed > 0 ?
+				    unclaimed : 0;
 			if (unclaimed <= 0)
 				continue; /* see recovered_claim_set */
+			abandon = unclaimed;
 			disconnected = host_get_disconnect_count(host) !=
 			    r->host_disconnect_count;
 			if (disconnected)
 				reason = "the host is disconnected";
-			else if (!expired)
+			else if (r->orphan_claims > 0) {
+				/* see inode_recovered_writers_peer_free() */
+				if (time(NULL) - r->orphan_time <
+				    RECOVERED_WRITERS_RECLAIM_WAIT) {
+					done = 0;
+					continue;
+				}
+				reason = "the gfsd process was disconnected "
+				    "without closing the file";
+				abandon = r->orphan_claims;
+				if (abandon < unclaimed)
+					done = 0; /* the others are next */
+			} else if (!expired)
 				reason = NULL;
 			else if (!host_is_up(host))
 				reason = "the host is not connected";
@@ -3692,12 +3759,13 @@ inode_recovered_writers_watcher(void *arg)
 				continue;
 			}
 			inode_recovered_writers_log_abandoned(inode, host,
-			    unclaimed, reason);
+			    abandon, reason);
+			r->orphan_claims = 0; /* `r' may be freed below */
 			/* db_begin() is not allowed in read_only mode */
 			transaction = !gfarm_read_only_mode() &&
 			    db_begin(diag) == GFARM_ERR_NO_ERROR;
 			(void)inode_recovered_writers_release_n(inode, host,
-			    unclaimed, RECOVERED_WRITERS_ABANDONED, diag);
+			    abandon, RECOVERED_WRITERS_ABANDONED, diag);
 			if (transaction)
 				db_end(diag);
 		}
@@ -3777,7 +3845,6 @@ inode_recovered_writers_host_removed(struct host *host)
 void
 inode_recovered_writers_activate(void)
 {
-	gfarm_error_t e;
 	struct inode *inode;
 	gfarm_ino_t *inums;
 	size_t i, n;
@@ -3796,8 +3863,19 @@ inode_recovered_writers_activate(void)
 		    "the writers of %d file(s) are recovered", count);
 		recovered_writers_activated = time(NULL);
 	}
-	if ((count == 0 && !recovered_records_invalid) ||
-	    recovered_writers_watching)
+	if (count > 0 || recovered_records_invalid)
+		inode_recovered_writers_watch_start();
+}
+
+/*
+ * PREREQUISITE: giant_lock, or no other thread accesses the inodes
+ */
+static void
+inode_recovered_writers_watch_start(void)
+{
+	gfarm_error_t e;
+
+	if (recovered_writers_watching)
 		return;
 	e = create_detached_thread(inode_recovered_writers_watcher, NULL);
 	if (e != GFARM_ERR_NO_ERROR)
