@@ -314,10 +314,10 @@ gfs_client_status_request(void *arg)
 	rv = host_status_request_start(host);
 	if (rv != 0) {
 		/*
-		 * rv > 0: this is not a heartbeat, but an early request by
-		 * host_status_request_now() which lost a race with the
-		 * heartbeat.  the reply of the previous request is watched
-		 * as before.
+		 * rv > 0: this is not a heartbeat, but e.g. an early
+		 * request by host_status_request_now() which lost a race
+		 * with the heartbeat, or a job of the previous connection.
+		 * the reply of the previous request is watched as before.
 		 */
 		if (rv < 0)
 			gfs_client_status_disconnect_or_message(host, peer,
@@ -342,8 +342,14 @@ gfs_client_status_request(void *arg)
 		    result_callback, gfs_client_status_free, host,
 		    GFM_CLIENT_CHANNEL_TIMEOUT_INFINITY, GFS_PROTO_STATUS, "");
 	if (e != GFARM_ERR_NO_ERROR) {
-		host_status_reply_waiting_reset(host);
 		/*
+		 * the connection which this job tried to use is disconnected,
+		 * since a request fails only in that case.
+		 * the state of the status request is not reset here, but
+		 * by host_set_peer_locked() when the host is connected again:
+		 * if this job waited to send until then, the state is
+		 * already that of the new connection.
+		 *
 		 * the reason of a disconnection is logged by the one
 		 * which disconnected.
 		 * GFARM_ERR_PROTOCOL is not included, since it may be a bug.

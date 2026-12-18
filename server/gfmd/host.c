@@ -1129,33 +1129,6 @@ host_put_peer_for_replication(struct host *h, struct peer *peer)
 }
 
 /*
- * the status request could not be sent.
- *
- * PREREQUISITE: nothing
- * LOCKS: abstract_host::mutex -> callout_module.mutex
- * SLEEPS: no
- */
-void
-host_status_reply_waiting_reset(struct host *host)
-{
-	static const char diag[] = "host_status_reply_waiting_reset";
-
-	abstract_host_mutex_lock(&host->ah, diag);
-	host->status_reply_waiting = 0;
-	if (host->status_request_again) {
-		/*
-		 * host_status_request_now() was called meanwhile, and
-		 * no reply will come.  request again, unless the host
-		 * is down: the status is requested when it is connected.
-		 */
-		host->status_request_again = 0;
-		if (host_is_up_unlocked(host))
-			callout_schedule(host->status_callout, 0);
-	}
-	abstract_host_mutex_unlock(&host->ah, diag);
-}
-
-/*
  * the status callout is invoked: decide what to do, and schedule the
  * next callout.  these are done at once, since host_status_update() and
  * host_status_request_now() may run at the same time.
