@@ -1129,24 +1129,10 @@ host_put_peer_for_replication(struct host *h, struct peer *peer)
 }
 
 /*
+ * the status request could not be sent.
+ *
  * PREREQUISITE: nothing
- * LOCKS: abstract_host::mutex
- * SLEEPS: no
- */
-void
-host_status_reply_waiting_set(struct host *host)
-{
-	static const char diag[] = "host_status_reply_waiting_set";
-
-	abstract_host_mutex_lock(&host->ah, diag);
-	host->status_reply_waiting = 1;
-	host->status_request_time = time(NULL);
-	abstract_host_mutex_unlock(&host->ah, diag);
-}
-
-/*
- * PREREQUISITE: nothing
- * LOCKS: abstract_host::mutex
+ * LOCKS: abstract_host::mutex -> callout_module.mutex
  * SLEEPS: no
  */
 void
@@ -1156,26 +1142,17 @@ host_status_reply_waiting_reset(struct host *host)
 
 	abstract_host_mutex_lock(&host->ah, diag);
 	host->status_reply_waiting = 0;
-	host->status_request_again = 0;
+	if (host->status_request_again) {
+		/*
+		 * host_status_request_now() was called meanwhile, and
+		 * no reply will come.  request again, unless the host
+		 * is down: the status is requested when it is connected.
+		 */
+		host->status_request_again = 0;
+		if (host_is_up_unlocked(host))
+			callout_schedule(host->status_callout, 0);
+	}
 	abstract_host_mutex_unlock(&host->ah, diag);
-}
-
-/*
- * PREREQUISITE: nothing
- * LOCKS: abstract_host::mutex
- * SLEEPS: no
- */
-int
-host_status_reply_is_waiting(struct host *host)
-{
-	int waiting;
-	static const char diag[] = "host_status_reply_is_waiting";
-
-	abstract_host_mutex_lock(&host->ah, diag);
-	waiting = host->status_reply_waiting;
-	abstract_host_mutex_unlock(&host->ah, diag);
-
-	return (waiting);
 }
 
 /*
@@ -1339,7 +1316,8 @@ host_status_get(struct host *host, struct host_status *status,
 
 /*
  * PREREQUISITE: nothing
- * LOCKS: abstract_host::mutex, total_disk_mutex, replica_check_mutex
+ * LOCKS: abstract_host::mutex -> callout_module.mutex,
+ *	total_disk_mutex, replica_check_mutex
  * SLEEPS: no
  */
 void
@@ -2399,7 +2377,8 @@ host_fsngroup_modify(struct host *h, const char *fsngroupname,
 
 /*
  * PREREQUISITE: nothing
- * LOCKS: giant_lock -> (abstract_host::mutex, config_var_mutex, dbq.mutex,
+ * LOCKS: giant_lock -> (abstract_host::mutex -> callout_module.mutex,
+ *	config_var_mutex, dbq.mutex,
  *	dead_file_copy_scan.mutex, removal_pendingq.mutex -> dfc->mutex)
  * SLEEPS: yes (giant_lock, dbq.mutex, network I/O)
  */

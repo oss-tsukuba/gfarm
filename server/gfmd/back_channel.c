@@ -180,7 +180,8 @@ gfs_client_recv_result(struct peer *peer, struct host *host,
 
 /*
  * PREREQUISITE: abstract_host_receiver_lock()
- * LOCKS: abstract_host::mutex, total_disk_mutex, replica_check_mutex,
+ * LOCKS: abstract_host::mutex -> callout_module.mutex,
+ *	total_disk_mutex, replica_check_mutex,
  *	or the locks of abstract_host_disconnect_request() on error
  * SLEEPS: maybe (network I/O)
  */
@@ -278,7 +279,7 @@ gfs_client_send_request_notimeout(struct host *host,
 /*
  * PREREQUISITE: nothing
  * LOCKS: abstract_host::mutex -> peer_closing_queue.mutex,
- *	abstract_host::mutex, callout_module.mutex, giant_lock,
+ *	abstract_host::mutex -> callout_module.mutex, giant_lock,
  *	peer_closing_queue.mutex,
  *	and the locks of gfs_client_send_request_notimeout() and
  *	abstract_host_disconnect_request()
