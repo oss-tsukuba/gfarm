@@ -3104,7 +3104,8 @@ fhclose_result(struct file_entry *fe, gfarm_uint64_t *cookie_p,
 		    (flags & GFM_PROTO_CLOSE_WRITE_GENERATION_UPDATE_NEEDED))
 			*gen_update_result_p = update_local_file_generation(
 			    fe, old_gen, new_gen,
-			    "an update conflict is caused by gfmd failover");
+			    "an update conflict, the file was updated "
+			    "while the connection to gfmd was lost");
 		return (e);
 	} else if (fe->flags & FILE_FLAG_READ) {
 		return (gfm_client_fhclose_read_result(gfm_server));
