@@ -112,6 +112,7 @@ struct host {
 	struct callout *status_callout;
 	gfarm_time_t last_report;
 	gfarm_time_t disconnect_time;
+	gfarm_uint64_t disconnect_count; /* in-memory only */
 };
 
 static struct gfarm_hash_table *host_hashtab = NULL;
@@ -551,6 +552,8 @@ host_remove_internal(const char *hostname, int update_deadfilecopy)
 
 	if (update_deadfilecopy)
 		dead_file_copy_host_removed(h);
+	/* this may add the host to the generation uncertain hosts */
+	inode_recovered_writers_host_removed(h);
 	inode_generation_uncertain_host_removed(h);
 
 	return (GFARM_ERR_NO_ERROR);
@@ -700,6 +703,19 @@ host_supports_status2_protocols(struct host *h)
 {
 	return (abstract_host_get_protocol_version(&h->ah)
 		>= GFS_PROTOCOL_VERSION_V2_7_13);
+}
+
+/* the gfsd sends GFM_PROTO_WRITE_OPEN_CLAIM after a failover of gfmd */
+/*
+ * PREREQUISITE: nothing
+ * LOCKS: abstract_host::mutex
+ * SLEEPS: no
+ */
+int
+host_supports_write_open_claim(struct host *h)
+{
+	return (abstract_host_get_protocol_version(&h->ah)
+		>= GFS_PROTOCOL_VERSION_V2_8_14);
 }
 
 #ifdef COMPAT_GFARM_2_3
@@ -855,6 +871,22 @@ host_is_up_with_grace(struct host *h, gfarm_time_t grace)
 	rv = h->disconnect_time + grace > time(NULL) ? 1 : 0;
 	abstract_host_mutex_unlock(&h->ah, diag);
 	return (rv);
+}
+
+/*
+ * how many times the host was disconnected from this gfmd.
+ * a caller which remembers this knows a disconnection after that.
+ */
+gfarm_uint64_t
+host_get_disconnect_count(struct host *h)
+{
+	static const char diag[] = "host_get_disconnect_count";
+	gfarm_uint64_t n;
+
+	abstract_host_mutex_lock(&h->ah, diag);
+	n = h->disconnect_count;
+	abstract_host_mutex_unlock(&h->ah, diag);
+	return (n);
 }
 
 /*
@@ -1413,6 +1445,7 @@ host_disable(struct abstract_host *ah)
 
 	h->report_flags = 0;
 	h->disconnect_time = time(NULL);
+	h->disconnect_count++;
 	h->disk_used_change_in_byte = 0;
 	/*
 	 * do not clear h->network here.  it's protected by giant_lock,
@@ -1523,6 +1556,7 @@ host_new(struct gfarm_host_info *hi, struct callout *callout)
 	h->status_callout = callout;
 	h->last_report = 0;
 	h->disconnect_time = time(NULL);
+	h->disconnect_count = 0;
 	h->removed_host_next = NULL;
 	return (h);
 }

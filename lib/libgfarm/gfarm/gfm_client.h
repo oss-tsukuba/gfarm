@@ -420,6 +420,10 @@ gfarm_error_t gfm_client_lock_info_request(struct gfm_connection *,
 	gfarm_off_t, gfarm_off_t, gfarm_int32_t, gfarm_int32_t);
 gfarm_error_t gfm_client_lock_info_result(struct gfm_connection *,
 	gfarm_off_t *, gfarm_off_t *, gfarm_int32_t *, char **, gfarm_pid_t *);
+gfarm_error_t gfm_client_write_open_claim(struct gfm_connection *,
+	gfarm_ino_t, gfarm_uint64_t);
+gfarm_error_t gfm_client_write_open_release(struct gfm_connection *,
+	gfarm_ino_t, gfarm_uint64_t);
 gfarm_error_t gfm_client_replica_open_status(struct gfm_connection *,
 	gfarm_ino_t, gfarm_uint64_t, gfarm_uint64_t *);
 gfarm_error_t gfm_client_replica_get_cksum(struct gfm_connection *,

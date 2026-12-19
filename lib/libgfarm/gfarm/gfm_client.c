@@ -4031,6 +4031,22 @@ gfm_client_replica_open_status(struct gfm_connection *gfm_server,
 }
 
 gfarm_error_t
+gfm_client_write_open_claim(struct gfm_connection *gfm_server,
+	gfarm_ino_t inum, gfarm_uint64_t gen)
+{
+	return (gfm_client_rpc(gfm_server, 0,
+	    GFM_PROTO_WRITE_OPEN_CLAIM, "ll/", inum, gen));
+}
+
+gfarm_error_t
+gfm_client_write_open_release(struct gfm_connection *gfm_server,
+	gfarm_ino_t inum, gfarm_uint64_t gen)
+{
+	return (gfm_client_rpc(gfm_server, 0,
+	    GFM_PROTO_WRITE_OPEN_RELEASE, "ll/", inum, gen));
+}
+
+gfarm_error_t
 gfm_client_replica_get_cksum(struct gfm_connection *gfm_server,
 	gfarm_ino_t inum, gfarm_uint64_t gen,
 	char **cksum_typep, size_t bufsize, size_t *cksum_lenp, char *cksum,

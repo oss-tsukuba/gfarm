@@ -92,13 +92,13 @@ gfmd <notice> [1005917] ...: inode I:G: the replica on HOST is the only one, the
 他に有効な複製がある場合は、書き込みホストの複製を無効にし、他の複製の内容を保ちます。
 
 ```
-gfmd <warning> [1005933] gfsd on USER@HOST exited without closing write-opened file (pid:P fd:F). inode I:G: the replica on the host may be modified and is abandoned, the file keeps the content of the other replicas. the replica is kept on the host until the gfsd is restarted, and then moved to /lost+found/X-HOST (or removed, if the spool check is disabled)
+gfmd <warning> [1005933] gfsd on USER@HOST was disconnected without closing write-opened file (pid:P fd:F). inode I:G: the replica on the host may be modified and is abandoned, the file keeps the content of the other replicas. the replica is kept on the host until the gfsd is restarted, and then moved to /lost+found/X-HOST (or removed, if the spool check is disabled)
 ```
 
 gfmd が読み出し専用モードの間は、メタデータを更新できないので、その場では無効にできません。gfmd はその複製をメモリ上でだけ読み出しの対象から外し、読み出し専用モードの解除時に無効にします。その間も、ファイルは他の複製の内容（前の内容）で読めます。
 
 ```
-gfmd <notice> gfsd on USER@HOST exited without closing write-opened file (pid:P fd:F). inode I:G: the replica on the host may be modified, it is not read in read_only mode, and is abandoned when read_only mode is disabled
+gfmd <notice> gfsd on USER@HOST was disconnected without closing write-opened file (pid:P fd:F). inode I:G: the replica on the host may be modified, it is not read in read_only mode, and is abandoned when read_only mode is disabled
 gfmd <warning> inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified is abandoned, the file keeps the content of the other replicas. the replica is kept on the host until the gfsd is restarted, and then moved to /lost+found/X-HOST (or removed, if the spool check is disabled)
 ```
 
@@ -111,13 +111,13 @@ gfmd <notice> [1005912] ...: inode I:G: the gfsd on HOST is closing the file, th
 複製が 1 つしかない場合や、同じ複製を別のプロセスが書き込み中の場合は無効にできません。複製が 1 つの場合は、gfmd が gfsd にサイズを問い合わせて合わせます（続きはケース 4 と同じログ）。
 
 ```
-gfmd <notice> [1005934] gfsd on USER@HOST exited without closing write-opened file (pid:P fd:F). inode I:G might be modified, the gfsd will be asked about the replica
+gfmd <notice> [1005934] gfsd on USER@HOST was disconnected without closing write-opened file (pid:P fd:F). inode I:G might be modified, the gfsd will be asked about the replica
 ```
 
 問い合わせない場合は、次のメッセージが出ます。
 
 ```
-gfmd <warning> [1004354] gfsd on USER@HOST exited without closing write-opened file (pid:P fd:F). inode I:G might be modified, run gfspooldigest
+gfmd <warning> [1004354] gfsd on USER@HOST was disconnected without closing write-opened file (pid:P fd:F). inode I:G might be modified, run gfspooldigest
 ```
 
 ### 6. 保留中に出るログ
@@ -223,6 +223,84 @@ gfmd がフェイルオーバーした場合、`gfstatus -Mm` で設定した読
 
 - **gfsd を停止・再起動した場合。** gfsd は、書き込みで開いたファイルがある間は終了を待ちます（以前からの動作です）。遅延中のクローズも同じで、`systemctl stop gfsd` は解除まで、または systemd の `TimeoutSec`（300 秒）まで待ちます。その時点で強制終了されると、クローズは完了しません。結果はケース 5 と同じです。複製が 2 つ以上あれば前の内容に戻り、書き込んだ内容は gfsd の再起動時に `/lost+found` に移ります。複製が 1 つならば、解除後に書き込んだ内容で確定します。
 
+### 10. 書き込み中に gfmd が再起動・フェイルオーバーした
+
+これも書き込んだ内容が失われる場面ではありませんが、関連する動作としてまとめます。
+
+どのホストがファイルを書き込み中かは、以前は gfmd のメモリにだけありました。新しいマスターは書き込み中と知らないので、同じファイルの別の書き込みを他のホストに割り当てたり、書き込み中の複製を複製作成の元にしたり削除したりしました。その結果、先の書き込みのクローズが `conflict detected` や `[1004023]` で失敗し、内容が `/lost+found` に移ることがありました。
+
+Gfarm 2.8.14 以降の gfmd は、gfsd が書き込みで開いたとき、書き込みホストと数をメタデータ（利用者には見えない拡張属性 `gfarm.writing_host`）に記録します。マスターになった gfmd（昇格、起動のどちらも）は記録から書き込み中の状態を引き継ぎ、次のログを出します。
+
+```
+gfmd <notice> the writers of N file(s) are recovered
+```
+
+引き継いだ書き込みは、通常の書き込みと同じに扱われます。
+
+- 同じファイルの別の書き込みは、同じホストに割り当てられます。別のホストを指定した書き込みは `file migrated` で失敗します。
+- 書き込みが終わるまで、複製の作成と削除は行われません。
+- 書き込みホストの gfsd がクローズすると解除され、通常どおり世代が更新されます。
+
+Gfarm 2.8.14 以降の gfsd は、新しいマスターに接続し直したとき、書き込みで開いているファイルを知らせます。
+
+```
+gfsd <info> failover signal: inode I:G: claimed as write-opened
+```
+
+知らせた gfsd のプロセスの接続が切れると、gfmd は 30 秒待ちます。フェイルオーバーの直後は、生きている gfsd のプロセスが接続し直すことがあるためです（接続エラーで接続し直したあとに、フェイルオーバーの通知でもう一度接続し直す場合）。そのプロセスがもう一度知らせてくれば、書き込みはそのまま続きます。知らせてこなければ、プロセスがクローズせずに終了したものとして、ケース 5 と同じ処理（放棄、または複製が 1 つなら問い合わせ）になります。
+
+```
+gfmd <info> inode I:G: gfsd on HOST was disconnected without closing the file which it claimed, N writer(s) will be abandoned unless claimed again in 30 seconds
+gfmd <notice> inode I:G: N recovered writer(s) on HOST are abandoned, since the gfsd process was disconnected without closing the file
+```
+
+引き継いだ書き込みに対応する gfsd のプロセスが見つからない場合も、ケース 5 と同じ処理になります。理由はログの末尾に出ます。
+
+```
+gfmd <notice> inode I:G: N recovered writer(s) on HOST are abandoned, since REASON
+```
+
+| REASON | 場面 | 時期 |
+| --- | --- | --- |
+| `the host is disconnected` | gfsd が知らせる前に、書き込みホストとの接続が切れた（Gfarm 2.8.13 以前の gfsd は知らせないので、接続が切れると常にこうなる） | 10 秒以内 |
+| `the host is not connected` | 書き込みホストが新しいマスターに接続しない | マスターになってから `metadb_server_heartbeat_interval` の 2 倍（既定 360 秒）後 |
+| `the host is removed` | 書き込みホストを `gfhost -d` で削除した（知らせたプロセスの分も含む） | 削除時 |
+| `the gfsd does not claim them` | 書き込みホストは接続したが、どのプロセスも知らせてこない（gfmd の停止中に gfsd のプロセスが終了した、記録が古い、など） | マスターになってから `metadb_server_heartbeat_interval` の 2 倍（既定 360 秒）後 |
+| `the gfsd process was disconnected without closing the file` | 知らせた gfsd のプロセスの接続が切れ、もう一度知らせてこない（プロセスが終了した） | 接続が切れてから 30 〜 40 秒後 |
+
+それまでの間、そのファイルの書き込みは記録されたホストに限られます。放棄のあとに gfsd のプロセスがクローズしてきた場合、ファイルがその間に変更されていなければ、複製は有効に戻ります。
+
+放棄のあとにファイルが別のホストで更新されていた場合は、遅れて届いたクローズを拒否します。受け付けると、古い内容に書き足したものが新しい更新を置き換えてしまうためです。書き込んだ内容は反映されず、gfsd が `/lost+found` に登録します。
+
+```
+gfmd <err> inode_file_handle_update: inode I:G modification on HOST is obsolete, the file was updated on another host at generation G1, current generation G2
+gfsd <warning> inode I:G: what was written is not reflected to the file, it is saved as /lost+found/X-HOST
+```
+
+同じホストの別のプロセスが更新していた場合は拒否しません（同じ複製に書き込んでいるので、内容は失われません）。放棄したことは gfmd のメモリにだけあるので、そのあとに gfmd がもう一度再起動またはフェイルオーバーすると、この確認は行われません。
+
+注意点:
+
+- 既存のファイルを gfsd が書き込みで開くたびに、記録のためのメタデータの更新（同期スレーブの応答を待つトランザクション）が増えます。
+  - 既存のファイルを開いて書き込み、クローズする: 1 回増えます。
+  - 既存のファイルを読み書き両用で開いて読み出しだけ行い、クローズする: 記録の追加と削除で、最大 2 回増えます。以前は、アクセス時刻を記録しない限り、メタデータを更新しない操作でした。
+  - 新規作成、読み出し専用のオープン、書き込みで開いて何もせずにクローズする操作（gfsd に届かない）には影響しません。
+  - 試験環境（WSL2 上の docker/dist、同期スレーブ 1 台、1 クライアント、500 回の平均を 3 回）での 1 回あたりの時間は次のとおりです。ジャーナルの書き込みが遅い環境で、`gfchmod` 1 回（トランザクション 1 つ）が約 18 ミリ秒かかります。値は環境によって変わります。
+
+    | 操作 | 記録なし（分岐元の 2.8） | 記録あり |
+    |---|---|---|
+    | 既存のファイルを開いて 1 バイト書き、クローズ | 17.6〜17.9 ミリ秒 | 26.0〜26.4 ミリ秒 |
+    | 読み書き両用で開いて 1 バイト読み、クローズ | 0.78〜0.81 ミリ秒 | 17.3〜18.1 ミリ秒 |
+    | 書き込みで開いて何もせずクローズ | 0.17〜0.18 ミリ秒 | 0.20 ミリ秒 |
+    | 読み出し専用で開いて 1 バイト読み、クローズ | 0.75〜0.80 ミリ秒 | 0.71〜0.76 ミリ秒 |
+    | 新規作成して 1 バイト書き、クローズ | 43.6〜44.0 ミリ秒 | 43.7〜44.3 ミリ秒 |
+- Gfarm 2.8.14 以降の gfsd は、Gfarm 2.8.13 以前の gfmd に接続できません。gfmd を先に更新してください。
+- Gfarm 2.8.13 以前の gfmd がマスターになった場合は、引き継ぎません（以前の動作）。記録（拡張属性 `gfarm.writing_host`）は更新も削除もされずに残ります。その間、`gfxattr -l` などの一覧に名前が出ますが、取得・設定・削除はできません（`operation not supported`）。あとで 2.8.14 以降の gfmd がマスターになると、記録の世代番号がファイルの世代番号と違うもの（その間に更新されたファイル）は古い記録として引き継がずに削除し、`the record of the writing host is stale or invalid, removed` を出します。世代番号が同じもの（書き込み中のまま、または書き込まずにクローズした）は引き継ぎ、書き込みが残っていなければ上の表の `the gfsd does not claim them` の理由で解除されます（2.8.13 以前の gfsd のホストでは、gfsd を再起動するまで解除されません）。
+- 書き込みで開いたが書き込まなかったファイルも引き継がれます。Gfarm 2.8.14 以降の gfsd は、クローズのときに解除を知らせます。Gfarm 2.8.13 以前の gfsd は知らせないので、そのホストとの接続が切れる（gfsd を再起動する）まで解除されません。その間、そのファイルの書き込みはそのホストに限られ、複製の作成は行われません。gfmd は、マスターになってから 360 秒（既定）後に残っているものを `inode I:G: N recovered writer(s) on HOST remain, they are not released if the file was closed without a write, since the gfsd is Gfarm 2.8.13 or older. restart the gfsd to release them, if the file is not being written` で知らせます。書き込み中のプロセスの分も出るので、そのファイルが書き込み中でないことを確かめてから gfsd を再起動してください。拡張属性を削除して解除することはできません。
+- フェイルオーバーの通知が gfsd に届かず、gfsd のプロセスが gfmd に何も要求しないまま 360 秒（既定）たつと、プロセスが動いていても上の表の `the gfsd does not claim them` の理由で解除されます。そのあとのクローズで、ファイルがその間に変更されていなければ、複製は有効に戻ります。
+- 旧マスターが成功を返した更新が新しいマスターに届いていない場合（同期スレーブの時間切れ、非同期スレーブの昇格）は、記録も失われ、以前と同じ動作になります。
+- gfmd を通常の手順で停止すると、オープン中に削除されたファイルは停止時に削除されます（以前からの動作）。異常終了のあとに gfmd をマスターとして起動した場合も、起動時に削除されます（以前からの動作。フェイルオーバーでの昇格では削除されません）。そのファイルに書き込んでいたプロセスのクローズは失敗し、内容は `/lost+found` に移ります。
+
 ## ログメッセージ一覧
 
 管理者の対応が必要なものは warning 以上、不要なものは notice 以下で出ます。復旧の作業が必要なのは、`lost all replicas` が出続ける場合と、`the file has no replica` が出た場合です。`has not been confirmed for T seconds` が出た場合は、保留が解決していないので原因を取り除きます。
@@ -242,8 +320,8 @@ gfmd がフェイルオーバーした場合、`gfstatus -Mm` で設定した読
 | gfmd warning [1005919] | `the gfsd on HOST reported that the replica of generation G does not exist, reverted to G-1: the file keeps the previous content` | 解決。前の内容に戻った。書き込みは反映されていない | 書き込んだ内容が必要なら `/lost+found` から取り出す |
 | gfmd notice [1005922] | `the gfsd on HOST reported that the replica was not renamed to generation G, reverted to G-1: the file has what was written` | 解決（複製 1 つ）。世代だけ戻り、内容は書き込んだもの | 不要 |
 | gfmd err [1005923] | `the gfsd on HOST reported that the replica does not exist, the file has no replica` | 複製 1 つのファイルで、複製がどちらの世代名でも見つからない | `/lost+found` から復旧する |
-| gfmd warning [1005933] | `gfsd on USER@HOST exited without closing write-opened file ... the replica on the host may be modified and is abandoned, the file keeps the content of the other replicas ...` | gfsd がクローズせず終了。書き込みホストの複製を無効にした | 書き込み途中の内容が必要なら、HOST の gfsd を再起動して `/lost+found` から取り出す |
-| gfmd notice | `gfsd on USER@HOST exited without closing write-opened file ... it is not read in read_only mode, and is abandoned when read_only mode is disabled` | 読み出し専用モード中に gfsd がクローズせず終了。書き込みホストの複製を読み出しの対象から外した。解除時に無効にする | 不要 |
+| gfmd warning [1005933] | `gfsd on USER@HOST was disconnected without closing write-opened file ... the replica on the host may be modified and is abandoned, the file keeps the content of the other replicas ...` | gfsd がクローズせず終了。書き込みホストの複製を無効にした | 書き込み途中の内容が必要なら、HOST の gfsd を再起動して `/lost+found` から取り出す |
+| gfmd notice | `gfsd on USER@HOST was disconnected without closing write-opened file ... it is not read in read_only mode, and is abandoned when read_only mode is disabled` | 読み出し専用モード中に gfsd がクローズせず終了。書き込みホストの複製を読み出しの対象から外した。解除時に無効にする | 不要 |
 | gfmd warning | `inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified is abandoned ...` | 読み出し専用モードの解除時に、上の複製を無効にした | 書き込み途中の内容が必要なら、HOST の gfsd を再起動して `/lost+found` から取り出す |
 | gfmd warning | `inode_replica_abandon_pending_read_only_disabled: inode I:G: the replica on HOST which may be modified cannot be abandoned, it is valid again, run gfspooldigest` | 解除時に無効にできなかった（他に有効な複製がなくなった場合など）。複製は有効に戻した | `gfspooldigest` で内容を確認する |
 | gfsd info | `GFS_PROTO_CLOSE_WRITE: inode I:G: the close is delayed until read_only disabled` | 読み出し専用モードの間に書き込んだファイルをクローズした。gfsd がクライアントに遅延を返した。クライアントのクローズは `close delayed until read-only mode is disabled` で失敗し、gfsd が解除後に完了させる（ケース 9） | 不要。クライアントのユーザーは、解除後にファイルを確認する |
@@ -253,7 +331,7 @@ gfmd がフェイルオーバーした場合、`gfstatus -Mm` で設定した読
 | gfmd notice [1005912] | `the gfsd on HOST is closing the file, the replica which was abandoned is valid again` | 接続が切れただけだった。無効にした複製を戻した | 不要 |
 | gfmd notice [1005915] | `HOST was removed before the gfsd reported whether the replica of generation G exists, reverted to G-1` | 保留中に書き込みホストが削除された。前の内容に戻した | 不要 |
 | gfmd warning [1005914] | `inode I:G: the replica on HOST has not been confirmed for T seconds ...` | 保留や問い合わせ待ちが 10 分以上続いている。保留中のファイルは読めない | HOST の gfsd が停止していれば起動する。接続済みなら、書き込みで開いたままのクライアントや、停止中の他ホストを確認する |
-| gfmd notice [1005934] | `gfsd on USER@HOST exited without closing write-opened file ... might be modified, the gfsd will be asked about the replica` | gfsd がクローズせず終了。複製が 1 つなので、gfsd にサイズを問い合わせる | 不要 |
+| gfmd notice [1005934] | `gfsd on USER@HOST was disconnected without closing write-opened file ... might be modified, the gfsd will be asked about the replica` | gfsd がクローズせず終了。複製が 1 つなので、gfsd にサイズを問い合わせる | 不要 |
 | gfmd notice [1005906] | `GFM_PROTO_REPLICA_LOST: I:G on HOST: the gfsd will be asked about this replica, ignored` | 保留中。複製が見つからないという報告を無視した | 不要 |
 | gfmd notice [1005907] | `I:G on HOST: the gfsd will be asked about this replica, leave it as it is` | 保留中。スプールチェックが見つけた複製をそのままにした | 不要 |
 | gfmd notice [1005908] | `I:G on HOST: abandoned replica, let the gfsd move it to /lost+found` | 無効にした複製をスプールチェックが見つけた。`/lost+found` に移させる | 不要 |
@@ -270,8 +348,16 @@ gfmd がフェイルオーバーした場合、`gfstatus -Mm` で設定した読
 | gfmd warning [1005932]（行末に `: エラー` が付く場合は err [1005486]） | `gfsd connection to HOST is lost (...) during GFM_PROTO_CLOSE_WRITE: inode I:G may be lost. (size:S)` | クローズの途中で gfsd との接続が切れ、保留も問い合わせもしなかった。複製の状態は不明のまま。行末に `: エラー` が付く `[1005486]` は、gfmd 内部の後始末も失敗したことを示す |
 | gfmd warning [1004010] | `gfsd connection is lost during GFM_PROTO_FHCLOSE_WRITE: inode I:G may be lost.` | 同上（再接続後のクローズの場合） |
 | gfmd warning [1003484] | `inode I:G on host HOST, fd N: new generation rename: ...` | gfsd が名前の変更に失敗したと報告した |
-| gfmd warning [1004354] | `gfsd on USER@HOST exited without closing write-opened file ... might be modified, run gfspooldigest` | gfsd がクローズせず終了したが、複製を無効にできず、gfsd にも問い合わせない（別の書き込みがある、など） |
-| gfmd err [1004023] | `inode I:G modification on HOST is lost during gfmd failover, current generation G2` | フェイルオーバー後、古い世代への書き込みのクローズが届いた。その書き込みは反映されない |
+| gfmd warning [1004354] | `gfsd on USER@HOST was disconnected without closing write-opened file ... might be modified, run gfspooldigest` | gfsd がクローズせず終了したが、複製を無効にできず、gfsd にも問い合わせない（別の書き込みがある、など） |
+| gfmd notice | `the writers of N file(s) are recovered` | マスターになった gfmd が、書き込み中の状態を引き継いだ（ケース 10） |
+| gfmd notice | `inode I:G: N recovered writer(s) on HOST are abandoned, since REASON` | 引き継いだ書き込みを、クローズされないまま解除した（ケース 10） |
+| gfmd info | `inode I:G: gfsd on HOST was disconnected without closing the file which it claimed, N writer(s) will be abandoned unless claimed again in 30 seconds` | 書き込みを知らせた gfsd のプロセスの接続が切れた。接続し直して知らせてくれば続く。知らせてこなければ、30 〜 40 秒後に上の `are abandoned` が出る |
+| gfmd notice | `inode I:G: the record of the writing host is stale or invalid, removed` | 記録が古い（記録のあとにファイルが更新された、ホストや複製がない）ので引き継がなかった（ケース 10） |
+| gfmd notice | `inode I:G: N recovered writer(s) on HOST remain, ... restart the gfsd to release them, if the file is not being written` | 2.8.13 以前の gfsd のホストに、引き継いだ書き込みが残っている（ケース 10 の注意点） |
+| gfsd info | `inode I:G: claimed as write-opened` | gfsd が、書き込みで開いているファイルを新しいマスターに知らせた（ケース 10） |
+| gfmd err [1004023] | `inode I:G modification on HOST is obsolete, the host does not have a replica of the file any more, current generation G2` | gfmd との再接続後に届いた書き込みのクローズを拒否した。そのホストの複製は、すでに無効にされ、ファイルから外されている。その書き込みは反映されず、gfsd が `/lost+found` に登録する |
+| gfmd err | `inode I:G modification on HOST is obsolete, the file was updated on another host at generation G1, current generation G2` | 同上。引き継いだ書き込みを放棄したあと、ファイルが別のホストで更新されていた（ケース 10） |
+| gfsd warning | `inode I:G: what was written is not reflected to the file, it is saved as /lost+found/X-HOST` | 再接続後のクローズが拒否された。書き込んだ内容を `/lost+found` に登録した。内容を確認し、必要なら利用者に渡す |
 | gfmd err [1003624] | `replica_check: I:G:USER: lost all replicas` | 有効な複製が 1 つもない。解決するまで繰り返し出る |
 | gfmd warning [1003485] | `inode I:G on HOST: invalid metadata deleted` | gfsd が「複製の実体がない」と報告し、gfmd が複製の登録を外した |
 | gfmd notice [1003558] / warning [1003557] | `I:G on HOST: invalid file replica(, rejected)` | スプールチェックが見つけたファイルは有効な複製ではない |

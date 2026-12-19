@@ -948,6 +948,8 @@ free_gfm_server(void)
 	gfm_server = NULL;
 }
 
+static void file_table_claim_write_open(const char *);
+
 static void
 reconnect_gfm_server_for_failover(const char *diag)
 {
@@ -966,6 +968,7 @@ reconnect_gfm_server_for_failover(const char *diag)
 		    diag, gfarm_error_string(e));
 	}
 	fd_usable_to_gfmd = 0;
+	file_table_claim_write_open(diag);
 }
 
 
@@ -2112,6 +2115,50 @@ file_table_for_each(void (*callback)(struct gfp_xdr *, void *, gfarm_int32_t),
 	}
 }
 
+/*
+ * tell the new gfmd the files which this process is still opening for
+ * writing.  the gfmd knows that there are writers on this host by its
+ * record, but does not know which process they belong to.  by this,
+ * the gfmd can notice that the files are not closed if this process dies,
+ * and can forget the writers which nobody claims.
+ * the files are closed by GFM_PROTO_FHCLOSE_WRITE as before.
+ */
+static void
+file_table_claim_write_open(const char *diag)
+{
+	gfarm_error_t e;
+	gfarm_int32_t net_fd;
+	struct file_entry *fe;
+
+	if (file_table == NULL || gfm_server == NULL)
+		return;
+
+	for (net_fd = 0; net_fd < file_table_size; net_fd++) {
+		fe = &file_table[net_fd];
+		if (fe->local_fd == -1 ||
+		    (fe->flags & FILE_FLAG_WRITABLE) == 0)
+			continue;
+		e = gfm_client_write_open_claim(gfm_server, fe->ino, fe->gen);
+		if (e == GFARM_ERR_NO_ERROR) {
+			gflog_info(GFARM_MSG_UNFIXED,
+			    "%s: inode %lld:%lld: claimed as write-opened",
+			    diag, (long long)fe->ino, (long long)fe->gen);
+		} else if (IS_CONNECTION_ERROR(e)) {
+			gflog_notice(GFARM_MSG_UNFIXED,
+			    "%s: inode %lld:%lld: cannot claim: %s",
+			    diag, (long long)fe->ino, (long long)fe->gen,
+			    gfarm_error_string(e));
+			return; /* will be claimed after the next reconnect */
+		} else {
+			/* e.g. the gfmd did not fail over */
+			gflog_info(GFARM_MSG_UNFIXED,
+			    "%s: inode %lld:%lld: not claimed: %s",
+			    diag, (long long)fe->ino, (long long)fe->gen,
+			    gfarm_error_string(e));
+		}
+	}
+}
+
 int
 gfs_open_flags_localize(int open_flags)
 {
@@ -3057,7 +3104,8 @@ fhclose_result(struct file_entry *fe, gfarm_uint64_t *cookie_p,
 		    (flags & GFM_PROTO_CLOSE_WRITE_GENERATION_UPDATE_NEEDED))
 			*gen_update_result_p = update_local_file_generation(
 			    fe, old_gen, new_gen,
-			    "an update conflict is caused by gfmd failover");
+			    "an update conflict, the file was updated "
+			    "while the connection to gfmd was lost");
 		return (e);
 	} else if (fe->flags & FILE_FLAG_READ) {
 		return (gfm_client_fhclose_read_result(gfm_server));
@@ -3271,8 +3319,10 @@ copy_to_lost_found(struct file_entry *fe)
 	if (register_to_lost_found(1,
 	    fe->local_fd_rdonly != -1 ? fe->local_fd_rdonly : fe->local_fd,
 	    fe->ino, fe->gen) == GFARM_ERR_NO_ERROR)
-		gflog_notice(GFARM_MSG_1004193, "lost file due to write "
-		    "conflict is moved to /lost+found/%016llX%016llX-%s",
+		gflog_warning(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
+		    "what was written is not reflected to the file, "
+		    "it is saved as /lost+found/%016llX%016llX-%s",
+		    (long long)fe->ino, (long long)fe->gen,
 		    (unsigned long long)fe->ino, (unsigned long long)fe->gen,
 		    canonical_self_name);
 }
@@ -3525,7 +3575,26 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 	gfarm_uint64_t cookie;
 	gfarm_int32_t gen_update_result = -1;
 
-	if ((e = fhclose_request(fe))!= GFARM_ERR_NO_ERROR)
+	/*
+	 * a file which is opened for writing but is not written is not
+	 * closed by GFM_PROTO_FHCLOSE_WRITE.  tell gfmd that this process
+	 * does not write the file any more, see file_table_claim_write_open().
+	 * the error is ignored except a connection error, since gfmd does
+	 * not know this writer unless the gfmd failed over.
+	 */
+	e = GFARM_ERR_NO_ERROR;
+	if ((fe->flags & (FILE_FLAG_WRITABLE|FILE_FLAG_WRITTEN)) ==
+	    FILE_FLAG_WRITABLE) {
+		e = gfm_client_write_open_release(gfm_server,
+		    fe->ino, fe->gen);
+		if (!IS_CONNECTION_ERROR(e))
+			e = GFARM_ERR_NO_ERROR;
+	}
+	if (e != GFARM_ERR_NO_ERROR)
+		gflog_gfmd_problem(GFARM_MSG_UNFIXED, e,
+		    "%s: write open release: %s", diag,
+		    gfarm_error_string(e));
+	else if ((e = fhclose_request(fe)) != GFARM_ERR_NO_ERROR)
 		gflog_gfmd_problem(GFARM_MSG_1003344, e,
 		   "%s: fhclose request: %s", diag, gfarm_error_string(e));
 	else if ((e = fhclose_result(fe, &cookie, &gen_update_result))
@@ -3549,7 +3618,8 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 				gflog_gfmd_problem(GFARM_MSG_1003509, e,
 				    "inode %lld generation %lld -> %lld: "
 				    "error occurred during close operation "
-				    "for writing after gfmd failover: %s",
+				    "for writing after reconnecting to gfmd: "
+				    "%s",
 				    (long long)fe->ino, (long long)fe->gen,
 				    (long long)fe->new_gen,
 				    gfarm_error_string(e));
@@ -3557,7 +3627,8 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 				gflog_gfmd_problem(GFARM_MSG_1003510, e,
 				    "inode %lld generation %lld: "
 				    "error occurred during close operation "
-				    "for writing after gfmd failover: %s",
+				    "for writing after reconnecting to gfmd: "
+				    "%s",
 				    (long long)fe->ino, (long long)fe->gen,
 				    gfarm_error_string(e));
 			/* the close is retried in the read_only mode */
@@ -3794,11 +3865,14 @@ close_fd_somehow_common(struct gfp_xdr *client,
 				reconnected = 1;
 			}
 			if (e != GFARM_ERR_NO_ERROR) {
-				gflog_error(GFARM_MSG_UNFIXED,
-				    "fhclose_fd: inode %lld generation %lld: "
-				    "%s", (long long)fe->ino,
-				    (long long)fe->gen,
-				    gfarm_error_string(e));
+				/* fhclose_fd() logs that, if it was written */
+				if ((fe->flags & FILE_FLAG_WRITTEN) == 0)
+					gflog_error(GFARM_MSG_UNFIXED,
+					    "fhclose_fd: inode %lld "
+					    "generation %lld: %s",
+					    (long long)fe->ino,
+					    (long long)fe->gen,
+					    gfarm_error_string(e));
 			} else if (reconnected)
 				failedover = 1;
 		}

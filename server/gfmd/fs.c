@@ -3768,6 +3768,13 @@ fhclose_write(struct peer *peer, struct host *spool_host,
 			    peer, cookie, NULL, NULL);
 		}
 	}
+	/*
+	 * the writer which this gfmd recovered at the failover closes the
+	 * file.  do not use `inode' after this, since it may be removed.
+	 */
+	if (e != GFARM_ERR_STALE_FILE_HANDLE)
+		(void)inode_recovered_writer_release(inode, spool_host, peer,
+		    1, diag);
 	if (transaction)
 		db_end(diag);
 
@@ -5855,6 +5862,86 @@ gfm_server_replica_create_file_in_lost_found(struct peer *peer,
 
 	return (gfm_server_put_reply(peer, diag, e_rpc, "ll",
 	    inum_new, gen_new));
+}
+
+/*
+ * GFM_PROTO_WRITE_OPEN_CLAIM (release == 0):
+ * a gfsd process reconnected to this gfmd after a failover, and
+ * it is still opening the file for writing.
+ * the generation is that at the open, the file may have been changed
+ * by another descriptor on the same host since then.
+ *
+ * GFM_PROTO_WRITE_OPEN_RELEASE (release != 0):
+ * a gfsd process which claimed a recovered writer closes the file
+ * without a write.  GFM_PROTO_FHCLOSE_WRITE is not sent in that case.
+ */
+static gfarm_error_t
+gfm_server_write_open_common(struct peer *peer, int from_client, int skip,
+	int release, const char *diag)
+{
+	gfarm_error_t e;
+	struct host *spool_host;
+	gfarm_ino_t inum;
+	gfarm_uint64_t igen;
+	struct inode *inode;
+	int transaction = 0;
+
+	e = gfm_server_get_request(peer, diag, "ll", &inum, &igen);
+	if (e != GFARM_ERR_NO_ERROR) {
+		gflog_debug(GFARM_MSG_UNFIXED, "%s request failed: %s",
+		    diag, gfarm_error_string(e));
+		return (e);
+	}
+	if (skip)
+		return (GFARM_ERR_NO_ERROR);
+	giant_lock();
+
+	if (from_client) { /* from gfsd only */
+		gflog_debug(GFARM_MSG_UNFIXED, "%s: from client", diag);
+		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
+	} else if ((spool_host = peer_get_host(peer)) == NULL) {
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s: peer_get_host() failed", diag);
+		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
+	} else if ((inode = inode_lookup(inum)) == NULL) {
+		e = GFARM_ERR_NO_SUCH_OBJECT;
+	} else if (!release) {
+		e = inode_recovered_writer_claim(inode, spool_host, peer);
+	} else {
+		/* db_begin() is not allowed in read_only mode */
+		if (!gfarm_read_only_mode() &&
+		    db_begin(diag) == GFARM_ERR_NO_ERROR)
+			transaction = 1;
+		/* do not use `inode' after this, since it may be removed */
+		if (!inode_recovered_writer_release(inode, spool_host, peer,
+		    0, diag))
+			e = GFARM_ERR_NO_SUCH_OBJECT;
+		if (transaction)
+			db_end(diag);
+	}
+	/* e.g. the file was opened after this gfmd became the master */
+	if (e != GFARM_ERR_NO_ERROR)
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s: inode %lld:%lld on %s: %s", diag,
+		    (long long)inum, (long long)igen,
+		    peer_get_hostname(peer), gfarm_error_string(e));
+
+	giant_unlock();
+	return (gfm_server_put_reply(peer, diag, e, ""));
+}
+
+gfarm_error_t
+gfm_server_write_open_claim(struct peer *peer, int from_client, int skip)
+{
+	return (gfm_server_write_open_common(peer, from_client, skip, 0,
+	    "GFM_PROTO_WRITE_OPEN_CLAIM"));
+}
+
+gfarm_error_t
+gfm_server_write_open_release(struct peer *peer, int from_client, int skip)
+{
+	return (gfm_server_write_open_common(peer, from_client, skip, 1,
+	    "GFM_PROTO_WRITE_OPEN_RELEASE"));
 }
 
 gfarm_error_t
