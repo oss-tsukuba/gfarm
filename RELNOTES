@@ -25,8 +25,8 @@ Update note
 * gfmd - opening an existing file for writing costs one more
   transaction of the metadata, since the host which writes the file
   is recorded, and an open of an existing file for both reading and
-  writing which is closed without a write costs two (the record is
-  added and removed).  For example, in a test environment with a
+  writing which is closed without a write costs up to two (the record
+  is added and removed).  For example, in a test environment with a
   synchronous slave gfmd, where gfchmod took 18 msec, an open, a write
   and a close of an existing file took 26 msec instead of 18 msec, and
   an open for reading and writing, a read and a close took 18 msec

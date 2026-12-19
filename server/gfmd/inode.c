@@ -4707,6 +4707,8 @@ inode_generation_held_revert(struct inode *inode, const char *diag)
 		    "%s: db_inode_gen_modify(%lld, %lld): %s", diag,
 		    (long long)inode->i_number, (long long)inode->i_gen,
 		    gfarm_error_string(e));
+	/* the record has the generation, see inode_writing_record_update() */
+	inode_writing_record_update(inode, NULL);
 	inode_cksum_invalidate_all(inode);
 	inode_cksum_remove(inode);
 	for (copyp = &inode->u.c.s.f.copies; (copy = *copyp) != NULL; ) {
