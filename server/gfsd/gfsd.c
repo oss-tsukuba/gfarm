@@ -948,19 +948,6 @@ free_gfm_server(void)
 	gfm_server = NULL;
 }
 
-/*
- * the connection to gfmd was replaced without
- * reconnect_gfm_server_for_failover(), e.g. during a registration to
- * /lost+found: the new connection does not know the descriptors which
- * this process opened.
- */
-void
-gfm_server_reconnected(void)
-{
-	if (my_type == type_client)
-		fd_usable_to_gfmd = 0;
-}
-
 static void
 reconnect_gfm_server_for_failover(const char *diag)
 {
@@ -979,6 +966,19 @@ reconnect_gfm_server_for_failover(const char *diag)
 		    diag, gfarm_error_string(e));
 	}
 	fd_usable_to_gfmd = 0;
+}
+
+/*
+ * the connection to gfmd was replaced without
+ * reconnect_gfm_server_for_failover(), e.g. during a registration to
+ * /lost+found: the new connection does not know the descriptors which
+ * this process opened.
+ */
+void
+gfm_server_reconnected(void)
+{
+	if (my_type == type_client)
+		fd_usable_to_gfmd = 0;
 }
 
 
@@ -2287,8 +2287,23 @@ unknown_file_hold(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 	struct stat st;
 	char *held;
 
-	if ((fd = unknown_file_open(path, ino, gen, &st, diag)) == -1)
+	if ((fd = unknown_file_open(path, ino, gen, &st, diag)) == -1) {
+		/*
+		 * it exists but cannot be opened, e.g. too many open files.
+		 * it can still be moved, not to be replaced by the rename.
+		 */
+		if (lstat(path, &st) == 0 && S_ISREG(st.st_mode) &&
+		    st.st_size > 0) {
+			if ((held = move_to_local_lost_found(path, diag))
+			    != NULL)
+				unknown_file_log_moved(ino, gen, held, diag);
+			else
+				unknown_file_log_replaced(ino, gen,
+				    st.st_size, NULL, diag);
+			free(held);
+		}
 		return;
+	}
 	if (st.st_size == 0) {
 		/* an empty file is just replaced */
 		close(fd);
@@ -4349,7 +4364,7 @@ close_fd_somehow_common(struct gfp_xdr *client,
 	gfarm_int32_t fd, gfarm_int32_t close_flags, int delay_if_read_only,
 	const char *diag)
 {
-	int failedover = 0, retry_interval = 1;
+	int failedover = 0, retry_interval = 1, do_fhclose;
 	gfarm_error_t e = GFARM_ERR_NO_ERROR, e2, e3;
 	struct file_entry *fe;
 
@@ -4377,6 +4392,13 @@ close_fd_somehow_common(struct gfp_xdr *client,
 		}
 	} else {
 
+		/*
+		 * decided here, not by fd_usable_to_gfmd after close_fd():
+		 * close_fd() may reconnect to gfmd to register a file to
+		 * /lost+found (see gfm_server_reconnected()) after the
+		 * close was done, and the close must not be sent again.
+		 */
+		do_fhclose = !fd_usable_to_gfmd;
 		if (fd_usable_to_gfmd) {
 			while ((e = close_fd(client, fd, fe, diag)) ==
 			    GFARM_ERR_READ_ONLY_FILE_SYSTEM) {
@@ -4406,6 +4428,7 @@ close_fd_somehow_common(struct gfp_xdr *client,
 				reconnect_gfm_server_for_failover(
 				    "close_fd_somehow/close_fd");
 				failedover = 1;
+				do_fhclose = 1;
 			} else if (e != GFARM_ERR_NO_ERROR) {
 				gflog_put_fd_problem(GFARM_MSG_1005759,
 				    client, e, "close_fd fd=%d: %s",
@@ -4413,7 +4436,7 @@ close_fd_somehow_common(struct gfp_xdr *client,
 			}
 		}
 
-		if (!fd_usable_to_gfmd) {
+		if (do_fhclose) {
 			int reconnected = 0;
 
 			/*

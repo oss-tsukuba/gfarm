@@ -325,6 +325,7 @@ gfmd がフェイルオーバーした場合、`gfstatus -Mm` で設定した読
 | gfsd error | `I:G: a file which gfmd does not know is in the spool (S bytes), it cannot be moved, and is overwritten by the replica which is received now` | 複製の受け取り先にあったファイルを、スプールの最上位ディレクトリに移せなかった（直前の `[1004495]` に原因）。内容は失われた |
 | gfsd error | `FILE: cannot rename to NEWFILE: a file which gfmd does not know is there: 理由` | /lost+found への登録先のパス名に gfmd が知らないファイルがあり、それを退避できなかった。登録するファイルは元の場所に残る |
 | gfsd error | `inode I:G: cannot be copied, a file which gfmd does not know is at the destination: 理由` | 同上。コピーによる登録の場合 |
+| gfsd error | `DIAG: I:G: a file which gfmd does not know is in the spool: open(PATH): 理由` | スプール上の名前を使う前に、そこにあった gfmd が知らないファイルを開けなかった。クローズのときは、スプールの最上位ディレクトリに移せれば移し（直後に `moved to PATH, it will be registered to /lost+found at the next spool_check`）、移せなければ置き換わる（`... was replaced by the file which is closed now`）。作成のときは、そのオープンが失敗する |
 | gfsd warning [1000484] | `fd F: stat failed at close: ERROR` | クローズのとき、スプール上のファイルの `fstat` が失敗した。開いているファイルなので、通常はディスクの入出力エラー。サイズと更新時刻をファイルから取り直さずにクローズを続ける。クライアントのクローズは、このエラーで失敗する（クローズが遅延した場合は `close delayed until read-only mode is disabled`）。ディスクとそのホストの複製を確認する |
 
 ## 管理者の対応
