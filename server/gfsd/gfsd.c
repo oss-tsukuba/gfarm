@@ -1869,6 +1869,21 @@ void
 unknown_file_log_not_registered(gfarm_ino_t ino, gfarm_uint64_t gen,
 	gfarm_error_t e, const char *moved_to, const char *diag)
 {
+	struct stat st;
+
+	if (lstat(moved_to, &st) == -1 && errno == ENOENT) {
+		/*
+		 * renamed to the pathname of the entry in /lost+found,
+		 * but GFM_PROTO_REPLICA_ADD failed
+		 */
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: %lld:%lld: a file which gfmd does not know "
+		    "was in the spool, it was moved to /lost+found, "
+		    "but its replica cannot be registered now (%s), "
+		    "it will be registered at the next spool_check", diag,
+		    (long long)ino, (long long)gen, gfarm_error_string(e));
+		return;
+	}
 	gflog_warning(GFARM_MSG_UNFIXED,
 	    "%s: %lld:%lld: a file which gfmd does not know "
 	    "was in the spool, it cannot be registered to "
@@ -1975,6 +1990,9 @@ unknown_file_move(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 	} else if ((e = register_to_lost_found(0, fd, ino, gen))
 	    == GFARM_ERR_NO_ERROR) {
 		unknown_file_log_registered(ino, gen, st.st_size, diag);
+	} else if (lstat(path, &st) == -1 && errno == ENOENT) {
+		/* renamed to /lost+found, see the function */
+		unknown_file_log_not_registered(ino, gen, e, path, diag);
 	} else if ((aside = move_to_local_lost_found(path, diag)) != NULL) {
 		unknown_file_log_not_registered(ino, gen, e, aside, diag);
 		free(aside);

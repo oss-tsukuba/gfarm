@@ -87,8 +87,9 @@ setup_contents() {
 	cp $content $same &&
 	head -c 20 $content >$prefix &&
 	tr 0-9a-z a-z0-9 <$content >$differ &&
-	[ -s $prefix ] && cmp -s $content $differ
-	[ $? -eq 1 ] || fail "cannot prepare the contents"
+	[ -s $prefix ] || fail "cannot prepare the contents"
+	cmp -s $content $differ
+	[ $? -eq 1 ] || fail "cannot prepare the contents (not different)"
 }
 
 # $1: file

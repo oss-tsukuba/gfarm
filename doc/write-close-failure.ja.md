@@ -197,7 +197,7 @@ Gfarm 2.8.13 以前の gfsd では、新しいファイルが残ったファイ�
 | --- | --- |
 | ファイルの新規作成 | その場で `/lost+found` に登録する |
 | 書き込んだファイルのクローズ（新しい世代への名前の変更先） | スプールの最上位ディレクトリに移し、クローズのあとで `/lost+found` に登録する（同じスプールの中での名前の変更なので、大きなファイルでも複製しない）。移せない場合も、開いておいたファイルからクローズのあとで `/lost+found` に複製する。クローズを gfmd に伝えられなかった場合（接続エラー）は登録せず、スプールの最上位ディレクトリに残す |
-| `/lost+found` に移すファイルの移動先（スプールチェック） | スプールの最上位ディレクトリに移し、移動のあとで `/lost+found` に登録する。移せない場合は、移動をやめる（どちらのファイルも残る） |
+| `/lost+found` に移すファイルの移動先（スプールチェックと、上の場面での `/lost+found` への登録） | スプールの最上位ディレクトリに移し、移動のあとで `/lost+found` に登録する。移せない場合は、移動をやめる（どちらのファイルも残る） |
 | 複製の受け取り | サイズが同じで、gfmd から渡されたチェックサムと一致すれば、受け取らずに、そのファイルを複製として使う（内容が同じなので、転送も、大きなファイルを二重に持つことも不要）。ただし、書き込み中のプロセスが残っているファイルは使わない。チェックサムが違えば、スプールの最上位ディレクトリに移して残す。それ以外（サイズが違う、チェックサムがない）は、スプールの最上位ディレクトリに移し、複製を受け取ったあとで比べる。受け取った複製と同じ内容か、その先頭部分と同じ内容なら削除する。違う場合、比べられない場合、複製が失敗した場合は残し、次回の起動時のスプールチェックが `/lost+found` に登録する |
 
 ```
@@ -215,7 +215,13 @@ gfsd <info> GFS_PROTO_REPLICA_ADD_FROM: I:G: a file which gfmd does not know was
 
 スプールディレクトリが複数ある場合、ほかのスプールディレクトリにある同じ inode 番号と世代のファイルも、そのスプールの最上位ディレクトリに移します（gfsd は先頭のスプールから順に探すので、残すと正しい複製の代わりに使われるため）。
 
-`/lost+found` に同じ名前がすでにあるなど、その場で登録できない場合は、スプールの最上位ディレクトリに残り、次回の起動時のスプールチェックがもう一度登録します。
+`/lost+found` に同じ名前がすでにあるなど、その場で登録できない場合は、スプールの最上位ディレクトリに残り、次回の起動時のスプールチェックがもう一度登録します。登録の途中で失敗した場合は、それまでの間、`/lost+found` に複製のない（読めない）エントリが見えることがあります。次の登録では、同じ名前で大きさと更新時刻が同じなら、そのエントリが使い直されます。
+
+`/lost+found` のエントリへの名前の変更のあとで、複製の登録だけが失敗した場合（読み出し専用モードへの切り替えが間に入った場合など）は、ファイルはそのエントリの実体の位置にあり、次回の起動時のスプールチェックが複製として登録します。
+
+```
+gfsd <warning> open: I:G: a file which gfmd does not know was in the spool, it was moved to /lost+found, but its replica cannot be registered now (ERROR), it will be registered at the next spool_check
+```
 
 ```
 gfsd <warning> GFS_PROTO_CLOSE: I:G: a file which gfmd does not know was in the spool, it cannot be registered to /lost+found now (ERROR), moved to PATH, it will be registered at the next spool_check
@@ -316,6 +322,7 @@ gfmd がフェイルオーバーした場合、`gfstatus -Mm` で設定した読
 | gfsd notice [1003529] | `unknown file is found: registered to /lost+found/X-HOST` | メタデータにないファイルを `/lost+found` に登録した |
 | gfsd warning | `I:G: a file which gfmd does not know was in the spool ..., moved to /lost+found/X-HOST` | スプール上の名前を使う前に、そこにあった gfmd が知らないファイルを `/lost+found` に登録した。内容を確認する |
 | gfsd warning | `I:G: a file which gfmd does not know was in the spool ..., moved to PATH, it will be registered ... at the next spool_check` | 同上。その場では登録できないので、スプールの最上位ディレクトリに移した。括弧内は理由。次回の起動時のスプールチェックが `/lost+found` に登録する |
+| gfsd warning | `I:G: a file which gfmd does not know was in the spool, it was moved to /lost+found, but its replica cannot be registered now (ERROR), it will be registered at the next spool_check` | `/lost+found` のエントリへの名前の変更のあと、複製の登録だけが失敗した。次回の起動時のスプールチェックが複製として登録する。内容を確認する |
 | gfsd warning | `I:G: a file which gfmd does not know was in the spool, it is not registered to /lost+found now (N files were moved in a row), moved to PATH, it will be registered at the next spool_check` | スプールチェックで、`/lost+found` に移すファイルの移動先にも gfmd が知らないファイルがあり、それが N 回続いた。残りはスプールの最上位ディレクトリに移した。スプールチェックが続けて、または次回の起動時に `/lost+found` に登録する |
 | gfsd notice | `PATH: a file which gfmd does not know, moved here by gfsd, is not deleted; it is registered to /lost+found, when spool_check_level is lost_found` | `spool_check_level delete` のスプールチェックが、スプールの最上位ディレクトリに移されたファイルを見つけた。削除せずに残す。`lost_found` にして gfsd を再起動すると登録される |
 | gfsd info | `I:G: a file which gfmd does not know was in the spool, it has the same size and the same checksum as the file which is replicated now, used as the replica without receiving it` | 複製の受け取り先に、同じ内容のファイルが残っていた（フェイルオーバーで記録されなかった複製）。チェックサムで確かめ、受け取らずにそのまま複製として使った。対応は不要 |
@@ -435,4 +442,4 @@ gfmd の再起動やフェイルオーバーが重なった場合（ケース 8�
 - **読み出し専用モードの間のクローズは、成功を返しても、gfsd の停止で完了しないことがあります（ケース 9）。** 遅延中のクローズは gfsd のメモリにだけあります。解除前に gfsd が強制終了されると、ケース 5 と同じ結果になります。読み出し専用モードは、書き込み中のファイルがないときに有効にしてください。
 - **gfsd の再起動で内容が動きます。** 無効にされた複製は、その gfsd を再起動するまでスプールに残り、再起動で `/lost+found` に移ります。gfmd を再起動すると、この「残しておく」指定も失われ、通常どおり削除されます。必要な内容は gfmd を再起動する前に取り出してください。
 - **スプールに残った gfmd が知らないファイルは、gfsd の再起動より前に動くことがあります。** 同じ inode 番号と世代の名前が使われると、Gfarm 2.8.14 以降の gfsd は `/lost+found` かスプールの最上位ディレクトリに移します。Gfarm 2.8.13 以前の gfsd では、黙って上書きされるか、新しいファイルの内容として読めてしまいます。スプールの最上位ディレクトリに移ったファイルが `/lost+found` に入るのは、その gfsd の次回の起動時です（`spool_check_level` が `lost_found` の場合）。`spool_check_level` が `delete` の場合も、このファイルは削除せず、notice を出して残します。
-- **書き込み中の新しいファイルの内容が、`/lost+found` に移ることがあります。** 新規作成したファイルに書き込んでいる途中でフェイルオーバーが起こり、「このホストに複製がある」という記録だけが新しいマスターに届いていなかった場合です。クライアントが開き直すと、gfmd は新規作成を指示するので、gfsd はそれまでに書かれた内容を gfmd が知らないファイルとして `/lost+found` に移し、空のファイルを作ります。gfsd からは、別のファイルの内容が残っている場合と区別できません。クライアントが元の位置から書き続けると、ファイルの先頭が欠けることがあります。warning が出るので、`/lost+found` の内容と合わせて確認してください。メタデータの更新が失われないようにすることが根本の対策です（#1413）。
+- **書き込み中の新しいファイルの内容が、`/lost+found` に 2 つ残ることがあります。** 新規作成したファイルに書き込んでいる途中でフェイルオーバーが起こり、「このホストに複製がある」という記録だけが新しいマスターに届いていなかった場合です。クライアントの開き直しの前に、gfsd はそのファイルをクローズしますが、gfmd はこのホストの複製を知らないので拒否し、gfsd はそれまでに書かれた内容を `/lost+found` にコピーします（`lost file due to write conflict`、以前からの動作）。開き直しはエラーになり、クライアントには書き込みの失敗として返ります。スプールには元のファイルも残り、のちに同じファイルがこのホストに作り直されると、gfmd が知らないファイルとしてもう一度 `/lost+found` に移ります（warning）。どちらも同じ内容なので、`/lost+found` で確認して、片方を削除してください。メタデータの更新が失われないようにすることが根本の対策です（#1413）。（コードを読んで確かめた動作で、再現はしていません。）
