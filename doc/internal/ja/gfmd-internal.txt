@@ -243,8 +243,9 @@ NUM_THREAD_POOLS, NUM_THREADS のコメントにもある。
     callout_schedule()/callout_reset() は cond_signal() しているだけなので、
     これらの呼び出しでは依存は起きない。
     GFS_PROTO_STATUS の callout は、gfs_client_status_request() が
-    送信前に呼ぶ host_status_request_start() が callout_schedule()
-    している。
+    送信前に呼ぶ host_status_request_start()、フラグの変更時に呼ぶ
+    host_status_request_now()、応答の受信時に呼ぶ host_status_update()
+    が callout_schedule() している。
 
   ・db_thread()
 

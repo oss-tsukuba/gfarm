@@ -314,10 +314,14 @@ gfs_client_status_request(void *arg)
 	rv = host_status_request_start(host);
 	if (rv != 0) {
 		/*
-		 * rv > 0: this is not a heartbeat, but e.g. an early
-		 * request by host_status_request_now() which lost a race
-		 * with the heartbeat, or a job of the previous connection.
-		 * the reply of the previous request is watched as before.
+		 * rv > 0: a request is already waiting for its reply,
+		 * e.g. this is an early request by host_status_request_now()
+		 * or the request added by the switch of the back channel,
+		 * which lost a race with another request, or a job of the
+		 * previous connection.  the reply of the request which was
+		 * sent is watched as before.  host_status_request_start()
+		 * has made it request again after the reply, since this
+		 * request may have carried newer flags.
 		 */
 		if (rv < 0)
 			gfs_client_status_disconnect_or_message(host, peer,
