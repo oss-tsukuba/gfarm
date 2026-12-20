@@ -333,6 +333,8 @@ gfmd がフェイルオーバーした場合、`gfstatus -Mm` で設定した読
 | gfsd error | `FILE: cannot rename to NEWFILE: a file which gfmd does not know is there: 理由` | /lost+found への登録先のパス名に gfmd が知らないファイルがあり、それを退避できなかった。登録するファイルは元の場所に残る |
 | gfsd error | `inode I:G: cannot be copied, a file which gfmd does not know is at the destination: 理由` | 同上。コピーによる登録の場合 |
 | gfsd error | `DIAG: I:G: a file which gfmd does not know is in the spool: open(PATH): 理由` | スプール上の名前を使う前に、そこにあった gfmd が知らないファイルを開けなかった。クローズのときは、スプールの最上位ディレクトリに移せれば移し（直後に `moved to PATH, it will be registered to /lost+found at the next spool_check`）、移せなければ置き換わる（`... was replaced by the file which is closed now`）。作成のときは、そのオープンが失敗する |
+| gfsd warning（以前の [1004496]） | `DIAG: I:G: the file exists in two spool roots right after it was created (another process may be creating the same file, or a file which gfmd does not know remains), the file created now is moved to PATH` | スプールディレクトリが複数ある場合だけ。作成（新規作成、`/lost+found` 用のコピー）の直後に、同じ inode 番号と世代のファイルが別のスプールディレクトリにもあった。作ったほうを最上位ディレクトリに移し、その操作はエラーになる。gfmd は同じファイルの作成を同時に指示しないので、通常は、移せなかった gfmd が知らないファイルが残っている場合。最上位ディレクトリと、もう一方のファイルを確認する |
+| gfsd error [1004498] / [1004499] | `DIAG: I:G: the file exists in two spool roots right after the replica was opened (another process may be creating the same file, or a file which gfmd does not know remains), the replication fails` | 同上。複製の受け取り（`GFS_PROTO_REPLICA_ADD_FROM`、gfmd の依頼）で、その複製は失敗する |
 | gfsd warning [1000484] | `fd F: stat failed at close: ERROR` | クローズのとき、スプール上のファイルの `fstat` が失敗した。開いているファイルなので、通常はディスクの入出力エラー。サイズと更新時刻をファイルから取り直さずにクローズを続ける。クライアントのクローズは、このエラーで失敗する（クローズが遅延した場合は `close delayed until read-only mode is disabled`）。ディスクとそのホストの複製を確認する |
 
 ## 管理者の対応

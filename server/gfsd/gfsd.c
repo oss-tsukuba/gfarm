@@ -1830,14 +1830,20 @@ move_to_local_lost_found(char *path, const char *diag)
 	return (p);
 }
 
+/* see confirm_local_path() */
 static void
-move_to_local_lost_found_race(char *path, const char *diag)
+move_to_local_lost_found_race(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
+	const char *diag)
 {
 	char *p = move_to_local_lost_found(path, diag);
 
 	if (p != NULL)
-		gflog_warning(GFARM_MSG_1004496, "%s: race detected: "
-		    "%s moved to %s", diag, path, p);
+		gflog_warning(GFARM_MSG_UNFIXED,
+		    "%s: %lld:%lld: the file exists in two spool roots right "
+		    "after it was created (another process may be creating "
+		    "the same file, or a file which gfmd does not know "
+		    "remains), the file created now is moved to %s",
+		    diag, (long long)ino, (long long)gen, p);
 	free(p);
 }
 
@@ -2445,7 +2451,7 @@ file_table_add(gfarm_int32_t net_fd,
 	}
 	if (is_new_file && !confirm_local_path(ino, gen, diag)) {
 		close(local_fd);
-		move_to_local_lost_found_race(path, diag);
+		move_to_local_lost_found_race(path, ino, gen, diag);
 		free(path);
 		return (GFARM_ERR_INTERNAL_ERROR);
 	}
@@ -3035,7 +3041,7 @@ gfsd_copy_file(int fd, gfarm_ino_t inum, gfarm_uint64_t gen, const char *diag,
 	}
 	if (!confirm_local_path(inum, gen, diag)) {
 		close(dst);
-		move_to_local_lost_found_race(path, diag);
+		move_to_local_lost_found_race(path, inum, gen, diag);
 		free(path);
 		return (GFARM_ERR_INTERNAL_ERROR);
 	}
@@ -5579,7 +5585,11 @@ gfs_server_replica_add_from(struct gfp_xdr *client)
 		goto adding_cancel;
 	}
 	if (!confirm_local_path(ino, gen, diag)) {
-		gflog_error(GFARM_MSG_1004498, "%s: %lld:%lld: race detected",
+		gflog_error(GFARM_MSG_1004498, "%s: %lld:%lld: the file "
+		    "exists in two spool roots right after the replica was "
+		    "opened (another process may be creating the same file, "
+		    "or a file which gfmd does not know remains), the "
+		    "replication fails",
 		    diag, (long long)ino, (long long)gen);
 		/* dst_err: invalidate */
 		e = dst_err = GFARM_ERR_INTERNAL_ERROR;
@@ -6451,8 +6461,12 @@ replicator_main(int req_fd, int res_fd,
 		} else if (!confirm_local_path(req.ino, req.gen, diag)) {
 			dst_err = GFARM_ERR_INTERNAL_ERROR;
 			gflog_error(GFARM_MSG_1004499,
-				"%s: %lld:%lld: race detected",
-				diag, (long long)req.ino, (long long)req.gen);
+			    "%s: %lld:%lld: the file exists in two spool roots "
+			    "right after the replica was opened (another "
+			    "process may be creating the same file, or a file "
+			    "which gfmd does not know remains), the "
+			    "replication fails",
+			    diag, (long long)req.ino, (long long)req.gen);
 		}
 		free(local_path);
 
