@@ -113,7 +113,16 @@ This section is an option only for VS Code users.
     This will install and setup Gfarm.  Enjoy!
     % Ctrl-D
 
-    % docker compose down -v --remove-orphans
+    % make down
+
+Spools, PostgreSQL data, and journals of all nodes are in the
+`gfarm-dist-data` volume, not in OverlayFS of the containers;
+`/var/gfarm-spool`, `/var/gfarm-metadata`, and `/var/gfarm-pgsql` are
+symlinks to it.  `make down` saves the metadata of the master of each
+Gfarm cluster to the volume.  When `all.sh` is executed next time, even
+with another `DIST`, it restores the metadata, and keeps the spools.
+The same configuration (`all.sh` or `all.sh min`) is required.
+`make down-v` removes the volume.
 
 If the gfarm source repository is not clean, link errors may happen during the `all.sh` execution.  In this case, clean the repository.
 
@@ -247,6 +256,8 @@ When regress or regress\_full option is specified this test includes regression 
 The `batchtest.sh` scripts run `make down-v` before and after testing. This removes the JWT Server database and Keycloak volumes; each run initializes them again with `make init`.
 
 `batchtest.sh` accepts the following options.
+
+- retain-data - keeps the Gfarm data across the distributions, and checks it.  The order of the distributions is kept
 
 - ubuntu, rockylinux10, rockylinux9, almalinux8, centos7 - specifies a distrubution to test.  mutiple distributions can be specified
 

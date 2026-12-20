@@ -44,6 +44,12 @@ RUN useradd -m _gfarmfs \
 
 RUN sed -i 's@^Defaults secure_path="/usr/sbin:@Defaults secure_path="/usr/local/bin:/usr/sbin:@' /usr/etc/sudoers
 
+# do not start getty: the containers are privileged and share /dev/tty*
+# with the host, so the login prompt of a container appears on the console
+# of the host otherwise
+RUN systemctl mask getty@.service autovt@.service console-getty.service \
+    getty.target
+
 # shut down systemd cleanly by "docker stop"
 STOPSIGNAL SIGRTMIN+3
 CMD ["/sbin/init"]
