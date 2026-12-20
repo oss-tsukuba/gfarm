@@ -1811,10 +1811,12 @@ move_to_local_lost_found(char *path, const char *diag)
 	/* do not overwrite a file which was moved before */
 	for (i = 0; lstat(p, &st) == 0; ) {
 		if (++i > LOCAL_LOST_FOUND_SUFFIX_MAX) {
-			gflog_error(GFARM_MSG_1004495,
-			    "%s: rename(%s, %s) failed, move inconsistent "
-			    "file manually: %s", diag, path, p,
-			    strerror(EEXIST));
+			p[len] = '\0';
+			gflog_error(GFARM_MSG_UNFIXED,
+			    "%s: %s cannot be moved, because %s and the names "
+			    "with -1 to -%d appended are all in use, move "
+			    "inconsistent file manually", diag, path, p,
+			    LOCAL_LOST_FOUND_SUFFIX_MAX);
 			free(p);
 			return (NULL);
 		}
@@ -2076,6 +2078,8 @@ unknown_file_cksum_match(const char *path, const char *cksum_type,
 /*
  * `filesize', `cksum_type', `cksum_len' and `cksum' are those of the file
  * which is replicated.  `cksum_len' is 0, if the checksum is unknown.
+ * the checksum is not used, if `cksum_request_flags' says that it may be
+ * expired, i.e. the file is being written.
  *
  * returns 1, if the file has the same size and the same checksum: it is
  * the replica, and need not be received.  otherwise returns 0.
@@ -2083,10 +2087,13 @@ unknown_file_cksum_match(const char *path, const char *cksum_type,
 static int
 unknown_file_move_aside(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 	gfarm_off_t filesize, const char *cksum_type, size_t cksum_len,
-	const char *cksum, const char *diag)
+	const char *cksum, gfarm_uint32_t cksum_request_flags, const char *diag)
 {
 	struct stat st;
 
+	if ((cksum_request_flags &
+	    GFS_PROTO_REPLICATION_CKSUM_REQFLAG_MAYBE_EXPIRED) != 0)
+		cksum_len = 0;
 	free(unknown_file_aside.path); /* should be NULL */
 	unknown_file_aside.path = NULL;
 	unknown_file_aside.differs = 0;
@@ -5570,7 +5577,7 @@ gfs_server_replica_add_from(struct gfp_xdr *client)
 
 	gfsd_local_path(ino, gen, diag, &path);
 	if (unknown_file_move_aside(path, ino, gen, filesize, cksum_type,
-	    req_cksum_len, req_cksum, diag)) {
+	    req_cksum_len, req_cksum, cksum_request_flags, diag)) {
 		/* the file is the replica, report its checksum */
 		free(path);
 		md_strlen = req_cksum_len;
@@ -6437,7 +6444,7 @@ replicator_main(int req_fd, int res_fd,
 		if (req.handling_cksum_protocol &&
 		    unknown_file_move_aside(local_path, req.ino, req.gen,
 		    req.filesize, req.cksum_type, req.cksum_len,
-		    req.cksum, diag)) {
+		    req.cksum, req.cksum_request_flags, diag)) {
 			/* the file is the replica, report its checksum */
 			free(local_path);
 			res.recv_cksum.cksum_len = req.cksum_len;
@@ -6449,7 +6456,7 @@ replicator_main(int req_fd, int res_fd,
 		}
 		if (!req.handling_cksum_protocol)
 			(void)unknown_file_move_aside(local_path, req.ino,
-			    req.gen, 0, NULL, 0, NULL, diag);
+			    req.gen, 0, NULL, 0, NULL, 0, diag);
 		local_fd = open_data(local_path, O_WRONLY|O_CREAT|O_TRUNC);
 
 		if (local_fd == -1) {

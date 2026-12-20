@@ -1116,8 +1116,6 @@ gfsd_spool_check()
 		    "spool_check(%d): directory check #%d started at %s",
 		    gfs_spool_check_parallel_index, i, gfarm_spool_root[i]);
 		(void)check_spool("data", hash_ok);
-		if (gfs_spool_check_parallel_index == 0)
-			check_spool_top();
 	}
 	if (hash_ok)
 		gfarm_hash_table_free(hash_ok);
@@ -1129,6 +1127,19 @@ gfsd_spool_check()
 		gfs_spool_check_parallel_wait();
 	else
 		exit(0);
+
+	/*
+	 * after all the processes finished, since they may move a file to
+	 * the top directory (lost_found_dst_displace()) and register it.
+	 */
+	for (i = 0; i < gfarm_spool_root_num; ++i) {
+		if (gfarm_spool_root[i] == NULL)
+			break;
+		if (chdir(gfarm_spool_root[i]) == -1)
+			gflog_fatal_errno(GFARM_MSG_UNFIXED, "chdir(%s)",
+			    gfarm_spool_root[i]);
+		check_spool_top();
+	}
 
 	gflog_info(GFARM_MSG_1004775, "spool_check: completed");
 }
