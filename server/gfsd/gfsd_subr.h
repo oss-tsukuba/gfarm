@@ -25,6 +25,7 @@ void gfsd_statfs_all(int, gfarm_int32_t *,
 	int *);
 
 gfarm_error_t register_to_lost_found(int, int, gfarm_ino_t, gfarm_uint64_t);
+int replica_is_known_to_gfmd(gfarm_ino_t, gfarm_uint64_t);
 gfarm_error_t register_aside_to_lost_found(const char *, int,
 	gfarm_ino_t, gfarm_uint64_t, const char *);
 char *move_to_local_lost_found(char *, const char *);

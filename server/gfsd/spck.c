@@ -491,6 +491,36 @@ move_file_to_lost_found(const char *file, struct stat *stp,
 	return (e);
 }
 
+/*
+ * returns 1 if gfmd knows the replica of the inode and the generation on
+ * this host, including an incomplete one and one being removed, as
+ * check_metadata() does.  returns 0 if gfmd does not know it, and -1 if
+ * it is unknown, e.g. a connection error.
+ */
+int
+replica_is_known_to_gfmd(gfarm_ino_t inum, gfarm_uint64_t gen)
+{
+	gfarm_error_t e;
+	int n = 1, known;
+	gfarm_uint32_t flags;
+	gfarm_ino_t *inums;
+	gfarm_uint64_t *gens;
+	gfarm_off_t *sizes;
+
+	if ((e = gfm_client_replica_get_my_entries_range_request(
+	    gfm_server, inum, 1, n)) != GFARM_ERR_NO_ERROR ||
+	    (e = gfm_client_replica_get_my_entries_range_result(
+	    gfm_server, &n, &flags, &inums, &gens, &sizes))
+	    != GFARM_ERR_NO_ERROR)
+		/* NO_SUCH_OBJECT: no replica, and the end of the inodes */
+		return (e == GFARM_ERR_NO_SUCH_OBJECT ? 0 : -1);
+	known = n > 0 && inums[0] == inum && gens[0] == gen;
+	free(inums);
+	free(gens);
+	free(sizes);
+	return (known);
+}
+
 gfarm_error_t
 register_to_lost_found(int op, int fd, gfarm_ino_t inum, gfarm_uint64_t gen)
 {

@@ -3956,16 +3956,82 @@ update_file_entry_for_close(struct gfp_xdr *client,
 	return (e);
 }
 
+/*
+ * the file was copied to /lost+found, and it remains in the spool.  if
+ * gfmd does not know it, e.g. the close was refused after a failover, it
+ * cannot be registered at spool_check, since the name in /lost+found is
+ * used by the copy, and an error would be logged at every start of gfsd.
+ *
+ * another process may use the pathname at the same time, e.g. as the
+ * destination of a file moved to /lost+found, which may displace this
+ * file.  so the file is moved aside first, and removed only if it is the
+ * file which was copied, and gfmd does not know it.  otherwise it is
+ * moved back.
+ */
+static void
+lost_found_copied_remove(struct file_entry *fe, int fd)
+{
+	int i, remove;
+	gfarm_uint64_t gen;
+	char *path, *aside;
+	struct stat st, fd_st;
+	static const char diag[] = "copy_to_lost_found";
+
+	if (fstat(fd, &fd_st) == -1)
+		return;
+	for (i = 0; i < 2; i++) {
+		gen = i == 0 ? fe->gen : fe->new_gen;
+		if (i == 1 && gen == fe->gen)
+			break;
+		gfsd_local_path(fe->ino, gen, diag, &path);
+		if (lstat(path, &st) == -1 || st.st_dev != fd_st.st_dev ||
+		    st.st_ino != fd_st.st_ino ||
+		    (aside = move_to_local_lost_found(path, diag)) == NULL) {
+			free(path);
+			continue;
+		}
+		remove = lstat(aside, &st) == 0 &&
+		    st.st_dev == fd_st.st_dev && st.st_ino == fd_st.st_ino &&
+		    replica_is_known_to_gfmd(fe->ino, gen) == 0;
+		if (!remove) {
+			/* not to replace a file created there meanwhile */
+			if (link(aside, path) == -1)
+				gflog_error_errno(GFARM_MSG_UNFIXED,
+				    "%s: %lld:%lld: cannot move %s back to %s",
+				    diag, (long long)fe->ino, (long long)gen,
+				    aside, path);
+			else if (unlink(aside) == -1)
+				gflog_error_errno(GFARM_MSG_UNFIXED,
+				    "%s: unlink(%s)", diag, aside);
+		} else if (unlink(aside) == -1) {
+			gflog_error_errno(GFARM_MSG_UNFIXED,
+			    "%s: unlink(%s)", diag, aside);
+		} else {
+			gflog_info(GFARM_MSG_UNFIXED,
+			    "%s: %lld:%lld: gfmd does not know the file, "
+			    "removed after the copy to /lost+found",
+			    diag, (long long)fe->ino, (long long)gen);
+		}
+		free(aside);
+		free(path);
+		return;
+	}
+}
+
 static void
 copy_to_lost_found(struct file_entry *fe)
 {
-	if (register_to_lost_found(1,
-	    fe->local_fd_rdonly != -1 ? fe->local_fd_rdonly : fe->local_fd,
-	    fe->ino, fe->gen) == GFARM_ERR_NO_ERROR)
+	int fd = fe->local_fd_rdonly != -1 ? fe->local_fd_rdonly :
+	    fe->local_fd;
+
+	if (register_to_lost_found(1, fd, fe->ino, fe->gen)
+	    == GFARM_ERR_NO_ERROR) {
 		gflog_notice(GFARM_MSG_1004193, "lost file due to write "
 		    "conflict is moved to /lost+found/%016llX%016llX-%s",
 		    (unsigned long long)fe->ino, (unsigned long long)fe->gen,
 		    canonical_self_name);
+		lost_found_copied_remove(fe, fd);
+	}
 }
 
 /*
