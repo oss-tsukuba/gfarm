@@ -68,6 +68,12 @@ Bug fix
   than the number of replicas specified by -N.  "no filesystem node"
   is reported instead, and "no space" only when a destination host
   does not have enough space [#1423]
+* gfmd - a change of the read-only flag of a file system node by
+  gfhost -m -f was told to gfsd on the host at the next heartbeat,
+  i.e. up to metadb_server_heartbeat_interval (180 seconds by default)
+  later.  Until then gfsd reported its previous state, e.g. a
+  replication by gfrep to the host failed with "no space" after the
+  flag was cleared.  It is told at once [#1425]
 
 Release note for Gfarm 2.8.13
 =============================

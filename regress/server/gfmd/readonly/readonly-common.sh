@@ -122,14 +122,16 @@ test_unset_readonly_flag() {
   test_readonly_flag_common "$1" "$(unset_readonly_flag "$2")" "$3" "$diag"
 }
 
-# expect metadb_server_heartbeat_interval in gfmd.conf
-metadb_server_heartbeat_interval=180
+# gfmd tells gfsd a change of the read-only flag at once (#1425), it was
+# told at the next heartbeat (metadb_server_heartbeat_interval) before that.
+# /tmp/gfsd-readonly-* of a previous test may remain for a moment.
+rep_retry_timeout=10
 
 rep_retry() {
    cmd=$1
    shift
    sleep_time=2
-   timeout=`expr $metadb_server_heartbeat_interval + 2`
+   timeout=$rep_retry_timeout
 
    sec=0
    while :; do
