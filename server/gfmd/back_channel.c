@@ -309,6 +309,20 @@ gfs_client_status_request(void *arg)
 	    "gfs_client_status_request(host=%s) uses %s",
 	     host_name(host), diag);
 
+	/*
+	 * the host was removed while its gfsd was switching to the back
+	 * channel (see gfm_server_switch_back_channel_common()).  do not
+	 * keep the connection: the gfsd reconnects, and is refused if the
+	 * host is still removed.
+	 */
+	if (!host_is_valid(host)) {
+		if (peer != NULL)
+			gfs_client_status_disconnect_or_message(host, peer,
+			    diag, "request", "host removed");
+		host_put_peer(host, peer); /* decrement refcount */
+		return (NULL);
+	}
+
 	if (host_status_reply_is_waiting(host)) {
 		gfs_client_status_disconnect_or_message(host, peer,
 		    diag, "request", "no status");
