@@ -207,7 +207,6 @@ static gfarm_error_t move_or_copy_to_lost_found(int, const char *, int,
 struct lost_found_displaced {
 	int fd;
 	char *path;
-	struct stat st;
 };
 
 #define LOST_FOUND_DISPLACE_DEPTH_MAX	100
@@ -218,10 +217,11 @@ lost_found_dst_displace(char *dst, struct lost_found_displaced *d,
 	const char *diag)
 {
 	int save_errno;
+	struct stat st;
 
 	d->fd = -1;
 	d->path = NULL;
-	if (lstat(dst, &d->st) == -1 || d->st.st_size == 0)
+	if (lstat(dst, &st) == -1 || st.st_size == 0)
 		return (GFARM_ERR_NO_ERROR);
 	if ((d->fd = open(dst, O_RDONLY)) == -1) {
 		save_errno = errno;
@@ -259,18 +259,10 @@ lost_found_displaced_register(struct lost_found_displaced *d,
 		return;
 	}
 	++lost_found_displace_depth;
-	e = move_or_copy_to_lost_found(2, d->path, d->fd, &d->st, inum, gen,
-	    diag);
+	e = register_aside_to_lost_found(d->path, d->fd, inum, gen, diag);
 	--lost_found_displace_depth;
-	if (e != GFARM_ERR_NO_ERROR) {
+	if (e != GFARM_ERR_NO_ERROR)
 		unknown_file_log_not_registered(inum, gen, e, d->path, diag);
-	} else {
-		/* it remains, if it was not renamed but copied */
-		if (unlink(d->path) == -1 && errno != ENOENT)
-			gflog_error_errno(GFARM_MSG_UNFIXED, "%s: unlink(%s)",
-			    diag, d->path);
-		unknown_file_log_registered(inum, gen, d->st.st_size, diag);
-	}
 	close(d->fd);
 	free(d->path);
 }
@@ -513,17 +505,18 @@ register_to_lost_found(int op, int fd, gfarm_ino_t inum, gfarm_uint64_t gen)
 }
 
 /*
- * register a file which was moved to `aside' by move_to_local_lost_found().
- * `fd' is a descriptor of the file.  if `aside' is NULL, i.e. the file
- * could not be moved and its pathname was replaced, it is copied from `fd'.
+ * register a file which was moved to `aside' by move_to_local_lost_found(),
+ * and log it.  `fd' is a descriptor of the file.  if `aside' is NULL,
+ * i.e. the file could not be moved and its pathname was replaced, it is
+ * copied from `fd'.  the caller logs an error.
  */
 gfarm_error_t
 register_aside_to_lost_found(const char *aside, int fd, gfarm_ino_t inum,
-	gfarm_uint64_t gen)
+	gfarm_uint64_t gen, const char *diag)
 {
+	gfarm_error_t e;
 	struct stat sb;
 	int save_errno;
-	static char diag[] = "register_aside_to_lost_found";
 
 	if (fstat(fd, &sb) == -1) {
 		save_errno = errno;
@@ -532,8 +525,16 @@ register_aside_to_lost_found(const char *aside, int fd, gfarm_ino_t inum,
 		    (unsigned long long)inum, (unsigned long long)gen);
 		return (gfarm_errno_to_error(save_errno));
 	}
-	return (move_or_copy_to_lost_found(aside != NULL ? 2 : 1, aside, fd,
-	    &sb, inum, gen, diag));
+	e = move_or_copy_to_lost_found(aside != NULL ? 2 : 1, aside, fd,
+	    &sb, inum, gen, diag);
+	if (e != GFARM_ERR_NO_ERROR)
+		return (e);
+	/* it remains, if it was not renamed but copied */
+	if (aside != NULL && unlink(aside) == -1 && errno != ENOENT)
+		gflog_error_errno(GFARM_MSG_UNFIXED, "%s: unlink(%s)",
+		    diag, aside);
+	unknown_file_log_registered(inum, gen, sb.st_size, diag);
+	return (GFARM_ERR_NO_ERROR);
 }
 
 /*

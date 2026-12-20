@@ -2303,6 +2303,20 @@ static struct {
 	gfarm_off_t size;
 } unknown_file_held = { -1, NULL, 0, 0, 0 };
 
+/* moved to the top directory of the spool, or replaced by the rename */
+static void
+unknown_file_hold_without_fd(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
+	gfarm_off_t size, const char *diag)
+{
+	char *moved = move_to_local_lost_found(path, diag);
+
+	if (moved != NULL)
+		unknown_file_log_moved(ino, gen, moved, diag);
+	else
+		unknown_file_log_replaced(ino, gen, size, NULL, diag);
+	free(moved);
+}
+
 static void
 unknown_file_hold(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 	const char *diag)
@@ -2317,15 +2331,9 @@ unknown_file_hold(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 		 * it can still be moved, not to be replaced by the rename.
 		 */
 		if (lstat(path, &st) == 0 && S_ISREG(st.st_mode) &&
-		    st.st_size > 0) {
-			if ((held = move_to_local_lost_found(path, diag))
-			    != NULL)
-				unknown_file_log_moved(ino, gen, held, diag);
-			else
-				unknown_file_log_replaced(ino, gen,
-				    st.st_size, NULL, diag);
-			free(held);
-		}
+		    st.st_size > 0)
+			unknown_file_hold_without_fd(path, ino, gen,
+			    st.st_size, diag);
 		return;
 	}
 	if (st.st_size == 0) {
@@ -2333,18 +2341,13 @@ unknown_file_hold(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 		close(fd);
 		return;
 	}
-	held = move_to_local_lost_found(path, diag);
 	if (unknown_file_held.fd != -1) {
-		/* remains in the top directory of the spool */
-		if (held != NULL)
-			unknown_file_log_moved(ino, gen, held, diag);
-		else
-			unknown_file_log_replaced(ino, gen, st.st_size,
-			    NULL, diag);
-		free(held);
+		/* the second file at one close remains in the top directory */
 		close(fd);
+		unknown_file_hold_without_fd(path, ino, gen, st.st_size, diag);
 		return;
 	}
+	held = move_to_local_lost_found(path, diag);
 	/*
 	 * if it cannot be moved (held == NULL), it is replaced by the
 	 * rename, but its content is copied to /lost+found via `fd'.
@@ -2366,6 +2369,18 @@ unknown_file_held_free(void)
 }
 
 static void
+unknown_file_held_log_not_registered(gfarm_error_t e, const char *diag)
+{
+	if (unknown_file_held.path != NULL)
+		unknown_file_log_not_registered(unknown_file_held.ino,
+		    unknown_file_held.gen, e, unknown_file_held.path, diag);
+	else
+		unknown_file_log_replaced(unknown_file_held.ino,
+		    unknown_file_held.gen, unknown_file_held.size,
+		    gfarm_error_string(e), diag);
+}
+
+static void
 unknown_file_held_register(const char *diag)
 {
 	gfarm_error_t e;
@@ -2374,24 +2389,8 @@ unknown_file_held_register(const char *diag)
 		return;
 	if ((e = register_aside_to_lost_found(unknown_file_held.path,
 	    unknown_file_held.fd, unknown_file_held.ino,
-	    unknown_file_held.gen)) != GFARM_ERR_NO_ERROR) {
-		if (unknown_file_held.path != NULL)
-			unknown_file_log_not_registered(unknown_file_held.ino,
-			    unknown_file_held.gen, e, unknown_file_held.path,
-			    diag);
-		else
-			unknown_file_log_replaced(unknown_file_held.ino,
-			    unknown_file_held.gen, unknown_file_held.size,
-			    gfarm_error_string(e), diag);
-	} else {
-		/* it remains, if it was not renamed but copied */
-		if (unknown_file_held.path != NULL &&
-		    unlink(unknown_file_held.path) == -1 && errno != ENOENT)
-			gflog_error_errno(GFARM_MSG_UNFIXED, "%s: unlink(%s)",
-			    diag, unknown_file_held.path);
-		unknown_file_log_registered(unknown_file_held.ino,
-		    unknown_file_held.gen, unknown_file_held.size, diag);
-	}
+	    unknown_file_held.gen, diag)) != GFARM_ERR_NO_ERROR)
+		unknown_file_held_log_not_registered(e, diag);
 	unknown_file_held_free();
 }
 
@@ -2404,13 +2403,7 @@ unknown_file_held_give_up(gfarm_error_t e, const char *diag)
 {
 	if (unknown_file_held.fd == -1)
 		return;
-	if (unknown_file_held.path != NULL)
-		unknown_file_log_not_registered(unknown_file_held.ino,
-		    unknown_file_held.gen, e, unknown_file_held.path, diag);
-	else
-		unknown_file_log_replaced(unknown_file_held.ino,
-		    unknown_file_held.gen, unknown_file_held.size,
-		    gfarm_error_string(e), diag);
+	unknown_file_held_log_not_registered(e, diag);
 	unknown_file_held_free();
 }
 
