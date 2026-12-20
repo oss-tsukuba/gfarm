@@ -2303,10 +2303,14 @@ static struct {
 	gfarm_off_t size;
 } unknown_file_held = { -1, NULL, 0, 0, 0 };
 
-/* moved to the top directory of the spool, or replaced by the rename */
+/*
+ * move it to the top directory of the spool, or log that it is replaced
+ * by the rename if it cannot be moved.  it is not registered by
+ * unknown_file_held_register().
+ */
 static void
-unknown_file_hold_without_fd(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
-	gfarm_off_t size, const char *diag)
+unknown_file_move_or_log_replaced(char *path, gfarm_ino_t ino,
+	gfarm_uint64_t gen, gfarm_off_t size, const char *diag)
 {
 	char *moved = move_to_local_lost_found(path, diag);
 
@@ -2332,7 +2336,7 @@ unknown_file_hold(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 		 */
 		if (lstat(path, &st) == 0 && S_ISREG(st.st_mode) &&
 		    st.st_size > 0)
-			unknown_file_hold_without_fd(path, ino, gen,
+			unknown_file_move_or_log_replaced(path, ino, gen,
 			    st.st_size, diag);
 		return;
 	}
@@ -2344,7 +2348,8 @@ unknown_file_hold(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 	if (unknown_file_held.fd != -1) {
 		/* the second file at one close remains in the top directory */
 		close(fd);
-		unknown_file_hold_without_fd(path, ino, gen, st.st_size, diag);
+		unknown_file_move_or_log_replaced(path, ino, gen, st.st_size,
+		    diag);
 		return;
 	}
 	held = move_to_local_lost_found(path, diag);
@@ -2389,7 +2394,10 @@ unknown_file_held_register(const char *diag)
 		return;
 	if ((e = register_aside_to_lost_found(unknown_file_held.path,
 	    unknown_file_held.fd, unknown_file_held.ino,
-	    unknown_file_held.gen, diag)) != GFARM_ERR_NO_ERROR)
+	    unknown_file_held.gen, diag)) == GFARM_ERR_NO_ERROR)
+		unknown_file_log_registered(unknown_file_held.ino,
+		    unknown_file_held.gen, unknown_file_held.size, diag);
+	else
 		unknown_file_held_log_not_registered(e, diag);
 	unknown_file_held_free();
 }

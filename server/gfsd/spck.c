@@ -207,6 +207,7 @@ static gfarm_error_t move_or_copy_to_lost_found(int, const char *, int,
 struct lost_found_displaced {
 	int fd;
 	char *path;
+	gfarm_off_t size;
 };
 
 #define LOST_FOUND_DISPLACE_DEPTH_MAX	100
@@ -223,6 +224,7 @@ lost_found_dst_displace(char *dst, struct lost_found_displaced *d,
 	d->path = NULL;
 	if (lstat(dst, &st) == -1 || st.st_size == 0)
 		return (GFARM_ERR_NO_ERROR);
+	d->size = st.st_size;
 	if ((d->fd = open(dst, O_RDONLY)) == -1) {
 		save_errno = errno;
 		return (save_errno == ENOENT ? GFARM_ERR_NO_ERROR :
@@ -261,7 +263,9 @@ lost_found_displaced_register(struct lost_found_displaced *d,
 	++lost_found_displace_depth;
 	e = register_aside_to_lost_found(d->path, d->fd, inum, gen, diag);
 	--lost_found_displace_depth;
-	if (e != GFARM_ERR_NO_ERROR)
+	if (e == GFARM_ERR_NO_ERROR)
+		unknown_file_log_registered(inum, gen, d->size, diag);
+	else
 		unknown_file_log_not_registered(inum, gen, e, d->path, diag);
 	close(d->fd);
 	free(d->path);
@@ -505,10 +509,10 @@ register_to_lost_found(int op, int fd, gfarm_ino_t inum, gfarm_uint64_t gen)
 }
 
 /*
- * register a file which was moved to `aside' by move_to_local_lost_found(),
- * and log it.  `fd' is a descriptor of the file.  if `aside' is NULL,
- * i.e. the file could not be moved and its pathname was replaced, it is
- * copied from `fd'.  the caller logs an error.
+ * register a file which was moved to `aside' by move_to_local_lost_found().
+ * `fd' is a descriptor of the file.  if `aside' is NULL, i.e. the file
+ * could not be moved and its pathname was replaced, it is copied from `fd'.
+ * the caller logs the result.
  */
 gfarm_error_t
 register_aside_to_lost_found(const char *aside, int fd, gfarm_ino_t inum,
@@ -533,7 +537,6 @@ register_aside_to_lost_found(const char *aside, int fd, gfarm_ino_t inum,
 	if (aside != NULL && unlink(aside) == -1 && errno != ENOENT)
 		gflog_error_errno(GFARM_MSG_UNFIXED, "%s: unlink(%s)",
 		    diag, aside);
-	unknown_file_log_registered(inum, gen, sb.st_size, diag);
 	return (GFARM_ERR_NO_ERROR);
 }
 
