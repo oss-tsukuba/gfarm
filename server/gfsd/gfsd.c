@@ -2792,7 +2792,8 @@ file_table_claim_write_open(const char *diag)
 		    (fe->flags & FILE_FLAG_WRITABLE) == 0 ||
 		    (fe->flags & FILE_FLAG_CLOSE_DONE) != 0)
 			continue;
-		e = gfm_client_write_open_claim(gfm_server, fe->ino, fe->gen);
+		e = gfm_client_write_open_claim(gfm_server, fe->ino, fe->gen,
+		    (gfarm_int32_t)getpid());
 		if (e == GFARM_ERR_NO_ERROR) {
 			gflog_info(GFARM_MSG_UNFIXED,
 			    "%s: inode %lld:%lld: claimed as write-opened",

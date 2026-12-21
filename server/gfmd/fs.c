@@ -5870,6 +5870,8 @@ gfm_server_replica_create_file_in_lost_found(struct peer *peer,
  * it is still opening the file for writing.
  * the generation is that at the open, the file may have been changed
  * by another descriptor on the same host since then.
+ * the process ID of the gfsd process is also sent,
+ * see inode_recovered_writer_claim().
  *
  * GFM_PROTO_WRITE_OPEN_RELEASE (release != 0):
  * a gfsd process which claimed a recovered writer closes the file
@@ -5883,10 +5885,15 @@ gfm_server_write_open_common(struct peer *peer, int from_client, int skip,
 	struct host *spool_host;
 	gfarm_ino_t inum;
 	gfarm_uint64_t igen;
+	gfarm_int32_t pid = 0;
 	struct inode *inode;
 	int transaction = 0;
 
-	e = gfm_server_get_request(peer, diag, "ll", &inum, &igen);
+	if (release)
+		e = gfm_server_get_request(peer, diag, "ll", &inum, &igen);
+	else
+		e = gfm_server_get_request(peer, diag, "lli",
+		    &inum, &igen, &pid);
 	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_UNFIXED, "%s request failed: %s",
 		    diag, gfarm_error_string(e));
@@ -5906,7 +5913,8 @@ gfm_server_write_open_common(struct peer *peer, int from_client, int skip,
 	} else if ((inode = inode_lookup(inum)) == NULL) {
 		e = GFARM_ERR_NO_SUCH_OBJECT;
 	} else if (!release) {
-		e = inode_recovered_writer_claim(inode, spool_host, peer);
+		e = inode_recovered_writer_claim(inode, spool_host, peer,
+		    pid);
 	} else {
 		/* db_begin() is not allowed in read_only mode */
 		if (!gfarm_read_only_mode() &&

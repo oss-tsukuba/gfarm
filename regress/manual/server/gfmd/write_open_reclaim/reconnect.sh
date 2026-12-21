@@ -12,6 +12,9 @@
 # - nothing is moved to /lost+found
 #
 # NOTE: this takes about 60 seconds.
+# the second claim usually arrives after gfmd freed the first connection.
+# to test the other order, build gfmd with a delay of a few seconds
+# before protocol_finish() at a protocol error in protocol_service().
 
 . `dirname $0`/common.sh
 

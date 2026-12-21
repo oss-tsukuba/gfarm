@@ -4032,10 +4032,10 @@ gfm_client_replica_open_status(struct gfm_connection *gfm_server,
 
 gfarm_error_t
 gfm_client_write_open_claim(struct gfm_connection *gfm_server,
-	gfarm_ino_t inum, gfarm_uint64_t gen)
+	gfarm_ino_t inum, gfarm_uint64_t gen, gfarm_int32_t pid)
 {
 	return (gfm_client_rpc(gfm_server, 0,
-	    GFM_PROTO_WRITE_OPEN_CLAIM, "ll/", inum, gen));
+	    GFM_PROTO_WRITE_OPEN_CLAIM, "lli/", inum, gen, pid));
 }
 
 gfarm_error_t

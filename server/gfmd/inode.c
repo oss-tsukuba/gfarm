@@ -3467,12 +3467,21 @@ inode_recovered_writers_release_n(struct inode *inode, struct host *host,
  *
  * a gfsd process claims a file for each descriptor which is opened for
  * writing, see file_table_claim_write_open() of gfsd.
+ *
+ * a gfsd process which is alive may connect to this gfmd twice after
+ * a failover, by a connection error and by the notification of the
+ * failover, and the second claim may arrive before the first peer is
+ * freed.  the claim tells the process ID, so that the claim of the first
+ * peer is moved to the second one then.
  */
 struct inode_recovered_claim {	/* the key of recovered_claim_set */
 	struct peer *peer;
 	gfarm_ino_t inum;
 };
-/* the data is the number of the claims (int) */
+struct inode_recovered_claim_data {
+	int count;		/* the number of the claims */
+	gfarm_int32_t pid;	/* of the gfsd process */
+};
 static struct gfarm_hash_table *recovered_claim_set = NULL;
 static int recovered_claim_count = 0; /* the number of the entries */
 
@@ -3491,7 +3500,7 @@ inode_recovered_claim_remove(struct peer *peer, gfarm_ino_t inum)
 {
 	struct inode_recovered_claim key;
 	struct gfarm_hash_entry *entry;
-	int *countp;
+	struct inode_recovered_claim_data *d;
 
 	if (recovered_claim_set == NULL)
 		return (0);
@@ -3499,13 +3508,69 @@ inode_recovered_claim_remove(struct peer *peer, gfarm_ino_t inum)
 	entry = gfarm_hash_lookup(recovered_claim_set, &key, sizeof(key));
 	if (entry == NULL)
 		return (0);
-	countp = gfarm_hash_entry_data(entry);
-	if (--*countp <= 0) {
+	d = gfarm_hash_entry_data(entry);
+	if (--d->count <= 0) {
 		(void)gfarm_hash_purge(recovered_claim_set,
 		    &key, sizeof(key));
 		--recovered_claim_count;
 	}
 	return (1);
+}
+
+static gfarm_error_t
+inode_recovered_claim_add(struct peer *peer, gfarm_ino_t inum,
+	gfarm_int32_t pid)
+{
+	struct inode_recovered_claim key;
+	struct gfarm_hash_entry *entry;
+	struct inode_recovered_claim_data *d;
+	int created;
+
+	if (recovered_claim_set == NULL)
+		recovered_claim_set = gfarm_hash_table_alloc(INUM_SET_SIZE,
+		    gfarm_hash_default, gfarm_hash_key_equal_default);
+	if (recovered_claim_set == NULL)
+		return (GFARM_ERR_NO_MEMORY);
+	inode_recovered_claim_key(&key, peer, inum);
+	entry = gfarm_hash_enter(recovered_claim_set, &key, sizeof(key),
+	    sizeof(*d), &created);
+	if (entry == NULL)
+		return (GFARM_ERR_NO_MEMORY);
+	d = gfarm_hash_entry_data(entry);
+	if (created) {
+		d->count = 0;
+		++recovered_claim_count;
+	}
+	d->pid = pid;
+	++d->count;
+	return (GFARM_ERR_NO_ERROR);
+}
+
+/*
+ * returns the peer which has a claim of the file by the gfsd process
+ * `pid' on `host', other than `peer', or NULL.
+ */
+static struct peer *
+inode_recovered_claim_by_pid(struct peer *peer, struct host *host,
+	gfarm_ino_t inum, gfarm_int32_t pid)
+{
+	struct gfarm_hash_iterator it;
+	struct gfarm_hash_entry *entry;
+	struct inode_recovered_claim *c;
+	struct inode_recovered_claim_data *d;
+
+	if (recovered_claim_count <= 0)
+		return (NULL);
+	for (gfarm_hash_iterator_begin(recovered_claim_set, &it);
+	    !gfarm_hash_iterator_is_end(&it); gfarm_hash_iterator_next(&it)) {
+		entry = gfarm_hash_iterator_access(&it);
+		c = gfarm_hash_entry_key(entry);
+		d = gfarm_hash_entry_data(entry);
+		if (c->inum == inum && c->peer != peer && d->pid == pid &&
+		    peer_get_host(c->peer) == host)
+			return (c->peer);
+	}
+	return (NULL);
 }
 
 /*
@@ -3515,34 +3580,30 @@ inode_recovered_claim_remove(struct peer *peer, gfarm_ino_t inum)
  */
 gfarm_error_t
 inode_recovered_writer_claim(struct inode *inode, struct host *host,
-	struct peer *peer)
+	struct peer *peer, gfarm_int32_t pid)
 {
+	gfarm_error_t e;
 	struct inode_activity *ia = inode->u.c.activity;
-	struct inode_recovered_claim key;
 	struct inode_recovered_writers *r;
-	struct gfarm_hash_entry *entry;
-	int created, *countp;
+	struct peer *old_peer;
 
 	if (!inode_is_file(inode) || ia == NULL ||
-	    ia->u.f.recovered_host != host ||
-	    ia->u.f.recovered_writers <= ia->u.f.recovered_claimed)
+	    ia->u.f.recovered_host != host)
 		return (GFARM_ERR_NO_SUCH_OBJECT);
-	if (recovered_claim_set == NULL)
-		recovered_claim_set = gfarm_hash_table_alloc(INUM_SET_SIZE,
-		    gfarm_hash_default, gfarm_hash_key_equal_default);
-	if (recovered_claim_set == NULL)
-		return (GFARM_ERR_NO_MEMORY);
-	inode_recovered_claim_key(&key, peer, inode->i_number);
-	entry = gfarm_hash_enter(recovered_claim_set, &key, sizeof(key),
-	    sizeof(*countp), &created);
-	if (entry == NULL)
-		return (GFARM_ERR_NO_MEMORY);
-	countp = gfarm_hash_entry_data(entry);
-	if (created) {
-		*countp = 0;
-		++recovered_claim_count;
+	/* the same process connected again, the old peer is not freed yet */
+	if ((old_peer = inode_recovered_claim_by_pid(peer, host,
+	    inode->i_number, pid)) != NULL) {
+		e = inode_recovered_claim_add(peer, inode->i_number, pid);
+		if (e == GFARM_ERR_NO_ERROR)
+			(void)inode_recovered_claim_remove(old_peer,
+			    inode->i_number);
+		return (e);
 	}
-	++*countp;
+	if (ia->u.f.recovered_writers <= ia->u.f.recovered_claimed)
+		return (GFARM_ERR_NO_SUCH_OBJECT);
+	e = inode_recovered_claim_add(peer, inode->i_number, pid);
+	if (e != GFARM_ERR_NO_ERROR)
+		return (e);
 	++ia->u.f.recovered_claimed;
 	/* the gfsd process which was disconnected may be connected again */
 	if ((r = inode_recovered_writers_lookup(inode->i_number)) != NULL &&
@@ -3590,7 +3651,9 @@ static void inode_recovered_writers_watch_start(void);
  * claimed is disconnected.
  * a gfsd process which is alive may connect to this gfmd twice after
  * a failover, by a connection error and by the notification of the
- * failover; its claim is bound to the first peer, which is disconnected.
+ * failover.  if the first peer is freed before the second claim
+ * arrives, gfmd waits for the second claim this long.  otherwise
+ * the claim of the first peer is moved, see inode_recovered_writer_claim().
  */
 #define RECOVERED_WRITERS_RECLAIM_WAIT	30 /* seconds */
 
@@ -3626,7 +3689,8 @@ inode_recovered_writers_peer_free(struct peer *peer)
 			continue;
 		}
 		inum = c->inum;
-		n = *(int *)gfarm_hash_entry_data(entry);
+		n = ((struct inode_recovered_claim_data *)
+		    gfarm_hash_entry_data(entry))->count;
 		gfarm_hash_iterator_purge(&it);
 		--recovered_claim_count;
 		/* the records are kept for the next master, see above */
