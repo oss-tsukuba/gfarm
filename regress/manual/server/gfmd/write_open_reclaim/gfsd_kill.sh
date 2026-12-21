@@ -21,6 +21,10 @@ fi
 
 $SUDO kill -KILL $gfsd_pid || fail "cannot kill the gfsd process"
 gfsd_pid=
+# gfmd waits for another claim
+if write_on_other; then
+	fail "the file can be written on $OTHER_HOST right after the kill"
+fi
 wait_write_on_other 60 ||
 	fail "cannot write the file on $OTHER_HOST: `cat $localtmp.tmp`"
 same_content_on $OTHER_HOST $other ||

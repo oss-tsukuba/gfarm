@@ -3335,6 +3335,24 @@ inode_recovered_writers_lookup(gfarm_ino_t inum)
 	return (entry == NULL ? NULL : gfarm_hash_entry_data(entry));
 }
 
+static void
+inode_replica_abandoned_log(const char *diag,
+	gfarm_ino_t inum, gfarm_uint64_t gen, struct host *host)
+{
+	gflog_warning(GFARM_MSG_UNFIXED,
+	    "%s: inode %lld:%lld: the replica on %s "
+	    "which may be modified is abandoned, "
+	    "the file keeps the content of the other "
+	    "replicas. the replica is kept on the "
+	    "host until the gfsd is restarted, and "
+	    "then moved to /lost+found/%016llX%016llX"
+	    "-%s (or removed, if the spool check is "
+	    "disabled)", diag,
+	    (long long)inum, (long long)gen, host_name(host),
+	    (unsigned long long)inum, (unsigned long long)gen,
+	    host_name(host));
+}
+
 enum recovered_writers_release {
 	RECOVERED_WRITERS_CLOSED,	/* the generation is being updated */
 	RECOVERED_WRITERS_ABANDONED,	/* disappeared without a close */
@@ -3382,8 +3400,15 @@ inode_recovered_writers_release_n(struct inode *inode, struct host *host,
 	 */
 	if (ia->u.f.spool_writers == 0 &&
 	    how == RECOVERED_WRITERS_ABANDONED) {
-		(void)inode_replica_abandon_modified(inode, host,
-		    ia->u.f.recovered_desired_number, NULL, diag);
+		/*
+		 * INODE_REPLICA_ABANDON_PENDING is logged later.
+		 * the gfsd on a removed host does not connect again.
+		 */
+		if (inode_replica_abandon_modified(inode, host,
+		    ia->u.f.recovered_desired_number, NULL, diag) ==
+		    INODE_REPLICA_ABANDONED && host_is_valid(host))
+			inode_replica_abandoned_log(diag,
+			    inode->i_number, inode->i_gen, host);
 		ia->u.f.recovered_desired_number = 0;
 	} else if (how == RECOVERED_WRITERS_UNMODIFIED &&
 	    !inode_new_generation_is_pending(inode)) {
@@ -3715,18 +3740,23 @@ inode_recovered_writers_watcher(void *arg)
 				    unclaimed : 0;
 			if (unclaimed <= 0)
 				continue; /* see recovered_claim_set */
+			/*
+			 * see inode_recovered_writers_peer_free().  wait also
+			 * after a disconnection of the host, since the gfsd
+			 * process may still claim them again.
+			 */
+			if (r->orphan_claims > 0 &&
+			    time(NULL) - r->orphan_time <
+			    RECOVERED_WRITERS_RECLAIM_WAIT) {
+				done = 0;
+				continue;
+			}
 			abandon = unclaimed;
 			disconnected = host_get_disconnect_count(host) !=
 			    r->host_disconnect_count;
 			if (disconnected)
 				reason = "the host is disconnected";
 			else if (r->orphan_claims > 0) {
-				/* see inode_recovered_writers_peer_free() */
-				if (time(NULL) - r->orphan_time <
-				    RECOVERED_WRITERS_RECLAIM_WAIT) {
-					done = 0;
-					continue;
-				}
 				reason = "the gfsd process was disconnected "
 				    "without closing the file";
 				abandon = r->orphan_claims;
@@ -3749,7 +3779,7 @@ inode_recovered_writers_watcher(void *arg)
 					 * without a write.
 					 */
 					r->unreleasable_logged = 1;
-					gflog_notice(GFARM_MSG_UNFIXED,
+					gflog_warning(GFARM_MSG_UNFIXED,
 					    "inode %lld:%lld: "
 					    "%d recovered writer(s) on %s "
 					    "remain, they are not released "
@@ -4013,7 +4043,6 @@ static void inode_generation_uncertain_add(struct inode *, struct host *,
 struct inode_generation_uncertain;
 static struct inode_generation_uncertain *inode_generation_uncertain_lookup(
 	gfarm_ino_t, struct host *, int);
-static void inode_generation_uncertain_check(gfarm_ino_t);
 
 /*
  * discard the results of all the replications of the file in flight.
@@ -4511,20 +4540,8 @@ inode_replica_abandon_pending_read_only_disabled(void)
 			 */
 			if (inode_replica_abandon_modified(inode, p->host,
 			    0, NULL, diag) == INODE_REPLICA_ABANDONED)
-				gflog_warning(GFARM_MSG_UNFIXED,
-				    "%s: inode %lld:%lld: the replica on %s "
-				    "which may be modified is abandoned, "
-				    "the file keeps the content of the other "
-				    "replicas. the replica is kept on the "
-				    "host until the gfsd is restarted, and "
-				    "then moved to /lost+found/%016llX%016llX"
-				    "-%s (or removed, if the spool check is "
-				    "disabled)", diag,
-				    (long long)p->inum, (long long)p->gen,
-				    host_name(p->host),
-				    (unsigned long long)p->inum,
-				    (unsigned long long)p->gen,
-				    host_name(p->host));
+				inode_replica_abandoned_log(diag,
+				    p->inum, p->gen, p->host);
 			else
 				gflog_warning(GFARM_MSG_UNFIXED,
 				    "%s: inode %lld:%lld: the replica on %s "

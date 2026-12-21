@@ -21,11 +21,11 @@ read_only.sh	a client keeps a file open for writing on this host without
 		the close succeeds, gfmd keeps running, and the file can be
 		written on another host after read_only mode is disabled
 late_close.sh	(takes a long time, 6 minutes or more by default)
-		the same, but the gfsd process for the client is stopped
-		(SIGSTOP) and cannot claim the file.  the new master abandons
-		the writer, the file is updated on another host and is
-		replicated to this host, and then the gfsd process closes
-		the file:
+		the same as restart.sh, but the gfsd process for the client
+		is stopped (SIGSTOP) and cannot claim the file.  the new
+		master abandons the writer, the file is updated on another
+		host and is replicated to this host, and then the gfsd
+		process closes the file:
 		the close is refused, the file keeps the update on the other
 		host, and what the first client wrote is in /lost+found
 

@@ -14,14 +14,13 @@ Update note
   of Gfarm 2.8.13 or older fails with "unknown error" instead.
   gfarm2fs cannot return the error to close(2), it is only logged
   [#1406]
-
 * gfmd, gfsd - gfsd of this version cannot connect to gfmd of
   Gfarm 2.8.13 or older, since the protocol version of gfsd is
   changed.  gfmd of Gfarm 2.8.13 or older logs "unsupported protocol
   version 5", and gfsd exits with "cannot switch to async back
   channel".
   Update all gfmd before gfsd.  gfsd of Gfarm 2.8.13 or older can be
-  used with gfmd of this version
+  used with gfmd of this version [#1422]
 * gfmd - opening an existing file for writing costs one more
   transaction of the metadata, since the host which writes the file
   is recorded, and an open of an existing file for both reading and
@@ -32,6 +31,7 @@ Update note
   an open for reading and writing, a read and a close took 18 msec
   instead of 0.8 msec.  A creation of a file, an open for reading, and
   an open for writing which is closed without any I/O are not affected
+  [#1422]
 
 Documentation
 * KNOWN_PROBLEMS - the failure of the sharedsecret and tls_sharedsecret

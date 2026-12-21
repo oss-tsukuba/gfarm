@@ -975,13 +975,15 @@ reconnect_gfm_server_for_failover(const char *diag)
  * the connection to gfmd was replaced without
  * reconnect_gfm_server_for_failover(), e.g. during a registration to
  * /lost+found: the new connection does not know the descriptors which
- * this process opened.
+ * this process opened, nor the claims.
  */
 void
 gfm_server_reconnected(void)
 {
-	if (my_type == type_client)
+	if (my_type == type_client) {
 		fd_usable_to_gfmd = 0;
+		file_table_claim_write_open("gfm_server_reconnected");
+	}
 }
 
 
@@ -1614,6 +1616,7 @@ struct file_entry {
 #define FILE_FLAG_DIGEST_ERROR	0x100
 #define FILE_FLAG_CLOSE_DELAYED	0x200	/* see close_delayed_add() */
 #define FILE_FLAG_CKSUM_SET_REFUSED 0x400 /* see close_sends_cksum() */
+#define FILE_FLAG_CLOSE_DONE	0x800	/* see file_table_claim_write_open() */
 	/*
 	 * if (md_type_name != NULL)
 	 *	md_ctx was initialized, and EVP_DigestFinal() has to be called,
@@ -2780,8 +2783,14 @@ file_table_claim_write_open(const char *diag)
 
 	for (net_fd = 0; net_fd < file_table_size; net_fd++) {
 		fe = &file_table[net_fd];
+		/*
+		 * FILE_FLAG_CLOSE_DONE: gfmd handled the close, and this
+		 * is a reconnection after that, e.g. to register the file
+		 * to /lost+found.  the claim would not be released.
+		 */
 		if (fe->local_fd == -1 ||
-		    (fe->flags & FILE_FLAG_WRITABLE) == 0)
+		    (fe->flags & FILE_FLAG_WRITABLE) == 0 ||
+		    (fe->flags & FILE_FLAG_CLOSE_DONE) != 0)
 			continue;
 		e = gfm_client_write_open_claim(gfm_server, fe->ino, fe->gen);
 		if (e == GFARM_ERR_NO_ERROR) {
@@ -2794,9 +2803,17 @@ file_table_claim_write_open(const char *diag)
 			    diag, (long long)fe->ino, (long long)fe->gen,
 			    gfarm_error_string(e));
 			return; /* will be claimed after the next reconnect */
+		} else if (e == GFARM_ERR_NO_SUCH_OBJECT) {
+			/*
+			 * the normal case: the gfmd did not fail over,
+			 * or the file was opened after the failover
+			 */
+			gflog_debug(GFARM_MSG_UNFIXED,
+			    "%s: inode %lld:%lld: not claimed: %s",
+			    diag, (long long)fe->ino, (long long)fe->gen,
+			    gfarm_error_string(e));
 		} else {
-			/* e.g. the gfmd did not fail over */
-			gflog_info(GFARM_MSG_UNFIXED,
+			gflog_notice(GFARM_MSG_UNFIXED,
 			    "%s: inode %lld:%lld: not claimed: %s",
 			    diag, (long long)fe->ino, (long long)fe->gen,
 			    gfarm_error_string(e));
@@ -4084,6 +4101,7 @@ copy_to_lost_found(struct file_entry *fe)
 	int fd = fe->local_fd_rdonly != -1 ? fe->local_fd_rdonly :
 	    fe->local_fd;
 
+	fe->flags |= FILE_FLAG_CLOSE_DONE;
 	if (register_to_lost_found(1, fd, fe->ino, fe->gen)
 	    == GFARM_ERR_NO_ERROR) {
 		gflog_warning(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
@@ -4106,6 +4124,7 @@ abandoned_to_lost_found(struct file_entry *fe)
 {
 	int fd = fe->local_fd_rdonly != -1 ? fe->local_fd_rdonly : fe->local_fd;
 
+	fe->flags |= FILE_FLAG_CLOSE_DONE;
 	if (fe->size == 0)
 		return;
 	/*
@@ -4335,8 +4354,12 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 		    (long long)fe->ino, (long long)fe->gen,
 		    fe->md_type_name, (int)fe->md_strlen, fe->md_string);
 	}
-	if (!IS_CONNECTION_ERROR(e))
+	if (!IS_CONNECTION_ERROR(e)) {
+		/* the close is retried in the read_only mode */
+		if (e != GFARM_ERR_READ_ONLY_FILE_SYSTEM)
+			fe->flags |= FILE_FLAG_CLOSE_DONE;
 		unknown_file_held_register(diag);
+	}
 	return (e);
 }
 
@@ -4439,8 +4462,12 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 		}
 	}
 
-	if (!IS_CONNECTION_ERROR(e))
+	if (!IS_CONNECTION_ERROR(e)) {
+		/* the close is retried in the read_only mode */
+		if (e != GFARM_ERR_READ_ONLY_FILE_SYSTEM)
+			fe->flags |= FILE_FLAG_CLOSE_DONE;
 		unknown_file_held_register(diag);
+	}
 	return (e);
 }
 
@@ -4659,6 +4686,7 @@ close_fd_somehow_common(struct gfp_xdr *client,
 				failedover = 1;
 		}
 	}
+	fe->flags |= FILE_FLAG_CLOSE_DONE;
 	unknown_file_held_give_up(e, diag);
 	close_delayed_done(fe, e);
 	if (fe->flags & FILE_FLAG_DIGEST_ERROR) {
