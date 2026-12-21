@@ -68,11 +68,17 @@ same=$localtmp.same
 prefix=$localtmp.prefix
 differ=$localtmp.differ
 lostfs=
+# the files which were put in the spool, and their names in the top directory
+spoolfs=
 
 clean_all() {
 	rm -f $content $same $prefix $differ $localtmp.tmp
 	for f in $lostfs; do gfrm -f $LOSTF_DIR/$f; done
 	gfrm -rf $gftmp
+	# they remain if a test fails, and would be registered to /lost+found
+	# at the next restart of the gfsd
+	# the user may not read the spool, expand the pattern as the owner
+	for f in $spoolfs; do $SUDO_GFARMFS sh -c "rm -f $f $f-[0-9]*"; done
 }
 
 fail() {
@@ -123,6 +129,7 @@ aside_file() {
 # $1: inode number, $2: generation, $3: local file
 put_unknown_file() {
 	_f=`spool_file $1 $2`
+	spoolfs="$spoolfs $_f `aside_file $1 $2`"
 	$SUDO_GFARMFS mkdir -p `dirname $_f` &&
 	$SUDO_GFARMFS cp $3 $_f.tmp$$ &&
 	$SUDO_GFARMFS mv $_f.tmp$$ $_f
@@ -178,10 +185,11 @@ check_unknown_file() {
 	_l=`lostf_name $2 $3`
 	case $1 in
 	differ)	$SUDO_GFARMFS cmp -s $_a $differ ||
-			fail "$1: $_a does not have the content"
-		lostfs="$lostfs $_l";;
+			fail "$1: $_a does not have the content";;
 	*)	$SUDO_GFARMFS test ! -e $_a || fail "$1: $_a is not removed";;
 	esac
+	# the entry is removed even if it is not expected
+	lostfs="$lostfs $_l"
 }
 
 # after a restart of the gfsd

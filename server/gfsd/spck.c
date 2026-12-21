@@ -191,9 +191,11 @@ spool_check_replica_lost(gfarm_ino_t inum, gfarm_uint64_t gen)
  * switch (op)
  * case 0: rename
  * case 1: copy
+ * case 2: rename a file in the top directory, or copy it if it cannot be
+ *	renamed.  `*renamedp' tells which.
  */
 static gfarm_error_t move_or_copy_to_lost_found(int, const char *, int,
-	struct stat *, gfarm_ino_t, gfarm_uint64_t, const char *);
+	struct stat *, gfarm_ino_t, gfarm_uint64_t, int *, const char *);
 
 /*
  * the destination of a file which is moved to /lost+found may be also
@@ -273,7 +275,7 @@ lost_found_displaced_register(struct lost_found_displaced *d,
 
 static gfarm_error_t
 move_or_copy_to_lost_found(int op, const char *file, int fd, struct stat *stp,
-	gfarm_ino_t inum, gfarm_uint64_t gen, const char *diag)
+	gfarm_ino_t inum, gfarm_uint64_t gen, int *renamedp, const char *diag)
 {
 	gfarm_error_t e;
 	int save_errno, resent;
@@ -363,8 +365,10 @@ move_or_copy_to_lost_found(int op, const char *file, int fd, struct stat *stp,
 		    == GFARM_ERR_NO_ERROR) {
 			unknown_file_move_in_other_roots(newpath,
 			    inum_new, gen_new, diag);
-			if (rename(file, newpath) == 0)
+			if (rename(file, newpath) == 0) {
+				*renamedp = 1;
 				break;
+			}
 		}
 		free(newpath);
 		newpath = NULL;
@@ -464,7 +468,7 @@ move_file_to_lost_found(const char *file, struct stat *stp,
 	}
 
 	e = move_or_copy_to_lost_found(0, file, -1, stp, inum_old, gen_old,
-		diag);
+		NULL, diag);
 	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_error(GFARM_MSG_1003526,
 		    "%s cannot be moved to /lost+found/%016llX%016llX-%s: %s",
@@ -535,7 +539,8 @@ register_to_lost_found(int op, int fd, gfarm_ino_t inum, gfarm_uint64_t gen)
 		    (unsigned long long)inum, (unsigned long long)gen);
 		return (gfarm_errno_to_error(save_errno));
 	}
-	return (move_or_copy_to_lost_found(op, NULL, fd, &sb, inum, gen, diag));
+	return (move_or_copy_to_lost_found(op, NULL, fd, &sb, inum, gen, NULL,
+	    diag));
 }
 
 /*
@@ -550,7 +555,7 @@ register_aside_to_lost_found(const char *aside, int fd, gfarm_ino_t inum,
 {
 	gfarm_error_t e;
 	struct stat sb;
-	int save_errno;
+	int save_errno, renamed = 0;
 
 	if (fstat(fd, &sb) == -1) {
 		save_errno = errno;
@@ -560,11 +565,14 @@ register_aside_to_lost_found(const char *aside, int fd, gfarm_ino_t inum,
 		return (gfarm_errno_to_error(save_errno));
 	}
 	e = move_or_copy_to_lost_found(aside != NULL ? 2 : 1, aside, fd,
-	    &sb, inum, gen, diag);
+	    &sb, inum, gen, &renamed, diag);
 	if (e != GFARM_ERR_NO_ERROR)
 		return (e);
-	/* it remains, if it was not renamed but copied */
-	if (aside != NULL && unlink(aside) == -1 && errno != ENOENT)
+	/*
+	 * it remains, if it was not renamed but copied.  if it was renamed,
+	 * another process may use the name now.
+	 */
+	if (aside != NULL && !renamed && unlink(aside) == -1)
 		gflog_error_errno(GFARM_MSG_UNFIXED, "%s: unlink(%s)",
 		    diag, aside);
 	return (GFARM_ERR_NO_ERROR);

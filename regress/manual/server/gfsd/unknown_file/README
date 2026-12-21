@@ -16,7 +16,8 @@ close_write.sh	a file is updated on this host, and the pathname of the new
 
 replica_add.sh and replica_update.sh test three files in the spool:
 - the same content as the replica: it is used as the replica if gfmd tells
-  the checksum, otherwise it is removed after the replication
+  the checksum ("digest" in gfmd.conf), otherwise it is removed after
+  the replication
 - the same content as the first part of the replica (a replication which
   was interrupted): it is removed
 - another content: it is moved to the top directory of the spool, and
@@ -41,4 +42,5 @@ How to run:
 	$ sh $srcdir/regress/manual/server/gfsd/unknown_file/replica_add.sh
 	$ sh $srcdir/regress/manual/server/gfsd/unknown_file/replica_update.sh
 	$ sh $srcdir/regress/manual/server/gfsd/unknown_file/close_write.sh
-   the exit status is 0 if the test passes
+   the exit status is 0 if the test passes.  the files which a test put
+   in the spool are removed at the end, even if the test fails

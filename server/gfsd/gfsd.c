@@ -1773,6 +1773,11 @@ confirm_local_path(gfarm_ino_t inum, gfarm_uint64_t gen, const char *diag)
  * returns the new pathname which should be free(3)ed, or NULL.
  * the caller logs the move.
  * "-<number>" is appended to the name, if a file of the name is there.
+ *
+ * the name is claimed by creating an empty file exclusively, and the file
+ * is renamed to it: another gfsd process may move a file of the same name
+ * at the same time.  an empty file which remains, e.g. if gfsd is killed
+ * in the meantime, is removed by the spool_check.
  */
 #define LOCAL_LOST_FOUND_SUFFIX_MAX	99
 #define LOCAL_LOST_FOUND_SUFFIX_SIZE	4	/* "-99" */
@@ -1781,9 +1786,8 @@ char *
 move_to_local_lost_found(char *path, const char *diag)
 {
 	char *p, *pp, *root = NULL;
-	int i;
+	int i, fd;
 	size_t len = strlen(path);
-	struct stat st;
 
 	for (i = 0; i < gfarm_spool_root_num; ++i) {
 		root = gfarm_spool_root[i];
@@ -1809,7 +1813,14 @@ move_to_local_lost_found(char *path, const char *diag)
 			*pp = '_';
 	}
 	/* do not overwrite a file which was moved before */
-	for (i = 0; lstat(p, &st) == 0; ) {
+	for (i = 0; (fd = open(p, O_WRONLY|O_CREAT|O_EXCL, 0600)) == -1; ) {
+		if (errno != EEXIST) {
+			gflog_error_errno(GFARM_MSG_UNFIXED,
+			    "%s: %s cannot be moved: open(%s), move "
+			    "inconsistent file manually", diag, path, p);
+			free(p);
+			return (NULL);
+		}
 		if (++i > LOCAL_LOST_FOUND_SUFFIX_MAX) {
 			p[len] = '\0';
 			gflog_error(GFARM_MSG_UNFIXED,
@@ -1822,10 +1833,14 @@ move_to_local_lost_found(char *path, const char *diag)
 		}
 		snprintf(p + len, LOCAL_LOST_FOUND_SUFFIX_SIZE, "-%d", i);
 	}
+	close(fd);
 	if (rename(path, p) == -1) {
 		gflog_error(GFARM_MSG_1004495,
 		    "%s: rename(%s, %s) failed, move inconsistent file "
 		    "manually: %s", diag, path, p, strerror(errno));
+		if (unlink(p) == -1)
+			gflog_error_errno(GFARM_MSG_UNFIXED, "%s: unlink(%s)",
+			    diag, p);
 		free(p);
 		return (NULL);
 	}
@@ -3964,8 +3979,8 @@ update_file_entry_for_close(struct gfp_xdr *client,
  *
  * another process may use the pathname at the same time, e.g. as the
  * destination of a file moved to /lost+found, which may displace this
- * file.  so the file is moved aside first, and removed only if it is the
- * file which was copied, and gfmd does not know it.  otherwise it is
+ * file.  so, if gfmd does not know it, it is moved aside first, and
+ * removed only if it is the file which was copied.  otherwise it is
  * moved back.
  */
 static void
@@ -3985,14 +4000,23 @@ lost_found_copied_remove(struct file_entry *fe, int fd)
 			break;
 		gfsd_local_path(fe->ino, gen, diag, &path);
 		if (lstat(path, &st) == -1 || st.st_dev != fd_st.st_dev ||
-		    st.st_ino != fd_st.st_ino ||
-		    (aside = move_to_local_lost_found(path, diag)) == NULL) {
+		    st.st_ino != fd_st.st_ino) {
 			free(path);
 			continue;
 		}
+		/*
+		 * ask gfmd before the move: a replica which gfmd knows may
+		 * be opened by another process, and must stay there.
+		 * one which gfmd does not know cannot be opened.
+		 */
+		if (replica_is_known_to_gfmd(fe->ino, gen) != 0 ||
+		    (aside = move_to_local_lost_found(path, diag)) == NULL) {
+			free(path);
+			return;
+		}
+		/* another process may have put another file there */
 		remove = lstat(aside, &st) == 0 &&
-		    st.st_dev == fd_st.st_dev && st.st_ino == fd_st.st_ino &&
-		    replica_is_known_to_gfmd(fe->ino, gen) == 0;
+		    st.st_dev == fd_st.st_dev && st.st_ino == fd_st.st_ino;
 		if (!remove) {
 			/* not to replace a file created there meanwhile */
 			if (link(aside, path) == -1)

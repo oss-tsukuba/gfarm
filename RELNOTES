@@ -75,10 +75,10 @@ Bug fix
   replication by gfrep to the host failed with "no space" after the
   flag was cleared.  It is told at once [#1425]
 * gfsd - a file in the spool which gfmd does not know, i.e. a file
-  whose metadata was lost at a failover of gfmd, is taken over by
-  a new file which uses the same inode number, or overwritten by
+  whose metadata was lost at a failover of gfmd, was taken over by
+  a new file which used the same inode number, or was overwritten by
   the close of the new file, by a replication, or by a file moved
-  to /lost+found.  It is moved to /lost+found with a warning
+  to /lost+found.  It is now moved to /lost+found with a warning
   "a file which gfmd does not know was in the spool".  When that is
   not possible at that time, e.g. before a replication, it is moved to
   the top directory of the spool, and registered to /lost+found by the
@@ -92,6 +92,12 @@ Bug fix
   because gfmd refused its close is removed from the spool, if gfmd
   does not know it; it remained, and the spool_check failed to
   register it at every start of gfsd, because the name was in use
+  [#1419]
+* gfsd - when the name of a spool root begins with the name of another
+  spool root, e.g. /var/gfarm-spool2 and /var/gfarm-spool, an
+  inconsistent file in the former was moved out of the spool roots,
+  e.g. to /var, or was not moved when that was another file system,
+  instead of being moved to the top directory of its spool root
   [#1419]
 
 Release note for Gfarm 2.8.13
