@@ -142,6 +142,10 @@ gftool/gfprep/gfprep_m.sh
 gftool/gfprep/gfprep_m_exist.sh
 gftool/gfprep/gfprep_m_exist2.sh
 gftool/gfprep/gfprep_N.sh
+
+# gftool/gfrep
+gftool/gfrep/gfrep-N-dst.sh
+
 gftool/gfptar/flake8.sh
 gftool/gfptar/gfptar.sh
 gftool/gfrmdir/rmdir.sh
@@ -212,10 +216,10 @@ server/gfmd/readonly/gfhost-readonly.sh
 server/gfmd/readonly/readonly-gfreg.sh
 server/gfmd/readonly/readonly-gfrm.sh
 server/gfmd/readonly/readonly-gfdf-R.sh
-server/gfmd/readonly/readonly-gfrep.sh  # may take a long time
+server/gfmd/readonly/readonly-gfrep.sh
 server/gfmd/readonly/readonly-gfprep.sh
 server/gfmd/readonly/readonly-gfrep-ro-before-rep.sh
-server/gfmd/readonly/readonly-gfprep-ro-before-rep.sh  # may take a long time
+server/gfmd/readonly/readonly-gfprep-ro-before-rep.sh
 server/gfmd/readonly/readonly-gfpcopy-domain-retry.sh
 server/gfmd/readonly/replication_at_write_open.sh
 server/gfmd/db_journal/db_journal_open.sh

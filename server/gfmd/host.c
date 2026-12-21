@@ -105,6 +105,8 @@ struct host {
 #endif
 
 	int status_reply_waiting;
+	gfarm_time_t status_request_time; /* valid if status_reply_waiting */
+	int status_request_again; /* request the status again at the reply */
 	gfarm_int32_t report_flags; /* exclude GFM_PROTO_SCHED_FLAG_READONLY */
 	int is_readonly;	/* in-memory only */
 	struct host_status status;
@@ -1159,51 +1161,91 @@ host_put_peer_for_replication(struct host *h, struct peer *peer)
 }
 
 /*
+ * the status callout is invoked: decide what to do, and schedule the
+ * next callout.  these are done at once, since host_status_update() and
+ * host_status_request_now() may run at the same time.
+ *
+ * returns 0, if the status should be requested now.  the reply is
+ *	awaited from now on, and the next callout is the next heartbeat.
+ * returns 1, if the reply of the previous request is still awaited.
+ *	this is not a heartbeat but another job, e.g. by
+ *	host_status_request_now(), or of the previous connection.
+ *	nothing should be done now: the status will be requested again
+ *	at the reply, and the next callout is at the time when the
+ *	previous request expires.
+ * returns -1, if the gfsd does not reply to the previous request for
+ *	the heartbeat interval, i.e. it should be disconnected.
+ *
  * PREREQUISITE: nothing
- * LOCKS: abstract_host::mutex
- * SLEEPS: no
- */
-void
-host_status_reply_waiting_set(struct host *host)
-{
-	static const char diag[] = "host_status_reply_waiting_set";
-
-	abstract_host_mutex_lock(&host->ah, diag);
-	host->status_reply_waiting = 1;
-	abstract_host_mutex_unlock(&host->ah, diag);
-}
-
-/*
- * PREREQUISITE: nothing
- * LOCKS: abstract_host::mutex
- * SLEEPS: no
- */
-void
-host_status_reply_waiting_reset(struct host *host)
-{
-	static const char diag[] = "host_status_reply_waiting_reset";
-
-	abstract_host_mutex_lock(&host->ah, diag);
-	host->status_reply_waiting = 0;
-	abstract_host_mutex_unlock(&host->ah, diag);
-}
-
-/*
- * PREREQUISITE: nothing
- * LOCKS: abstract_host::mutex
+ * LOCKS: abstract_host::mutex -> callout_module.mutex
  * SLEEPS: no
  */
 int
-host_status_reply_is_waiting(struct host *host)
+host_status_request_start(struct host *host)
 {
-	int waiting;
-	static const char diag[] = "host_status_reply_is_waiting";
+	gfarm_time_t age, now = time(NULL);
+	int rv = 0, next = gfarm_metadb_heartbeat_interval;
+	static const char diag[] = "host_status_request_start";
 
 	abstract_host_mutex_lock(&host->ah, diag);
-	waiting = host->status_reply_waiting;
+	if (host->status_reply_waiting) {
+		age = now - host->status_request_time;
+		if (age < 0) { /* the clock was set back */
+			host->status_request_time = now;
+			age = 0;
+		}
+		if (age < gfarm_metadb_heartbeat_interval) {
+			next = gfarm_metadb_heartbeat_interval - age;
+			host->status_request_again = 1;
+			rv = 1;
+		} else {
+			rv = -1;
+		}
+	} else {
+		host->status_reply_waiting = 1;
+		host->status_request_time = now;
+	}
+	/*
+	 * the callout is stopped while the host is down, see
+	 * host_unset_peer().
+	 *
+	 * if the status is requested, schedule here instead of the end of
+	 * gfs_client_status_result(), because
+	 * gfs_client_send_request_notimeout() may block, and we should
+	 * detect it at next call of gfs_client_status_request().
+	 */
+	if (rv >= 0 && host_is_up_unlocked(host))
+		callout_schedule(host->status_callout, next * 1000000);
 	abstract_host_mutex_unlock(&host->ah, diag);
+	return (rv);
+}
 
-	return (waiting);
+/*
+ * request the status of the host now, instead of at the next heartbeat,
+ * to tell the gfsd host_info_flags which were changed, see
+ * GFS_PROTO_STATUS2.
+ *
+ * PREREQUISITE: nothing
+ * LOCKS: abstract_host::mutex -> callout_module.mutex
+ * SLEEPS: no
+ */
+void
+host_status_request_now(struct host *host)
+{
+	static const char diag[] = "host_status_request_now";
+
+	abstract_host_mutex_lock(&host->ah, diag);
+	/*
+	 * the callout is stopped while the host is down, see
+	 * host_unset_peer().  the status is requested when it is connected.
+	 */
+	if (host_is_up_unlocked(host)) {
+		if (host->status_reply_waiting)
+			host->status_request_again = 1;
+		else
+			callout_schedule(host->status_callout, 0);
+	}
+	abstract_host_mutex_unlock(&host->ah, diag);
 }
 
 /*
@@ -1280,7 +1322,8 @@ host_status_get(struct host *host, struct host_status *status,
 
 /*
  * PREREQUISITE: nothing
- * LOCKS: abstract_host::mutex, total_disk_mutex, replica_check_mutex
+ * LOCKS: abstract_host::mutex -> callout_module.mutex,
+ *	total_disk_mutex, replica_check_mutex
  * SLEEPS: no
  */
 void
@@ -1294,6 +1337,12 @@ host_status_update(struct host *host, struct host_status *status)
 	abstract_host_mutex_lock(&host->ah, diag);
 
 	host->status_reply_waiting = 0;
+	if (host->status_request_again) {
+		/* see host_status_request_now() */
+		host->status_request_again = 0;
+		if (host_is_up_unlocked(host))
+			callout_schedule(host->status_callout, 0);
+	}
 
 	if (host->report_flags & GFM_PROTO_SCHED_FLAG_LOADAVG_AVAIL) {
 		saved_used = host->status.disk_used;
@@ -1394,6 +1443,7 @@ host_set_peer_locked(struct abstract_host *ah, struct peer *p)
 	h->back_channel_callback_closure = NULL;
 #endif
 	h->status_reply_waiting = 0;
+	h->status_request_again = 0;
 }
 
 /*
@@ -1545,6 +1595,7 @@ host_new(struct gfarm_host_info *hi, struct callout *callout)
 	h->back_channel_callback_closure = NULL;
 #endif
 	h->status_reply_waiting = 0;
+	h->status_request_again = 0;
 	h->report_flags = 0;
 	h->is_readonly = gfarm_host_info_is_readonly(hi);
 	h->status.loadavg_1min =
@@ -2334,7 +2385,8 @@ host_fsngroup_modify(struct host *h, const char *fsngroupname,
 
 /*
  * PREREQUISITE: nothing
- * LOCKS: giant_lock -> (abstract_host::mutex, config_var_mutex, dbq.mutex,
+ * LOCKS: giant_lock -> (abstract_host::mutex -> callout_module.mutex,
+ *	config_var_mutex, dbq.mutex,
  *	dead_file_copy_scan.mutex, removal_pendingq.mutex -> dfc->mutex)
  * SLEEPS: yes (giant_lock, dbq.mutex, network I/O)
  */
@@ -2397,6 +2449,15 @@ gfm_server_host_info_modify(struct peer *peer, int from_client, int skip)
 
 		host_modify(h, &hi);
 		free(hi.hostname);
+
+		/*
+		 * tell the gfsd the change at once, instead of at the next
+		 * heartbeat.  a gfsd which does not support
+		 * GFS_PROTO_STATUS2 is not told the flags.
+		 */
+		if (is_readonly_old != host_is_readonly(h) &&
+		    host_supports_status2_protocols(h))
+			host_status_request_now(h);
 
 		is_file_removable = host_is_file_removable(h);
 		if (is_readonly_old) {

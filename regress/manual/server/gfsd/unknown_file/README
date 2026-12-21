@@ -1,0 +1,46 @@
+Tests of a file in the spool which gfmd does not know (#1419)
+
+Such a file remains if an update of the metadata is lost at a failover of
+gfmd, and its inode number and generation are used again.  These tests
+put a file at the pathname of the spool before gfsd uses it.
+
+replica_add.sh	a replica is created by gfrep at the pathname
+		(GFS_PROTO_REPLICA_ADD_FROM)
+replica_update.sh
+		a file is updated on another host, and gfmd requests
+		the replication of the new generation to this host
+		(GFS_PROTO_REPLICATION_CKSUM_REQUEST or
+		GFS_PROTO_REPLICATION_REQUEST)
+close_write.sh	a file is updated on this host, and the pathname of the new
+		generation is in use at the close
+
+replica_add.sh and replica_update.sh test three files in the spool:
+- the same content as the replica: it is used as the replica if gfmd tells
+  the checksum ("digest" in gfmd.conf), otherwise it is removed after
+  the replication
+- the same content as the first part of the replica (a replication which
+  was interrupted): it is removed
+- another content: it is moved to the top directory of the spool, and
+  is registered to /lost+found when the gfsd is restarted
+
+Requirements:
+- two or more file system nodes
+- run on a file system node, by a user who is a member of the gfarmroot
+  group, and can use sudo to become root and _gfarmfs on that node
+  (USE_SUDO=false, if the user can access the spool directory and
+  restart the gfsd without sudo)
+- "spool_check_level lost_found" (default)
+- replica_add.sh and replica_update.sh restart the gfsd
+
+How to run:
+1. copy example-config.sh to config.sh in this directory, and edit it
+	GFSD_HOST_NAME		the name of this file system node in gfhost
+	GFSD_RESTART_COMMAND	the command to restart the gfsd
+	GFSD_SPOOL_DIR		the spool directory
+	USE_SUDO		true or false
+2. change the directory to regress of the build directory, and
+	$ sh $srcdir/regress/manual/server/gfsd/unknown_file/replica_add.sh
+	$ sh $srcdir/regress/manual/server/gfsd/unknown_file/replica_update.sh
+	$ sh $srcdir/regress/manual/server/gfsd/unknown_file/close_write.sh
+   the exit status is 0 if the test passes.  the files which a test put
+   in the spool are removed at the end, even if the test fails

@@ -33,6 +33,11 @@ Update note
   instead of 0.8 msec.  A creation of a file, an open for reading, and
   an open for writing which is closed without any I/O are not affected
 
+Documentation
+* KNOWN_PROBLEMS - the failure of the sharedsecret and tls_sharedsecret
+  authentication with some combinations of NFS server and client was
+  confirmed to be fixed in Gfarm 2.8.13 [#1299]
+
 Updated feature
 * gfsd, libgfarm - the close of a written file in read_only mode of
   gfmd does not wait until the read_only mode is disabled.  The client
@@ -95,6 +100,42 @@ Bug fix
   unless ncopy is specified.  The replication worker of gfsd, which is
   introduced in Gfarm 2.8.11, reconnects to the source gfsd and tries
   again [#1417]
+* gfrep - "no space" is reported when every destination host already
+  has a replica, e.g. when the number of the destination hosts is less
+  than the number of replicas specified by -N.  "no filesystem node"
+  is reported instead, and "no space" only when a destination host
+  does not have enough space [#1423]
+* gfmd - a change of the read-only flag of a file system node by
+  gfhost -m -f was told to gfsd on the host at the next heartbeat,
+  i.e. up to metadb_server_heartbeat_interval (180 seconds by default)
+  later.  Until then gfsd reported its previous state, e.g. a
+  replication by gfrep to the host failed with "no space" after the
+  flag was cleared.  It is told at once [#1425]
+* gfsd - a file in the spool which gfmd does not know, i.e. a file
+  whose metadata was lost at a failover of gfmd, was taken over by
+  a new file which used the same inode number, or was overwritten by
+  the close of the new file, by a replication, or by a file moved
+  to /lost+found.  It is now moved to /lost+found with a warning
+  "a file which gfmd does not know was in the spool".  When that is
+  not possible at that time, e.g. before a replication, it is moved to
+  the top directory of the spool, and registered to /lost+found by the
+  spool_check at the next start of gfsd.  A file at the destination
+  of a replication is used as the replica without receiving it, if it
+  has the same size and the same checksum as the file, or is removed
+  after the replication, if it has the same content as the replica
+  which is received or as the first part of it, i.e. it is the
+  replica of a replication which was not recorded or was interrupted
+  because of a failover.  A file which is copied to /lost+found
+  because gfmd refused its close is removed from the spool, if gfmd
+  does not know it; it remained, and the spool_check failed to
+  register it at every start of gfsd, because the name was in use
+  [#1419]
+* gfsd - when the name of a spool root begins with the name of another
+  spool root which is specified before it, e.g. /var/gfarm-spool2
+  after /var/gfarm-spool, an inconsistent file in the former was moved
+  out of the spool roots, e.g. to /var, or was not moved when that was
+  another file system, instead of being moved to the top directory of
+  its spool root [#1419]
 
 Release note for Gfarm 2.8.13
 =============================

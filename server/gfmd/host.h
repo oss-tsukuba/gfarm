@@ -27,7 +27,6 @@ struct host *host_lookup_including_invalid(const char *hostname);
 struct host *host_lookup_at_loading(const char *);
 struct host *host_addr_lookup(const char *, struct sockaddr *);
 
-int host_status_callout_retry(struct host *);
 void host_disconnect_request(struct host *, struct peer *);
 struct callout *host_status_callout(struct host *);
 /* void host_status_get(struct host *, struct host_status *, int); */
@@ -95,9 +94,8 @@ int host_number();
 
 int host_select_one(int, struct host **, const char *);
 
-void host_status_reply_waiting_set(struct host *);
-void host_status_reply_waiting_reset(struct host *);
-int host_status_reply_is_waiting(struct host *);
+int host_status_request_start(struct host *);
+void host_status_request_now(struct host *);
 void host_status_update(struct host *, struct host_status *);
 
 float host_status_get_disk_usage_percent(struct host *);

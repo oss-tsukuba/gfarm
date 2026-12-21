@@ -431,7 +431,7 @@ static gfarm_error_t
 action(struct action *act, int tnum, int nth, int pi, struct file_info *fi,
 	struct gfrep_arg *arg)
 {
-	int di, max_niter;
+	int di, max_niter, no_space = 0;
 	int ndst = arg->ndst;
 	char **dst = arg->dst;
 	int *dst_port = arg->dst_port;
@@ -449,11 +449,13 @@ action(struct action *act, int tnum, int nth, int pi, struct file_info *fi,
 	 */
 	max_niter = ndst;
 	while (1) {
-		while (fi->surplus_ncopy == 0
-		       && (file_copy_does_exist(fi, dst[di])
-			   || !is_enough_space(fi->pathname,
-				   dst[di], dst_port[di], fi->filesize))
-		       && max_niter > 0) {
+		while (fi->surplus_ncopy == 0 && max_niter > 0) {
+			if (!file_copy_does_exist(fi, dst[di])) {
+				if (is_enough_space(fi->pathname,
+				    dst[di], dst_port[di], fi->filesize))
+					break;
+				no_space = 1;
+			}
 			if (opt_verbose)
 				printf("%02d: warning: the destination may "
 				       "conflict: %s -> %s\n", tnum, dst[di],
@@ -461,8 +463,14 @@ action(struct action *act, int tnum, int nth, int pi, struct file_info *fi,
 			di = (di + 1) % ndst;
 			--max_niter;
 		}
+		/*
+		 * no destination node is left.  do not say "no space",
+		 * if all of them already have a replica, e.g. the number
+		 * of the destination nodes is less than -N.
+		 */
 		if (max_niter == 0)
-			return (GFARM_ERR_NO_SPACE);
+			return (no_space ? GFARM_ERR_NO_SPACE :
+			    GFARM_ERR_NO_FILESYSTEM_NODE);
 
 		if (fi->surplus_ncopy == 0 && opt_verbose) {
 			printf("%02d(%03d): %s --> %s\n",

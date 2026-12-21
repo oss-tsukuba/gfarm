@@ -25,6 +25,16 @@ void gfsd_statfs_all(int, gfarm_int32_t *,
 	int *);
 
 gfarm_error_t register_to_lost_found(int, int, gfarm_ino_t, gfarm_uint64_t);
+int replica_is_known_to_gfmd(gfarm_ino_t, gfarm_uint64_t);
+gfarm_error_t register_aside_to_lost_found(const char *, int,
+	gfarm_ino_t, gfarm_uint64_t, const char *);
+char *move_to_local_lost_found(char *, const char *);
+void unknown_file_move_in_other_roots(const char *, gfarm_ino_t,
+	gfarm_uint64_t, const char *);
+void unknown_file_log_registered(gfarm_ino_t, gfarm_uint64_t, gfarm_off_t,
+	const char *);
+void unknown_file_log_not_registered(gfarm_ino_t, gfarm_uint64_t,
+	gfarm_error_t, const char *, const char *);
 void gfsd_spool_check();
 
 void cleanup(int);
@@ -52,11 +62,14 @@ void fd_event_notified(int, int, const char *, const char *);
 void fd_event_notify(int);
 gfarm_error_t connect_gfm_server(const char *);
 void free_gfm_server(void);
+void gfm_server_reconnected(void);
 pid_t do_fork(enum gfsd_type);
 int open_data(char *, int);
 char *gfsd_make_path(const char *, const char *);
 char *gfsd_skip_spool_root(char *);
 void gfsd_local_path(gfarm_ino_t, gfarm_uint64_t, const char *, char **);
+char *gfsd_local_path_in_root_of(const char *, gfarm_ino_t, gfarm_uint64_t,
+	const char *);
 void gfsd_local_path2(gfarm_ino_t, gfarm_uint64_t, const char *, char **,
 	gfarm_ino_t, gfarm_uint64_t, const char *, char **);
 int gfsd_create_ancestor_dir(char *);

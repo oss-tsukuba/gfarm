@@ -242,8 +242,10 @@ NUM_THREAD_POOLS, NUM_THREADS のコメントにもある。
 
     callout_schedule()/callout_reset() は cond_signal() しているだけなので、
     これらの呼び出しでは依存は起きない。
-    GFS_PROTO_STATUS の callout は、gfs_client_status_request() 自身が
-    送信前に callout_schedule() している。
+    GFS_PROTO_STATUS の callout は、gfs_client_status_request() が
+    送信前に呼ぶ host_status_request_start()、フラグの変更時に呼ぶ
+    host_status_request_now()、応答の受信時に呼ぶ host_status_update()
+    が callout_schedule() している。
 
   ・db_thread()
 
@@ -641,8 +643,11 @@ inode_activity_free_try() が、(2)〜(4) が成り立っていれば activity �
 
 ・ホスト down 対策
   - gfs_client_status_request() で、前回からまだ答がなかった
-    場合、すなわち host_status_reply_is_waiting() が成り立っていた
+    場合、すなわち host_status_request_start() が負の値を返した
     時には、コネクションを切断する。(down 状態となる)
+    ただし、前回の送信から metadb_server_heartbeat_interval が
+    経過していない場合 (read-only フラグの変更による臨時の要求) は、
+    切断せず、残りの時間の後にもう一度呼ばれる。
     GFS_PROTO_STATUS は無期限で送信権を待つため、送信が詰まっている
     場合も、次回の gfs_client_status_request() で切断される。
   - abstract_host_sender_trylock() がタイムアウトした場合、
