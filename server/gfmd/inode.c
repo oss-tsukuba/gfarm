@@ -3849,7 +3849,7 @@ inode_recovered_writers_watcher(void *arg)
 					    "remain, they are not released "
 					    "if the file was closed without "
 					    "a write, since the gfsd is "
-					    "Gfarm 2.8.13 or older.  "
+					    "Gfarm 2.8.13 or older. "
 					    "restart the gfsd to release "
 					    "them, if the file is not "
 					    "being written",

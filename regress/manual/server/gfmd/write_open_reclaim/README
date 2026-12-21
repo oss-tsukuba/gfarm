@@ -24,7 +24,8 @@ notify_skipped.sh
 		channel connects before that: gfmd asks the gfsd to claim
 		the file, and the file can be written on another host 30
 		seconds after the kill.  this needs
-		"failover_notify_delay 5" in gfmd.conf of the master gfmd
+		"failover_notify_delay 5" in gfmd.conf of the gfmd which
+		becomes the master
 read_only.sh	a client keeps a file open for writing on this host without
 		writing it, the master gfmd is restarted or failed over and
 		is set to read_only mode, and then the client closes the

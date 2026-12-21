@@ -4,8 +4,8 @@
 # the failover to this host, since the back channel connects to gfmd
 # before that.  gfmd asks the gfsd to claim the file instead.
 #
-# NOTE: this needs "failover_notify_delay 5" in gfmd.conf of the master
-# gfmd, otherwise this passes without testing that.
+# NOTE: this needs "failover_notify_delay 5" in gfmd.conf of the gfmd
+# which becomes the master, otherwise this passes without testing that.
 # this takes about 50 seconds.
 
 . `dirname $0`/common.sh

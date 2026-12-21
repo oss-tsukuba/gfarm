@@ -630,24 +630,38 @@ gfs_client_write_open_claim_request_free(void *p, void *arg)
  * writing, see gfm_server_switch_back_channel_common()
  *
  * PREREQUISITE: nothing
- * LOCKS: the locks of gfs_client_send_request_notimeout()
- * SLEEPS: yes (abstract_host_sender_trylock() and network I/O)
+ * LOCKS: abstract_host::mutex -> peer_closing_queue.mutex,
+ *	peer_closing_queue.mutex,
+ *	and the locks of gfs_client_send_request_notimeout()
+ * SLEEPS: yes (abstract_host_sender_trylock() without timeout,
+ *	and network I/O)
  */
 static void *
 gfs_client_write_open_claim_request(void *arg)
 {
 	struct host *host = arg;
+	struct peer *peer = host_get_peer(host); /* increment refcount */
 	gfarm_error_t e;
 	static const char diag[] = "GFS_PROTO_WRITE_OPEN_CLAIM_REQUEST";
 
-	e = gfs_client_send_request_notimeout(host, NULL, diag,
-	    gfs_client_write_open_claim_request_result,
-	    gfs_client_write_open_claim_request_free, host,
-	    GFM_CLIENT_CHANNEL_TIMEOUT_INFINITY,
-	    GFS_PROTO_WRITE_OPEN_CLAIM_REQUEST, "");
-	if (e != GFARM_ERR_NO_ERROR) /* the request is sent again, see above */
-		gflog_info(GFARM_MSG_UNFIXED, "%s(host=%s): %s",
-		    diag, host_name(host), gfarm_error_string(e));
+	if (peer == NULL)
+		return (NULL); /* the request is sent again, see above */
+	/*
+	 * the gfsd may be replaced by an older one, which does not know
+	 * the request.  the version is that of `peer', since the request
+	 * is not sent, if `peer' is not the connection of the host.
+	 */
+	if (host_supports_write_open_claim(host)) {
+		e = gfs_client_send_request_notimeout(host, peer, diag,
+		    gfs_client_write_open_claim_request_result,
+		    gfs_client_write_open_claim_request_free, host,
+		    GFM_CLIENT_CHANNEL_TIMEOUT_INFINITY,
+		    GFS_PROTO_WRITE_OPEN_CLAIM_REQUEST, "");
+		if (e != GFARM_ERR_NO_ERROR) /* sent again, see above */
+			gflog_info(GFARM_MSG_UNFIXED, "%s(host=%s): %s",
+			    diag, host_name(host), gfarm_error_string(e));
+	}
+	host_put_peer(host, peer); /* decrement refcount */
 
 	/* this return value won't be used, because this thread is detached */
 	return (NULL);
@@ -1261,8 +1275,9 @@ gfm_server_switch_back_channel_common(struct peer *peer, int from_client,
 		claim_request = host_supports_write_open_claim(host) &&
 		    inode_recovered_writers_unclaimed_on(host);
 		giant_unlock();
+		/* this pool allows to wait to send without timeout */
 		if (claim_request)
-			thrpool_add_job(back_channel_send_thread_pool,
+			thrpool_add_job(proto_status_send_thread_pool,
 			    gfs_client_write_open_claim_request, host);
 
 		callout_setfunc(host_status_callout(host),

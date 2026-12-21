@@ -652,11 +652,29 @@ fd_event_notify(int event_fd)
 		abort(); /* cannot call assert() from a signal handler */
 }
 
+/*
+ * read a byte of failover_notify_recv_fd, and take the flags of the
+ * signals which it tells.  a flag is cleared only if it is set:
+ * otherwise a signal between the check and the clear would be lost,
+ * since the handler sets the flag before it writes the byte.
+ * if neither is set, the signal was handled with the previous byte.
+ */
 static void
-failover_notified(int do_logging, const char *diag)
+failover_notified(int do_logging, const char *diag,
+	int *failoverp, int *claimp)
 {
+	int failover, claim;
+
 	fd_event_notified(failover_notify_recv_fd,
 	    do_logging, "failover", diag);
+	if ((failover = failover_signaled) != 0)
+		failover_signaled = 0;
+	if ((claim = claim_signaled) != 0)
+		claim_signaled = 0;
+	if (failoverp != NULL)
+		*failoverp = failover;
+	if (claimp != NULL)
+		*claimp = claim;
 }
 
 /*
@@ -679,7 +697,6 @@ failover_notify_drain(const char *diag)
 	if (!USING_PIPE_FOR_FAILOVER_SIGNAL(my_type) ||
 	    failover_notify_recv_fd == -1)
 		return;
-	failover_signaled = claim_signaled = 0;
 #ifndef HAVE_POLL
 	if (failover_notify_recv_fd >= FD_SETSIZE)
 		fatal(GFARM_MSG_1005870,
@@ -701,7 +718,7 @@ failover_notify_drain(const char *diag)
 			continue;
 		if (rv <= 0)
 			break;
-		failover_notified(debug_mode, diag);
+		failover_notified(debug_mode, diag, NULL, NULL);
 	}
 }
 
@@ -729,8 +746,8 @@ sleep_or_wait_failover_recv_fd(int seconds)
 	rv = sleep_or_wait_fds(seconds, failover_notify_recv_fd + 1, &fds,
 	    diag);
 #endif /* !HAVE_POLL */
-	if (rv == 0)
-		failover_notified(debug_mode, diag);
+	if (rv == 0) /* this is connecting to gfmd, which handles it */
+		failover_notified(debug_mode, diag, NULL, NULL);
 	return (rv);
 }
 
@@ -1634,7 +1651,7 @@ struct file_entry {
 #define FILE_FLAG_DIGEST_ERROR	0x100
 #define FILE_FLAG_CLOSE_DELAYED	0x200	/* see close_delayed_add() */
 #define FILE_FLAG_CKSUM_SET_REFUSED 0x400 /* see close_sends_cksum() */
-#define FILE_FLAG_CLOSE_DONE	0x800	/* see file_table_claim_write_open() */
+#define FILE_FLAG_CLOSE_DONE	0x800	/* see file_entry_is_write_open() */
 	/*
 	 * if (md_type_name != NULL)
 	 *	md_ctx was initialized, and EVP_DigestFinal() has to be called,
@@ -2782,6 +2799,22 @@ file_table_for_each(void (*callback)(struct gfp_xdr *, void *, gfarm_int32_t),
 }
 
 /*
+ * a descriptor which is open for writing, and whose close gfmd has not
+ * handled yet
+ *
+ * FILE_FLAG_CLOSE_DONE: gfmd handled the close, and this is a reconnection
+ * after that, e.g. to register the file to /lost+found.  a claim of it
+ * would not be released.
+ */
+static int
+file_entry_is_write_open(struct file_entry *fe)
+{
+	return (fe->local_fd != -1 &&
+	    (fe->flags & FILE_FLAG_WRITABLE) != 0 &&
+	    (fe->flags & FILE_FLAG_CLOSE_DONE) == 0);
+}
+
+/*
  * tell the new gfmd the files which this process is still opening for
  * writing.  the gfmd knows that there are writers on this host by its
  * record, but does not know which process they belong to.  by this,
@@ -2801,14 +2834,7 @@ file_table_claim_write_open(const char *diag)
 
 	for (net_fd = 0; net_fd < file_table_size; net_fd++) {
 		fe = &file_table[net_fd];
-		/*
-		 * FILE_FLAG_CLOSE_DONE: gfmd handled the close, and this
-		 * is a reconnection after that, e.g. to register the file
-		 * to /lost+found.  the claim would not be released.
-		 */
-		if (fe->local_fd == -1 ||
-		    (fe->flags & FILE_FLAG_WRITABLE) == 0 ||
-		    (fe->flags & FILE_FLAG_CLOSE_DONE) != 0)
+		if (!file_entry_is_write_open(fe))
 			continue;
 		e = gfm_client_write_open_claim(gfm_server, fe->ino, fe->gen,
 		    (gfarm_int32_t)getpid());
@@ -7698,15 +7724,11 @@ static void
 claim_requested(void)
 {
 	gfarm_int32_t net_fd;
-	struct file_entry *fe;
 
 	if (file_table == NULL)
 		return;
 	for (net_fd = 0; net_fd < file_table_size; net_fd++) {
-		fe = &file_table[net_fd];
-		if (fe->local_fd != -1 &&
-		    (fe->flags & FILE_FLAG_WRITABLE) != 0 &&
-		    (fe->flags & FILE_FLAG_CLOSE_DONE) == 0)
+		if (file_entry_is_write_open(&file_table[net_fd]))
 			break;
 	}
 	if (net_fd >= file_table_size || gfm_server_is_alive())
@@ -7720,12 +7742,7 @@ failover_pipe_notified(const char *diag)
 {
 	int failover, claim;
 
-	failover_notified(debug_mode, diag);
-	/* the flag is set before the pipe is written */
-	if ((failover = failover_signaled) != 0)
-		failover_signaled = 0;
-	if ((claim = claim_signaled) != 0)
-		claim_signaled = 0;
+	failover_notified(debug_mode, diag, &failover, &claim);
 	if (failover)
 		reconnect_gfm_server_for_failover("failover signal");
 	else if (claim)
@@ -7931,14 +7948,8 @@ server(int client_fd, char *client_name, struct sockaddr *client_addr)
 			exit(1);
 		}
 		if (gfm_client_is_connection_error(
-		    gfp_xdr_flush(gfm_client_connection_conn(gfm_server)))) {
-			free_gfm_server();
-			if ((e = connect_gfm_server(client_name))
-			    != GFARM_ERR_NO_ERROR)
-				fatal(GFARM_MSG_UNFIXED,
-				    "%s: cannot connect to gfmd: %s, die",
-				    client_name, gfarm_error_string(e));
-		}
+		    gfp_xdr_flush(gfm_client_connection_conn(gfm_server))))
+			reconnect_gfm_server_for_failover("gfmd connection");
 		last_request = request;
 	}
 }
@@ -8647,7 +8658,7 @@ watch_fds(struct gfp_xdr *conn, gfp_xdr_async_peer_t async)
 		if (fds[1].revents != 0) { /* check failover_notify_recv_fd */
 			gflog_info(GFARM_MSG_1004182,
 			    "back channel: failover notified");
-			failover_notified(1, "back channel gfsd");
+			failover_notified(1, "back channel gfsd", NULL, NULL);
 			return (0); /* reconnect gfmd */
 		}
 		if (fds[0].revents != 0) /* check gfmd_fd */
@@ -8739,7 +8750,7 @@ watch_fds(struct gfp_xdr *conn, gfp_xdr_async_peer_t async)
 		if (FD_ISSET(failover_notify_recv_fd, &fds)) {
 			gflog_info(GFARM_MSG_1004183,
 			    "back channel: failover notified");
-			failover_notified(1, "back channel gfsd");
+			failover_notified(1, "back channel gfsd", NULL, NULL);
 			return (0); /* reconnect gfmd */
 		}
 		if (FD_ISSET(gfp_xdr_fd(conn), &fds))
