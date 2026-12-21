@@ -72,7 +72,7 @@ clean_all() {
 	[ -n "$gfsd_pid" ] && $SUDO kill -CONT $gfsd_pid 2>/dev/null
 	[ -n "$writer_pid" ] && kill -KILL $writer_pid 2>/dev/null
 	exec 3>&-
-	rm -f $old $other $fifo $localtmp.tmp
+	rm -f $old $other $fifo $localtmp.tmp $localtmp.expected
 	for _f in `lostf_list`; do gfrm -f $LOSTF_DIR/$_f; done
 	gfrm -rf $gftmp
 }

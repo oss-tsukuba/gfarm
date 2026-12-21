@@ -27,6 +27,7 @@ SUBDIRS=	\
 	lib/libgfarm/gfarm/gfm_inode_or_name_op_test \
 	server/gfmd/db_journal \
 	manual/lib/libgfarm/gfarm/gfs_pio_failover \
+	manual/server/gfmd/write_open_reclaim/write_twice \
 	manual/server/gfsd/fo_notify_test
 
 production_test: all
