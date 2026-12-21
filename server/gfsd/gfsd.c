@@ -101,6 +101,8 @@
 #define COMPAT_OLD_GFS_PROTOCOL
 
 #define FAILOVER_SIGNAL	SIGUSR1
+/* GFS_PROTO_WRITE_OPEN_CLAIM_REQUEST, only for type_client */
+#define CLAIM_SIGNAL	SIGUSR2
 
 #define LOCAL_SOCKDIR_MODE	0755
 #define LOCAL_SOCKET_MODE	0777
@@ -165,6 +167,8 @@ static volatile sig_atomic_t my_type = type_listener;
 /* available only if USING_PIPE_FOR_FAILOVER_SIGNAL(my_type) */
 static int failover_notify_recv_fd = -1;
 static int failover_notify_send_fd = -1;
+/* which signal is told by failover_notify_send_fd */
+static volatile sig_atomic_t failover_signaled = 0, claim_signaled = 0;
 
 pid_t master_gfsd_pid;
 pid_t back_channel_gfsd_pid = -1;
@@ -600,6 +604,16 @@ failover_handler(int signo)
 {
 	if (!USING_PIPE_FOR_FAILOVER_SIGNAL(my_type))
 		return; /* nothing to do */
+	failover_signaled = 1;
+	fd_event_notify(failover_notify_send_fd);
+}
+
+static void
+claim_handler(int signo)
+{
+	if (my_type != type_client)
+		return; /* nothing to do */
+	claim_signaled = 1;
 	fd_event_notify(failover_notify_send_fd);
 }
 
@@ -665,6 +679,7 @@ failover_notify_drain(const char *diag)
 	if (!USING_PIPE_FOR_FAILOVER_SIGNAL(my_type) ||
 	    failover_notify_recv_fd == -1)
 		return;
+	failover_signaled = claim_signaled = 0;
 #ifndef HAVE_POLL
 	if (failover_notify_recv_fd >= FD_SETSIZE)
 		fatal(GFARM_MSG_1005870,
@@ -1005,11 +1020,14 @@ do_fork(enum gfsd_type new_type)
 	       (my_type == type_write_verify_controller &&
 		new_type == type_write_verify));
 
-	/* block FAILOVER_SIGNAL to prevent race condition */
+	/* block FAILOVER_SIGNAL and CLAIM_SIGNAL to prevent race condition */
 	if (sigemptyset(&new) == -1)
 		fatal(GFARM_MSG_1004108, "sigemptyset(): %s", strerror(errno));
 	if (sigaddset(&new, FAILOVER_SIGNAL) == -1)
 		fatal(GFARM_MSG_1004109, "sigaddset(FAILOVER_SIGNAL): %s",
+		    strerror(errno));
+	if (sigaddset(&new, CLAIM_SIGNAL) == -1)
+		fatal(GFARM_MSG_UNFIXED, "sigaddset(CLAIM_SIGNAL): %s",
 		    strerror(errno));
 	if (sigprocmask(SIG_BLOCK, &new, &old) == -1)
 		fatal(GFARM_MSG_1004110, "sigprocmask: block failover: %s",
@@ -6150,6 +6168,31 @@ gfs_async_server_fhremove(struct gfp_xdr *conn, gfp_xdr_xid_t xid, size_t size)
 	    "fhremove", save_errno, ""));
 }
 
+/*
+ * the master gfmd has recovered the writers on this host, but some of
+ * them are not claimed yet: the processes for the clients may not know
+ * the failover of gfmd, if this back channel connected to the master
+ * before it sent the notification.  ask them to claim the files, see
+ * claim_requested().
+ */
+static gfarm_error_t
+gfs_async_server_write_open_claim_request(struct gfp_xdr *conn,
+	gfp_xdr_xid_t xid, size_t size)
+{
+	gfarm_error_t e;
+	static const char diag[] = "write_open_claim_request";
+
+	e = gfs_async_server_get_request(conn, size, diag, "");
+	if (e != GFARM_ERR_NO_ERROR)
+		return (e);
+	gflog_info(GFARM_MSG_UNFIXED,
+	    "back channel: gfmd asks to claim the files being written");
+	if (kill(0, CLAIM_SIGNAL) == -1)
+		gflog_warning_errno(GFARM_MSG_UNFIXED, "kill(CLAIM_SIGNAL)");
+	return (gfs_async_server_put_reply(conn, xid, diag,
+	    GFARM_ERR_NO_ERROR, ""));
+}
+
 /* a * b / 1024 */
 static gfarm_off_t
 multiply_and_divide_by_1024(gfarm_off_t a, gfarm_off_t b)
@@ -7623,6 +7666,73 @@ wait_2fds(int fd0, int fd1, const char *diag)
 	return (wait_3fds(fd0, fd1, -1, diag));
 }
 
+/*
+ * whether the connection to gfmd is not broken, i.e. it is to the master
+ * gfmd, which knows the files that this process opened by it, and the
+ * claims that this process sent by it
+ */
+static int
+gfm_server_is_alive(void)
+{
+	gfarm_error_t e, e2;
+	/* avoid gcc warning "passing arg 3 from incompatible pointer type" */
+	const char *n = canonical_self_name;
+	struct gfarm_host_info self_info;
+
+	if (gfm_server == NULL)
+		return (0);
+	e = gfm_client_host_info_get_by_names(gfm_server,
+	    1, &n, &e2, &self_info);
+	if (e == GFARM_ERR_NO_ERROR && e2 == GFARM_ERR_NO_ERROR)
+		gfarm_host_info_free(&self_info);
+	return (e == GFARM_ERR_NO_ERROR);
+}
+
+/*
+ * the master gfmd asks to claim the files which this process is writing,
+ * since it may not have told this process the failover.
+ * reconnecting makes the client recover from a failover, so this does not
+ * reconnect, unless that is needed.
+ */
+static void
+claim_requested(void)
+{
+	gfarm_int32_t net_fd;
+	struct file_entry *fe;
+
+	if (file_table == NULL)
+		return;
+	for (net_fd = 0; net_fd < file_table_size; net_fd++) {
+		fe = &file_table[net_fd];
+		if (fe->local_fd != -1 &&
+		    (fe->flags & FILE_FLAG_WRITABLE) != 0 &&
+		    (fe->flags & FILE_FLAG_CLOSE_DONE) == 0)
+			break;
+	}
+	if (net_fd >= file_table_size || gfm_server_is_alive())
+		return;
+	reconnect_gfm_server_for_failover("claim request");
+}
+
+/* failover_notify_recv_fd is readable */
+static void
+failover_pipe_notified(const char *diag)
+{
+	int failover, claim;
+
+	failover_notified(debug_mode, diag);
+	/* the flag is set before the pipe is written */
+	if ((failover = failover_signaled) != 0)
+		failover_signaled = 0;
+	if ((claim = claim_signaled) != 0)
+		claim_signaled = 0;
+	if (failover)
+		reconnect_gfm_server_for_failover("failover signal");
+	else if (claim)
+		claim_requested();
+	/* otherwise, already handled with the previous one */
+}
+
 /* wait for a request of the client, and retry delayed closes meanwhile */
 static void
 wait_client_request(struct gfp_xdr *client, const char *diag)
@@ -7636,10 +7746,8 @@ wait_client_request(struct gfp_xdr *client, const char *diag)
 		}
 		rv = wait_3fds_timeout(gfp_xdr_fd(client),
 		    failover_notify_recv_fd, -1, msec, diag);
-		if ((rv & 2) != 0) {
-			failover_notified(debug_mode, diag);
-			reconnect_gfm_server_for_failover("failover signal");
-		}
+		if ((rv & 2) != 0)
+			failover_pipe_notified(diag);
 		if ((rv & 1) != 0)
 			break;
 	}
@@ -7654,10 +7762,8 @@ wait_fd_with_failover_pipe(int waiting_fd, const char *diag)
 		rv = wait_2fds(waiting_fd, failover_notify_recv_fd, diag);
 		if (rv == 0)
 			continue;
-		if ((rv & 2) != 0) {
-			failover_notified(debug_mode, diag);
-			reconnect_gfm_server_for_failover("failover signal");
-		}
+		if ((rv & 2) != 0)
+			failover_pipe_notified(diag);
 		if ((rv & 1) != 0)
 			break;
 	}
@@ -8820,6 +8926,10 @@ back_channel_server(void)
 				e = gfs_async_server_status(
 				    bc_conn, xid, size, 1 /* use flags */);
 				break;
+			case GFS_PROTO_WRITE_OPEN_CLAIM_REQUEST:
+				e = gfs_async_server_write_open_claim_request(
+				    bc_conn, xid, size);
+				break;
 			case GFS_PROTO_REPLICATION_REQUEST:
 				e = gfs_async_server_replication_request(
 				    bc_conn, gfm_client_username(back_channel),
@@ -9374,6 +9484,9 @@ main(int argc, char **argv)
 	sa.sa_flags = SA_RESTART;
 	if (sigaction(FAILOVER_SIGNAL, &sa, NULL) == -1)
 		gflog_fatal_errno(GFARM_MSG_1004186, "sigaction(FAILOVER)");
+	sa.sa_handler = claim_handler;
+	if (sigaction(CLAIM_SIGNAL, &sa, NULL) == -1)
+		gflog_fatal_errno(GFARM_MSG_UNFIXED, "sigaction(CLAIM)");
 
 	sa.sa_handler = cleanup_handler;
 	if (sigemptyset(&sa.sa_mask) == -1)

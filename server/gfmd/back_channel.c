@@ -600,6 +600,60 @@ gfs_client_fhremove_request(void *closure)
 }
 
 /*
+ * PREREQUISITE: abstract_host_receiver_lock()
+ * LOCKS: nothing
+ * SLEEPS: maybe (network I/O)
+ */
+static gfarm_int32_t
+gfs_client_write_open_claim_request_result(void *p, void *arg, size_t size)
+{
+	struct peer *peer = p;
+	struct host *host = arg;
+
+	return (gfs_client_recv_result(peer, host, size,
+	    "GFS_PROTO_WRITE_OPEN_CLAIM_REQUEST", ""));
+}
+
+/*
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+static void
+gfs_client_write_open_claim_request_free(void *p, void *arg)
+{
+	/* nothing to do, the request is sent again at the next connection */
+}
+
+/*
+ * ask the gfsd to make its processes claim the files which they are
+ * writing, see gfm_server_switch_back_channel_common()
+ *
+ * PREREQUISITE: nothing
+ * LOCKS: the locks of gfs_client_send_request_notimeout()
+ * SLEEPS: yes (abstract_host_sender_trylock() and network I/O)
+ */
+static void *
+gfs_client_write_open_claim_request(void *arg)
+{
+	struct host *host = arg;
+	gfarm_error_t e;
+	static const char diag[] = "GFS_PROTO_WRITE_OPEN_CLAIM_REQUEST";
+
+	e = gfs_client_send_request_notimeout(host, NULL, diag,
+	    gfs_client_write_open_claim_request_result,
+	    gfs_client_write_open_claim_request_free, host,
+	    GFM_CLIENT_CHANNEL_TIMEOUT_INFINITY,
+	    GFS_PROTO_WRITE_OPEN_CLAIM_REQUEST, "");
+	if (e != GFARM_ERR_NO_ERROR) /* the request is sent again, see above */
+		gflog_info(GFARM_MSG_UNFIXED, "%s(host=%s): %s",
+		    diag, host_name(host), gfarm_error_string(e));
+
+	/* this return value won't be used, because this thread is detached */
+	return (NULL);
+}
+
+/*
  * PREREQUISITE: nothing
  * LOCKS: removal_pendingq.mutex -> dfc->mutex, abstract_host::mutex,
  *	thread_pool::mutex, thread_jobq::mutex,
@@ -1104,6 +1158,7 @@ gfm_server_switch_back_channel_common(struct peer *peer, int from_client,
 	gfarm_error_t e = GFARM_ERR_NO_ERROR, e2;
 	struct host *host;
 	gfp_xdr_async_peer_t async = NULL;
+	int claim_request;
 
 #ifdef __GNUC__ /* workaround gcc warning: might be used uninitialized */
 	host = NULL;
@@ -1198,7 +1253,17 @@ gfm_server_switch_back_channel_common(struct peer *peer, int from_client,
 						host_name(host));
 		}
 
+		/*
+		 * the processes of the gfsd may not know the failover of
+		 * gfmd, if the back channel is connected before gfmd sends
+		 * the notification, see failover_notify_thread().
+		 */
+		claim_request = host_supports_write_open_claim(host) &&
+		    inode_recovered_writers_unclaimed_on(host);
 		giant_unlock();
+		if (claim_request)
+			thrpool_add_job(back_channel_send_thread_pool,
+			    gfs_client_write_open_claim_request, host);
 
 		callout_setfunc(host_status_callout(host),
 		    proto_status_send_thread_pool,

@@ -119,5 +119,6 @@
 2.8.14	(#1422 the writers of a file are taken over at a failover of gfmd)
 	GFM_PROTO_WRITE_OPEN_CLAIM  (from gfsd)
 	GFM_PROTO_WRITE_OPEN_RELEASE  (from gfsd)
+	GFS_PROTO_WRITE_OPEN_CLAIM_REQUEST  (from gfmd back channel)
 	GFS_PROTOCOL_VERSION == GFS_PROTOCOL_VERSION_V2_8_14 == 5
 

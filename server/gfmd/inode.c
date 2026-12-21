@@ -3881,6 +3881,35 @@ inode_recovered_writers_watcher(void *arg)
 }
 
 /*
+ * whether some recovered writers on the host are not claimed yet
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: nothing
+ * SLEEPS: no
+ */
+int
+inode_recovered_writers_unclaimed_on(struct host *host)
+{
+	struct gfarm_hash_iterator it;
+	struct inode *inode;
+	struct inode_activity *ia;
+
+	if (recovered_writers_set == NULL)
+		return (0);
+	for (gfarm_hash_iterator_begin(recovered_writers_set, &it);
+	    !gfarm_hash_iterator_is_end(&it); gfarm_hash_iterator_next(&it)) {
+		inode = inode_lookup(*(gfarm_ino_t *)gfarm_hash_entry_key(
+		    gfarm_hash_iterator_access(&it)));
+		if (inode != NULL && inode_is_file(inode) &&
+		    (ia = inode->u.c.activity) != NULL &&
+		    ia->u.f.recovered_host == host &&
+		    ia->u.f.recovered_writers > ia->u.f.recovered_claimed)
+			return (1);
+	}
+	return (0);
+}
+
+/*
  * the host is removed: the recovered writers on the host are gone,
  * even if they are claimed, since the file cannot be written on the host
  * any more.

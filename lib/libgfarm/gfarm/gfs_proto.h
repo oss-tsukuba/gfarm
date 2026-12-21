@@ -83,6 +83,7 @@ enum gfs_proto_command {
 
 	/* from gfmd (i.e. back channel) */
 	GFS_PROTO_STATUS2,			/* since gfarm-2.7.13 */
+	GFS_PROTO_WRITE_OPEN_CLAIM_REQUEST,	/* since gfarm-2.8.14 */
 
 };
 

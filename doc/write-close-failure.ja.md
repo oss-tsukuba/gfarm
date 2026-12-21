@@ -291,6 +291,13 @@ Gfarm 2.8.14 以降の gfsd は、新しいマスターに接続し直したと�
 gfsd <info> DIAG: inode I:G: claimed as write-opened
 ```
 
+gfmd は、マスターになったときにバックチャネルがすでに接続しているホストには、フェイルオーバーの通知を送りません。そのホストの gfsd のプロセスは、通知を受けないので、gfmd に要求を送るまで接続し直しません。そこで gfmd は、Gfarm 2.8.14 以降の gfsd のバックチャネルが接続したとき、そのホストに知らせのない引き継いだ書き込みがあれば、知らせるよう gfsd に頼みます。gfsd は、書き込みで開いているファイルがあって、gfmd との接続が切れているプロセスだけを接続し直させ、知らせさせます（DIAG は `claim request`）。接続し直すと、そのプロセスのクライアントはフェイルオーバーからの回復の処理を行うので、それが必要なプロセスに限っています。
+
+```
+gfsd <info> back channel: gfmd asks to claim the files being written
+gfsd <notice> claim request: gfmd may be failed over, trying to reconnect
+```
+
 知らせた gfsd のプロセスの接続が切れると、gfmd は 30 秒待ちます。フェイルオーバーの直後は、生きている gfsd のプロセスが接続し直すことがあるためです（接続エラーで接続し直したあとに、フェイルオーバーの通知でもう一度接続し直す場合）。そのプロセスがもう一度知らせてくれば、書き込みはそのまま続きます。gfsd は知らせにプロセス ID を付けるので、古い接続の後始末より先に新しい接続の知らせが届いた場合も、同じプロセスのものとして引き継がれます。知らせてこなければ、プロセスがクローズせずに終了したものとして、ケース 5 と同じ処理（放棄、または複製が 1 つなら問い合わせ）になります。
 
 ```
@@ -347,7 +354,8 @@ gfsd <warning> inode I:G: what was written is not reflected to the file, it is s
 - Gfarm 2.8.14 以降の gfsd は、Gfarm 2.8.13 以前の gfmd に接続できません。gfmd を先に更新してください。
 - Gfarm 2.8.13 以前の gfmd がマスターになった場合は、引き継ぎません（以前の動作）。記録（拡張属性 `gfarm.writing_host`）は更新も削除もされずに残ります。その間、`gfxattr -l` などの一覧に名前が出ますが、取得・設定・削除はできません（`operation not supported`）。あとで 2.8.14 以降の gfmd がマスターになると、記録の世代番号がファイルの世代番号と違うもの（その間に更新されたファイル）は古い記録として引き継がずに削除し、`the record of the writing host is stale or invalid, removed` を出します。世代番号が同じもの（書き込み中のまま、または書き込まずにクローズした）は引き継ぎ、書き込みが残っていなければ上の表の `the gfsd does not claim them` の理由で解除されます（2.8.13 以前の gfsd のホストでは、gfsd を再起動するまで解除されません）。
 - 書き込みで開いたが書き込まなかったファイルも引き継がれます。Gfarm 2.8.14 以降の gfsd は、クローズのときに解除を知らせます。Gfarm 2.8.13 以前の gfsd は知らせないので、そのホストとの接続が切れる（gfsd を再起動する）まで解除されません。その間、そのファイルの書き込みはそのホストに限られ、複製の作成は行われません。gfmd は、マスターになってから 360 秒（既定）後に残っているものを `inode I:G: N recovered writer(s) on HOST remain, they are not released if the file was closed without a write, since the gfsd is Gfarm 2.8.13 or older. restart the gfsd to release them, if the file is not being written` で知らせます。書き込み中のプロセスの分も出るので、そのファイルが書き込み中でないことを確かめてから gfsd を再起動してください。拡張属性を削除して解除することはできません。
-- フェイルオーバーの通知が gfsd に届かず、gfsd のプロセスが gfmd に何も要求しないまま 360 秒（既定）たつと、プロセスが動いていても上の表の `the gfsd does not claim them` の理由で解除されます。そのあとのクローズで、ファイルがその間に変更されていなければ、複製は有効に戻ります。
+- フェイルオーバーの通知が gfsd に届かず、gfsd のプロセスが gfmd に何も要求しないまま 360 秒（既定）たつと、プロセスが動いていても上の表の `the gfsd does not claim them` の理由で解除されます。そのあとのクローズで、ファイルがその間に変更されていなければ、複製は有効に戻ります。Gfarm 2.8.14 以降の gfsd では、バックチャネルが新しいマスターに接続したときに gfmd が知らせを頼むので、通知が届かなくても、こうはなりません。
+- バックチャネルが新しいマスターに接続した直後にフェイルオーバーの通知が届くと、バックチャネルは接続し直します。gfmd はこれをホストとの接続が切れたものとして扱うので、そのとき知らせのない引き継いだ書き込みは `the host is disconnected` の理由で解除されます。Gfarm 2.8.14 以降の gfsd では、gfsd のプロセスが同じ通知ですぐに知らせるので、10 秒ごとの確認がその間に重ならない限り、起こりません。
 - 旧マスターが成功を返した更新が新しいマスターに届いていない場合（同期スレーブの時間切れ、非同期スレーブの昇格）は、記録も失われ、以前と同じ動作になります。
 - gfmd を通常の手順で停止すると、オープン中に削除されたファイルは停止時に削除されます（以前からの動作）。異常終了のあとに gfmd をマスターとして起動した場合も、起動時に削除されます（以前からの動作。フェイルオーバーでの昇格では削除されません）。そのファイルに書き込んでいたプロセスのクローズは失敗し、内容は `/lost+found` に移ります。
 
@@ -407,6 +415,7 @@ gfsd <warning> inode I:G: what was written is not reflected to the file, it is s
 | gfsd info | `DIAG: inode I:G: claimed as write-opened` | gfsd が、書き込みで開いているファイルを新しいマスターに知らせた（ケース 10） |
 | gfsd notice | `DIAG: inode I:G: cannot claim: ERROR` | 知らせる途中で gfmd との接続が切れた。次に接続し直したときに知らせる |
 | gfsd notice | `DIAG: inode I:G: not claimed: ERROR` | gfmd が知らせを受け付けなかった（メモリ不足など）。引き継いだ書き込みが残っていれば、あとで放棄される |
+| gfsd info | `back channel: gfmd asks to claim the files being written` | フェイルオーバーの通知より先にバックチャネルが接続したので、gfmd が知らせを頼んだ（ケース 10） |
 | gfmd err [1004023] | `inode I:G modification on HOST is obsolete, the host does not have a replica of the file any more, current generation G2` | gfmd との再接続後に届いた書き込みのクローズを拒否した。そのホストの複製は、すでに無効にされ、ファイルから外されている。その書き込みは反映されず、gfsd が `/lost+found` に登録する |
 | gfmd err | `inode I:G modification on HOST is obsolete, the file was updated on another host at generation G1, current generation G2` | 同上。引き継いだ書き込みを放棄したあと、ファイルが別のホストで更新されていた（ケース 10） |
 | gfsd warning | `inode I:G: what was written is not reflected to the file, it is saved as /lost+found/X-HOST` | 再接続後のクローズが拒否された、または世代の更新で衝突した。書き込んだ内容を `/lost+found` に登録した。内容を確認し、必要なら利用者に渡す |
