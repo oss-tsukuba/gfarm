@@ -1777,7 +1777,8 @@ confirm_local_path(gfarm_ino_t inum, gfarm_uint64_t gen, const char *diag)
  * the name is claimed by creating an empty file exclusively, and the file
  * is renamed to it: another gfsd process may move a file of the same name
  * at the same time.  an empty file which remains, e.g. if gfsd is killed
- * in the meantime, is removed by the spool_check.
+ * in the meantime, is removed by the spool_check, unless spool_check_level
+ * is display.
  */
 #define LOCAL_LOST_FOUND_SUFFIX_MAX	99
 #define LOCAL_LOST_FOUND_SUFFIX_SIZE	4	/* "-99" */
@@ -1785,20 +1786,11 @@ confirm_local_path(gfarm_ino_t inum, gfarm_uint64_t gen, const char *diag)
 char *
 move_to_local_lost_found(char *path, const char *diag)
 {
-	char *p, *pp, *root = NULL;
+	char *p, *pp, *rel = gfsd_skip_spool_root(path);
 	int i, fd;
 	size_t len = strlen(path);
 
-	for (i = 0; i < gfarm_spool_root_num; ++i) {
-		root = gfarm_spool_root[i];
-		if (root == NULL)
-			break;
-		/* a spool root may be a prefix of another, e.g. /spool2 */
-		if (strncmp(root, path, strlen(root)) == 0 &&
-		    path[strlen(root)] == '/')
-			break;
-	}
-	if (root == NULL || i == gfarm_spool_root_num) {
+	if (rel == path) {
 		gflog_error(GFARM_MSG_1004493, "%s: no spool root, "
 		    "move inconsistent file manually: %s", diag, path);
 		return (NULL);
@@ -1808,7 +1800,7 @@ move_to_local_lost_found(char *path, const char *diag)
 		fatal(GFARM_MSG_1004494, "%s: no memory for %d bytes",
 		    diag, (int)len + LOCAL_LOST_FOUND_SUFFIX_SIZE);
 	strcpy(p, path);
-	for (pp = p + strlen(root) + 1; *pp; ++pp) {
+	for (pp = p + (rel - path); *pp; ++pp) {
 		if (*pp == '/')
 			*pp = '_';
 	}
@@ -1870,8 +1862,11 @@ move_to_local_lost_found_race(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
  * and the generation are used again for another file.
  * move it away before the path is used, otherwise the new file takes over
  * the content, or the content is lost silently.
- * register it to /lost+found, or move it to the top directory of the spool,
- * if that fails.
+ * unknown_file_register() registers it to /lost+found, or moves it to the
+ * top directory of the spool, if that fails.  where a request cannot be
+ * sent to gfmd, it is moved to the top directory before a replication
+ * (unknown_file_move_aside()), and held during a close
+ * (unknown_file_hold()).
  */
 
 /* the logs of the result, used by spck.c too */
@@ -1996,7 +1991,7 @@ unknown_file_open(const char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 }
 
 static void
-unknown_file_move(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
+unknown_file_register(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 	const char *diag)
 {
 	gfarm_error_t e;
@@ -2026,22 +2021,23 @@ unknown_file_move(char *path, gfarm_ino_t ino, gfarm_uint64_t gen,
 #define FILE_COMPARE_BUFSIZE	(1024 * 1024)
 
 /*
- * the same, but where a request cannot be sent to gfmd, i.e. before
- * a replica is received.  it is moved to the top directory of the spool,
- * and registered to /lost+found at the next spool_check.
+ * before a replica is received, where a request cannot be sent to gfmd,
+ * the file is moved to the top directory of the spool, and registered to
+ * /lost+found at the next spool_check.
  *
  * the file may be the replica which this host received before:
  * if gfmd fails over in the middle of a replication or right after it,
  * the new master does not know the replication, and the replica or
  * the first part of it remains (a replica is written from the beginning).
- * so it is removed, if it is the same as the replica or as the first part
- * of the replica, i.e. nothing is lost by the removal:
- * - a file of the same size is removed before the replica is received,
- *   if gfmd tells the checksum of the file and it matches.  the file may
- *   be large, so do not keep it during the replication, and do not read
- *   it twice.
+ * so it is not kept, if it is the same as the replica or as the first part
+ * of the replica, i.e. nothing is lost:
+ * - a file of the same size is used as the replica, and nothing is
+ *   received, if gfmd tells the checksum of the file and it matches.
+ *   the file may be large, so do not keep it during the replication, and
+ *   do not read it twice.  if the checksum differs, it is kept without
+ *   a comparison.
  * - otherwise it is compared with the replica which is received, by
- *   unknown_file_aside_done().
+ *   unknown_file_aside_done(), and removed if it is the same.
  */
 static struct {
 	char *path;
@@ -2163,9 +2159,12 @@ enum file_compare_result {
 	FILE_COMPARE_PREFIX	/* the same as the first part of the other */
 };
 
-/* compares `path1' with `path2', or with the first part of `path2' */
+/*
+ * compares `path1' with `path2', or with the first part of `path2'.
+ * `*size1p' is the size of `path1'.
+ */
 static enum file_compare_result
-file_content_compare(const char *path1, const char *path2)
+file_content_compare(const char *path1, const char *path2, off_t *size1p)
 {
 	enum file_compare_result result = FILE_COMPARE_UNKNOWN;
 	int fd1, fd2 = -1;
@@ -2178,6 +2177,7 @@ file_content_compare(const char *path1, const char *path2)
 	    (fd2 = open(path2, O_RDONLY)) == -1 ||
 	    fstat(fd1, &st1) == -1 || fstat(fd2, &st2) == -1)
 		goto finish;
+	*size1p = st1.st_size;
 	if (st1.st_size > st2.st_size) {
 		result = FILE_COMPARE_DIFFERENT;
 		goto finish;
@@ -2224,7 +2224,8 @@ unknown_file_aside_done(int replicated, const char *diag)
 {
 	char *path;
 	const char *reason;
-	struct stat st;
+	off_t size = 0;
+	enum file_compare_result cmp;
 	gfarm_ino_t ino = unknown_file_aside.ino;
 	gfarm_uint64_t gen = unknown_file_aside.gen;
 
@@ -2235,57 +2236,43 @@ unknown_file_aside_done(int replicated, const char *diag)
 	} else if (unknown_file_aside.differs) {
 		reason = "its checksum differs from that of the file which "
 		    "is replicated now";
-	} else if (lstat(unknown_file_aside.path, &st) == -1) {
-		reason = "it cannot be compared with the replica which is "
-		    "received now";
 	} else {
 		gfsd_local_path(ino, gen, diag, &path);
-		switch (file_content_compare(unknown_file_aside.path, path)) {
-		case FILE_COMPARE_SAME:
-			if (unlink(unknown_file_aside.path) == -1) {
-				gflog_error_errno(GFARM_MSG_UNFIXED,
-				    "%s: unlink(%s)", diag,
-				    unknown_file_aside.path);
-				reason = "it is the same as the replica which "
-				    "is received now, but cannot be removed";
-				break;
-			}
-			gflog_info(GFARM_MSG_UNFIXED,
-			    "%s: %lld:%lld: a file which gfmd does not know "
-			    "was in the spool, it has the same content as "
-			    "the replica which is received now, removed",
-			    diag, (long long)ino, (long long)gen);
-			reason = NULL;
-			break;
-		case FILE_COMPARE_PREFIX:
-			if (unlink(unknown_file_aside.path) == -1) {
-				gflog_error_errno(GFARM_MSG_UNFIXED,
-				    "%s: unlink(%s)", diag,
-				    unknown_file_aside.path);
-				reason = "it is the same as the first part of "
-				    "the replica which is received now, "
-				    "but cannot be removed";
-				break;
-			}
-			gflog_info(GFARM_MSG_UNFIXED,
-			    "%s: %lld:%lld: a file which gfmd does not know "
-			    "was in the spool, it has the same content as "
-			    "the first %lld bytes of the replica which is "
-			    "received now, removed", diag,
-			    (long long)ino, (long long)gen,
-			    (long long)st.st_size);
-			reason = NULL;
-			break;
-		case FILE_COMPARE_DIFFERENT:
+		cmp = file_content_compare(unknown_file_aside.path, path,
+		    &size);
+		free(path);
+		if (cmp == FILE_COMPARE_DIFFERENT) {
 			reason = "it differs from the replica which is "
 			    "received now";
-			break;
-		default:
+		} else if (cmp == FILE_COMPARE_UNKNOWN) {
 			reason = "it cannot be compared with the replica "
 			    "which is received now";
-			break;
+		} else if (unlink(unknown_file_aside.path) == -1) {
+			gflog_error_errno(GFARM_MSG_UNFIXED, "%s: unlink(%s)",
+			    diag, unknown_file_aside.path);
+			reason = cmp == FILE_COMPARE_SAME ?
+			    "it is the same as the replica which is received "
+			    "now, but cannot be removed" :
+			    "it is the same as the first part of the replica "
+			    "which is received now, but cannot be removed";
+		} else {
+			if (cmp == FILE_COMPARE_SAME)
+				gflog_info(GFARM_MSG_UNFIXED,
+				    "%s: %lld:%lld: a file which gfmd does not "
+				    "know was in the spool, it has the same "
+				    "content as the replica which is received "
+				    "now, removed", diag,
+				    (long long)ino, (long long)gen);
+			else
+				gflog_info(GFARM_MSG_UNFIXED,
+				    "%s: %lld:%lld: a file which gfmd does not "
+				    "know was in the spool, it has the same "
+				    "content as the first %lld bytes of the "
+				    "replica which is received now, removed",
+				    diag, (long long)ino, (long long)gen,
+				    (long long)size);
+			reason = NULL;
 		}
-		free(path);
 	}
 	if (reason != NULL)
 		gflog_warning(GFARM_MSG_UNFIXED,
@@ -2313,9 +2300,9 @@ unknown_file_log_replaced(gfarm_ino_t ino, gfarm_uint64_t gen,
 }
 
 /*
- * the same, but in the middle of a close, where a request cannot be sent to
- * gfmd.  move it to the top directory of the spool for now, and register it
- * to /lost+found by unknown_file_held_register() after the close.
+ * in the middle of a close, where a request cannot be sent to gfmd,
+ * the file is moved to the top directory of the spool for now, and
+ * registered to /lost+found by unknown_file_held_register() after the close.
  */
 static struct {
 	int fd;
@@ -2456,7 +2443,7 @@ file_table_add(gfarm_int32_t net_fd,
 		is_new_file = 1;
 	} else if ((flags & O_CREAT) != 0 && st.st_size > 0) {
 		/* gfmd says that this host does not have the file */
-		unknown_file_move(path, ino, gen, diag);
+		unknown_file_register(path, ino, gen, diag);
 		unknown_file_move_in_other_roots(path, ino, gen, diag);
 		r = lstat(path, &st);
 		if (r == 0) {
@@ -2934,7 +2921,7 @@ char *
 gfsd_local_path_in_root_of(const char *file, gfarm_ino_t inum,
 	gfarm_uint64_t gen, const char *diag)
 {
-	const char *rel = gfsd_skip_spool_root((char *)file);
+	const char *rel = gfsd_skip_spool_root((char *)file), *prel;
 	char *p, *path;
 	size_t rootlen, len;
 
@@ -2942,13 +2929,13 @@ gfsd_local_path_in_root_of(const char *file, gfarm_ino_t inum,
 		return (NULL);
 	rootlen = rel - file; /* including '/' */
 	gfsd_local_path(inum, gen, diag, &p);
-	len = rootlen + strlen(gfsd_skip_spool_root(p)) + 1;
+	prel = gfsd_skip_spool_root(p);
+	len = rootlen + strlen(prel) + 1;
 	GFARM_MALLOC_ARRAY(path, len);
 	if (path == NULL)
 		fatal(GFARM_MSG_UNFIXED, "%s: no memory for %d bytes",
 		    diag, (int)len);
-	snprintf(path, len, "%.*s%s", (int)rootlen, file,
-	    gfsd_skip_spool_root(p));
+	snprintf(path, len, "%.*s%s", (int)rootlen, file, prel);
 	free(p);
 	return (path);
 }
@@ -3518,18 +3505,6 @@ fhclose_request(struct file_entry *fe)
 }
 
 /*
- * the replica of `old_gen', which gfmd told, does not exist.
- * this happens, if another gfsd process which was writing this replica
- * died after gfmd incremented the generation at its close and before
- * it renamed the replica: the replica has the name of an older generation.
- * look for the replica which this process is opening, and rename it to
- * `new_gen'.  `*newp' is replaced, since the spool directory may differ.
- *
- * returns 0 if the replica is renamed, otherwise -1 with errno.
- */
-#define GENERATION_SEARCH_MAX	100
-
-/*
  * `new' is the pathname to which the replica which this process is
  * opening is renamed.  a file which is there is not known by gfmd,
  * unless it is the replica itself.
@@ -3541,11 +3516,23 @@ unknown_file_hold_unless_opened(struct file_entry *fe, char *new,
 	struct stat fd_st, st;
 	static const char diag[] = "close_write";
 
-	if (lstat(new, &st) == 0 && (fstat(fe->local_fd, &fd_st) == -1 ||
-	    st.st_dev != fd_st.st_dev || st.st_ino != fd_st.st_ino))
+	if (lstat(new, &st) == 0 && fstat(fe->local_fd, &fd_st) == 0 &&
+	    (st.st_dev != fd_st.st_dev || st.st_ino != fd_st.st_ino))
 		unknown_file_hold(new, fe->ino, new_gen, diag);
 	unknown_file_move_in_other_roots(new, fe->ino, new_gen, diag);
 }
+
+/*
+ * the replica of `old_gen', which gfmd told, does not exist.
+ * this happens, if another gfsd process which was writing this replica
+ * died after gfmd incremented the generation at its close and before
+ * it renamed the replica: the replica has the name of an older generation.
+ * look for the replica which this process is opening, and rename it to
+ * `new_gen'.  `*newp' is replaced, since the spool directory may differ.
+ *
+ * returns 0 if the replica is renamed, otherwise -1 with errno.
+ */
+#define GENERATION_SEARCH_MAX	100
 
 static int
 rename_opened_replica(struct file_entry *fe, gfarm_int64_t old_gen,
@@ -3986,18 +3973,19 @@ update_file_entry_for_close(struct gfp_xdr *client,
 static void
 lost_found_copied_remove(struct file_entry *fe, int fd)
 {
-	int i, remove;
-	gfarm_uint64_t gen;
+	int i, n, copied;
+	gfarm_uint64_t gen, gens[2];
 	char *path, *aside;
 	struct stat st, fd_st;
 	static const char diag[] = "copy_to_lost_found";
 
 	if (fstat(fd, &fd_st) == -1)
 		return;
-	for (i = 0; i < 2; i++) {
-		gen = i == 0 ? fe->gen : fe->new_gen;
-		if (i == 1 && gen == fe->gen)
-			break;
+	gens[0] = fe->gen;
+	gens[1] = fe->new_gen;
+	n = fe->new_gen != fe->gen ? 2 : 1;
+	for (i = 0; i < n; i++) {
+		gen = gens[i];
 		gfsd_local_path(fe->ino, gen, diag, &path);
 		if (lstat(path, &st) == -1 || st.st_dev != fd_st.st_dev ||
 		    st.st_ino != fd_st.st_ino) {
@@ -4015,9 +4003,9 @@ lost_found_copied_remove(struct file_entry *fe, int fd)
 			return;
 		}
 		/* another process may have put another file there */
-		remove = lstat(aside, &st) == 0 &&
+		copied = lstat(aside, &st) == 0 &&
 		    st.st_dev == fd_st.st_dev && st.st_ino == fd_st.st_ino;
-		if (!remove) {
+		if (!copied) {
 			/* not to replace a file created there meanwhile */
 			if (link(aside, path) == -1)
 				gflog_error_errno(GFARM_MSG_UNFIXED,
@@ -5668,7 +5656,10 @@ gfs_server_replica_add_from(struct gfp_xdr *client)
 	gfsd_local_path(ino, gen, diag, &path);
 	if (unknown_file_move_aside(path, ino, gen, filesize, cksum_type,
 	    req_cksum_len, req_cksum, cksum_request_flags, diag)) {
-		/* the file is the replica, report its checksum */
+		/*
+		 * the file is the replica, report its checksum.
+		 * req_cksum_len is that of the calculated digest.
+		 */
 		free(path);
 		md_strlen = req_cksum_len;
 		memcpy(md_string, req_cksum, req_cksum_len);
@@ -6531,8 +6522,8 @@ replicator_main(int req_fd, int res_fd,
 
 		/* open local file for receiving replica */
 		gfsd_local_path(req.ino, req.gen, diag, &local_path);
-		if (req.handling_cksum_protocol &&
-		    unknown_file_move_aside(local_path, req.ino, req.gen,
+		/* cksum_len is 0 without handling_cksum_protocol */
+		if (unknown_file_move_aside(local_path, req.ino, req.gen,
 		    req.filesize, req.cksum_type, req.cksum_len,
 		    req.cksum, req.cksum_request_flags, diag)) {
 			/* the file is the replica, report its checksum */
@@ -6544,9 +6535,6 @@ replicator_main(int req_fd, int res_fd,
 			reused = 1;
 			goto reply;
 		}
-		if (!req.handling_cksum_protocol)
-			(void)unknown_file_move_aside(local_path, req.ino,
-			    req.gen, 0, NULL, 0, NULL, 0, diag);
 		local_fd = open_data(local_path, O_WRONLY|O_CREAT|O_TRUNC);
 
 		if (local_fd == -1) {

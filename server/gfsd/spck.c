@@ -4,9 +4,9 @@
 
 #include <sys/types.h>
 #include <sys/stat.h>
-#include <fcntl.h>
 #include <sys/time.h>
 #include <sys/wait.h>
+#include <fcntl.h>
 #include <unistd.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -188,16 +188,6 @@ spool_check_replica_lost(gfarm_ino_t inum, gfarm_uint64_t gen)
 }
 
 /*
- * switch (op)
- * case 0: rename
- * case 1: copy
- * case 2: rename a file in the top directory, or copy it if it cannot be
- *	renamed.  `*renamedp' tells which.
- */
-static gfarm_error_t move_or_copy_to_lost_found(int, const char *, int,
-	struct stat *, gfarm_ino_t, gfarm_uint64_t, int *, const char *);
-
-/*
  * the destination of a file which is moved to /lost+found may be also
  * a file which gfmd does not know, if updates of the metadata were lost.
  * it is moved to the top directory of the spool by
@@ -273,6 +263,13 @@ lost_found_displaced_register(struct lost_found_displaced *d,
 	free(d->path);
 }
 
+/*
+ * switch (op)
+ * case 0: rename
+ * case 1: copy
+ * case 2: rename a file in the top directory, or copy it if it cannot be
+ *	renamed.  `*renamedp' tells which.
+ */
 static gfarm_error_t
 move_or_copy_to_lost_found(int op, const char *file, int fd, struct stat *stp,
 	gfarm_ino_t inum, gfarm_uint64_t gen, int *renamedp, const char *diag)
@@ -342,13 +339,16 @@ move_or_copy_to_lost_found(int op, const char *file, int fd, struct stat *stp,
 			    "%s: cannot rename to %s: a file which gfmd "
 			    "does not know is there: %s", file, newfile,
 			    gfarm_error_string(e));
-		} else if (unknown_file_move_in_other_roots(newpath,
-		    inum_new, gen_new, diag), rename(file, newfile)) {
-			save_errno = errno;
-			gflog_error(GFARM_MSG_1003522,
-			    "%s: cannot rename to %s: %s", file, newfile,
-			    strerror(save_errno));
-			e = gfarm_errno_to_error(save_errno);
+		} else {
+			unknown_file_move_in_other_roots(newpath, inum_new,
+			    gen_new, diag);
+			if (rename(file, newfile) == -1) {
+				save_errno = errno;
+				gflog_error(GFARM_MSG_1003522,
+				    "%s: cannot rename to %s: %s", file,
+				    newfile, strerror(save_errno));
+				e = gfarm_errno_to_error(save_errno);
+			}
 		}
 		free(path);
 		break;
@@ -375,6 +375,20 @@ move_or_copy_to_lost_found(int op, const char *file, int fd, struct stat *stp,
 		/*FALLTHROUGH*/
 	case 1: /* copy */
 		gfsd_local_path(inum_new, gen_new, diag, &path);
+		/* `stp' is of `fd' */
+		if (lstat(path, &sb2) == 0 &&
+		    stp->st_dev == sb2.st_dev && stp->st_ino == sb2.st_ino) {
+			/*
+			 * gfmd assigned the inode number and the generation
+			 * of the file to the entry, as in case 0: it is at
+			 * the destination, and need not be copied.
+			 */
+			newpath = path;
+			path = NULL;
+			e = GFARM_ERR_NO_ERROR; /* even after case 2 */
+			break;
+		}
+		/* a file displaced by case 2 is still held in `displaced' */
 		if (displaced.fd == -1)
 			e = lost_found_dst_displace(path, &displaced, diag);
 		if (e == GFARM_ERR_NO_ERROR)
@@ -499,7 +513,9 @@ move_file_to_lost_found(const char *file, struct stat *stp,
  * returns 1 if gfmd knows the replica of the inode and the generation on
  * this host, including an incomplete one and one being removed, as
  * check_metadata() does.  returns 0 if gfmd does not know it, and -1 if
- * it is unknown, e.g. a connection error.
+ * it is unknown, e.g. a connection error.  unlike the other requests in
+ * this file, the request is not sent again after the reconnection, since
+ * the caller keeps the file if it is unknown.
  */
 int
 replica_is_known_to_gfmd(gfarm_ino_t inum, gfarm_uint64_t gen)
@@ -515,9 +531,12 @@ replica_is_known_to_gfmd(gfarm_ino_t inum, gfarm_uint64_t gen)
 	    gfm_server, inum, 1, n)) != GFARM_ERR_NO_ERROR ||
 	    (e = gfm_client_replica_get_my_entries_range_result(
 	    gfm_server, &n, &flags, &inums, &gens, &sizes))
-	    != GFARM_ERR_NO_ERROR)
+	    != GFARM_ERR_NO_ERROR) {
+		if (IS_CONNECTION_ERROR(e))
+			reconnect_gfm_server("replica_is_known_to_gfmd", e);
 		/* NO_SUCH_OBJECT: no replica, and the end of the inodes */
 		return (e == GFARM_ERR_NO_SUCH_OBJECT ? 0 : -1);
+	}
 	known = n > 0 && inums[0] == inum && gens[0] == gen;
 	free(inums);
 	free(gens);
@@ -780,7 +799,9 @@ check_spool_top(void)
 			continue;
 		if (lstat(dp->d_name, &st) == -1 || !S_ISREG(st.st_mode))
 			continue;
-		if (spool_check_level == GFARM_SPOOL_CHECK_LEVEL_DELETE) {
+		/* an empty file may be left by move_to_local_lost_found() */
+		if (spool_check_level == GFARM_SPOOL_CHECK_LEVEL_DELETE &&
+		    st.st_size > 0) {
 			/* gfsd logged that it will be registered */
 			gflog_notice(GFARM_MSG_UNFIXED,
 			    "%s: a file which gfmd does not know, "

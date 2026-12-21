@@ -94,11 +94,11 @@ Bug fix
   register it at every start of gfsd, because the name was in use
   [#1419]
 * gfsd - when the name of a spool root begins with the name of another
-  spool root, e.g. /var/gfarm-spool2 and /var/gfarm-spool, an
-  inconsistent file in the former was moved out of the spool roots,
-  e.g. to /var, or was not moved when that was another file system,
-  instead of being moved to the top directory of its spool root
-  [#1419]
+  spool root which is specified before it, e.g. /var/gfarm-spool2
+  after /var/gfarm-spool, an inconsistent file in the former was moved
+  out of the spool roots, e.g. to /var, or was not moved when that was
+  another file system, instead of being moved to the top directory of
+  its spool root [#1419]
 
 Release note for Gfarm 2.8.13
 =============================

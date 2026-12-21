@@ -155,17 +155,6 @@ wait_replica_on() {
 	return 0
 }
 
-# $1: name in /lost+found
-wait_lostf() {
-	i=0
-	until gfstat $LOSTF_DIR/$1 >/dev/null 2>&1; do
-		i=`expr $i + 1`
-		[ $i -gt $WAIT_MAX ] && return 1
-		sleep 1
-	done
-	return 0
-}
-
 restart_gfsd() {
 	$SUDO $GFSD_RESTART_COMMAND || return 1
 	i=0
@@ -197,7 +186,9 @@ check_lostf() {
 	_a=`aside_file $2 $3`
 	_l=`lostf_name $2 $3`
 	case $1 in
-	differ)	wait_lostf $_l || fail "$1: $LOSTF_DIR/$_l does not exist"
+	differ)	# the entry is created before its replica is registered
+		wait_replica_on $LOSTF_DIR/$_l $GFSD_HOST_NAME ||
+			fail "$1: $LOSTF_DIR/$_l does not exist"
 		gfexport $LOSTF_DIR/$_l >$localtmp.tmp &&
 		cmp -s $localtmp.tmp $differ ||
 			fail "$1: $LOSTF_DIR/$_l does not have the content"

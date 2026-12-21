@@ -24,7 +24,8 @@ $gfs_pio_test -w -t -h $GFSD_HOST_NAME -O $f <$content ||
 	fail "the generation is `get_gen $f`, $gen is expected"
 same_content_on $f $GFSD_HOST_NAME $content ||
 	fail "the file does not have what was written"
-wait_lostf $l || fail "$LOSTF_DIR/$l does not exist"
+wait_replica_on $LOSTF_DIR/$l $GFSD_HOST_NAME ||
+	fail "$LOSTF_DIR/$l does not exist"
 gfexport $LOSTF_DIR/$l >$localtmp.tmp && cmp -s $localtmp.tmp $differ ||
 	fail "$LOSTF_DIR/$l does not have the content"
 $SUDO_GFARMFS test ! -e `aside_file $inum $gen` ||
