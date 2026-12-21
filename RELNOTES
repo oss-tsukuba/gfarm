@@ -15,6 +15,11 @@ Update note
   gfarm2fs cannot return the error to close(2), it is only logged
   [#1406]
 
+Documentation
+* KNOWN_PROBLEMS - the failure of the sharedsecret and tls_sharedsecret
+  authentication with some combinations of NFS server and client was
+  confirmed to be fixed in Gfarm 2.8.13 [#1299]
+
 Updated feature
 * gfsd, libgfarm - the close of a written file in read_only mode of
   gfmd does not wait until the read_only mode is disabled.  The client

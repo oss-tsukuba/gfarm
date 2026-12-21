@@ -62,12 +62,15 @@ This document only describes some important problems.
   Plans for fixes:
 	Not determined yet.
 
-- It's known that some combinations of NFS server and NFS client sometimes
-  make sharedsecret and tls_sharedsecret authentication fail.
+- With Gfarm 2.8.12 or earlier, it's known that some combinations of NFS
+  server and NFS client sometimes make sharedsecret and tls_sharedsecret
+  authentication fail.
 
-  Since Gfarm 2.8.13, the key file is replaced by rename(2) instead of
-  being overwritten when the key is regenerated, which is expected to
-  avoid this problem.  If it still occurs, please report it.
+  This is fixed in Gfarm 2.8.13: the key file is replaced by rename(2)
+  instead of being overwritten when the key is regenerated.  On Linux
+  2.6.11 (Fedora Core 4) with ext3 and NFSv3, the problem was reproduced
+  with Gfarm 2.8.12, and it did not occur with Gfarm 2.8.13.  If it
+  still occurs, please report it.
 
   You can see whether you have this problem or not by trying the following
   command to see if the second field of gfhost output is "x" instead of "s"
@@ -76,7 +79,8 @@ This document only describes some important problems.
   The "OTHER-HOST" here is a remote host that shares your home directory
   (via NFS) with the machine on which you are invoking this command.
 
-  You can work around this problem in one of the following ways:
+  If you have this problem, update to Gfarm 2.8.13 or later, or work
+  around it in one of the following ways:
   - You can use a longer expiration period of the key by using
     the "gfkey -f -p <EXPIRATION_PERIOD_BY_SECOND>" command.
     If you specify a long enough period, key regeneration won't happen
@@ -86,7 +90,8 @@ This document only describes some important problems.
     "kerberos", instead of "sharedsecret" and "tls_sharedsecret".
   - Or, maybe you can change your NFS server to another OS.
 
-  Combinations with which this symptom has been observed:
+  Combinations with which this symptom has been observed (Gfarm 2.8.12
+  or earlier):
 	NFS server:			NFS client:
 	Linux 2.6.12 (Fedora Core 4)	Linux 2.4.20 (RedHat 8)
 	Linux 2.6.12 (Fedora Core 4)	Linux 2.6.9  (Fedora Core 3)
@@ -98,7 +103,7 @@ This document only describes some important problems.
 	NetBSD 3.0			Linux 2.4.18 (RedHat 8)
 
   Plans for fixes:
-	Not determined yet.
+	Fixed in Gfarm 2.8.13.
 
 - There is a small window in which gfs_getxattr()/gfs_getxmlattr()/etc.
   return old data just after an update by gfs_setxattr()/gfs_setxmlattr()/etc.,
