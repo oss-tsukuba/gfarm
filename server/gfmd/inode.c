@@ -3818,15 +3818,20 @@ inode_recovered_writers_watcher(void *arg)
 			abandon = unclaimed;
 			disconnected = host_get_disconnect_count(host) !=
 			    r->host_disconnect_count;
-			if (disconnected)
-				reason = "the host is disconnected";
-			else if (r->orphan_claims > 0) {
+			/*
+			 * the orphans first, since `disconnected' remains
+			 * true after a disconnection, even if the other
+			 * writers are claimed again after that
+			 */
+			if (r->orphan_claims > 0) {
 				reason = "the gfsd process was disconnected "
 				    "without closing the file";
 				abandon = r->orphan_claims;
 				if (abandon < unclaimed)
 					done = 0; /* the others are next */
-			} else if (!expired)
+			} else if (disconnected)
+				reason = "the host is disconnected";
+			else if (!expired)
 				reason = NULL;
 			else if (!host_is_up(host))
 				reason = "the host is not connected";

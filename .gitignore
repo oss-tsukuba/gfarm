@@ -124,6 +124,7 @@
 /regress/manual/lib/libgfarm/gfarm/auth_xoauth2/tests.table
 /regress/manual/lib/libgfarm/gfarm/auth_xoauth2/init_gfarm_sasl.conf
 /regress/manual/lib/libgfarm/gfarm/auth_xoauth2/gfarm_sasl.conf
+/regress/manual/server/gfmd/write_open_reclaim/write_twice/write_twice
 /regress/manual/server/gfsd/fo_notify_test/fo_notify_test
 /regress/server/gfmd/db_journal/db_journal_test
 /regress/spool_check_config.sh

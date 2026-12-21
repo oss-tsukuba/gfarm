@@ -167,8 +167,9 @@ static volatile sig_atomic_t my_type = type_listener;
 /* available only if USING_PIPE_FOR_FAILOVER_SIGNAL(my_type) */
 static int failover_notify_recv_fd = -1;
 static int failover_notify_send_fd = -1;
-/* which signal is told by failover_notify_send_fd */
-static volatile sig_atomic_t failover_signaled = 0, claim_signaled = 0;
+/* the bytes written to failover_notify_send_fd */
+#define FAILOVER_EVENT	'F'	/* FAILOVER_SIGNAL */
+#define CLAIM_EVENT	'C'	/* CLAIM_SIGNAL */
 
 pid_t master_gfsd_pid;
 pid_t back_channel_gfsd_pid = -1;
@@ -604,8 +605,7 @@ failover_handler(int signo)
 {
 	if (!USING_PIPE_FOR_FAILOVER_SIGNAL(my_type))
 		return; /* nothing to do */
-	failover_signaled = 1;
-	fd_event_notify(failover_notify_send_fd);
+	fd_event_notify_value(failover_notify_send_fd, FAILOVER_EVENT);
 }
 
 static void
@@ -613,11 +613,11 @@ claim_handler(int signo)
 {
 	if (my_type != type_client)
 		return; /* nothing to do */
-	claim_signaled = 1;
-	fd_event_notify(failover_notify_send_fd);
+	fd_event_notify_value(failover_notify_send_fd, CLAIM_EVENT);
 }
 
-void
+/* returns the byte which is read, or -1 */
+int
 fd_event_notified(int event_fd,
 	int do_logging, const char *event_name, const char *diag)
 {
@@ -635,46 +635,39 @@ fd_event_notified(int event_fd,
 		gflog_error(GFARM_MSG_1004475,
 		    "%s: %s notified: size expected %zd but %zd",
 		    event_name, diag, sizeof dummy, rv);
+	else
+		return ((unsigned char)dummy[0]);
+	return (-1);
 }
 
 /* NOTE: this function is called from a signal handler */
 void
-fd_event_notify(int event_fd)
+fd_event_notify_value(int event_fd, char value)
 {
 	char dummy[1];
 	ssize_t rv;
 
 	if (event_fd == -1)
 		abort();
-	dummy[0] = 0;
+	dummy[0] = value;
 	rv = write(event_fd, dummy, sizeof dummy);
 	if (rv != sizeof dummy)
 		abort(); /* cannot call assert() from a signal handler */
 }
 
-/*
- * read a byte of failover_notify_recv_fd, and take the flags of the
- * signals which it tells.  a flag is cleared only if it is set:
- * otherwise a signal between the check and the clear would be lost,
- * since the handler sets the flag before it writes the byte.
- * if neither is set, the signal was handled with the previous byte.
- */
-static void
-failover_notified(int do_logging, const char *diag,
-	int *failoverp, int *claimp)
+/* NOTE: this function is called from a signal handler */
+void
+fd_event_notify(int event_fd)
 {
-	int failover, claim;
+	fd_event_notify_value(event_fd, 0);
+}
 
-	fd_event_notified(failover_notify_recv_fd,
-	    do_logging, "failover", diag);
-	if ((failover = failover_signaled) != 0)
-		failover_signaled = 0;
-	if ((claim = claim_signaled) != 0)
-		claim_signaled = 0;
-	if (failoverp != NULL)
-		*failoverp = failover;
-	if (claimp != NULL)
-		*claimp = claim;
+/* returns FAILOVER_EVENT, CLAIM_EVENT, or -1 */
+static int
+failover_notified(int do_logging, const char *diag)
+{
+	return (fd_event_notified(failover_notify_recv_fd,
+	    do_logging, "failover", diag));
 }
 
 /*
@@ -718,7 +711,7 @@ failover_notify_drain(const char *diag)
 			continue;
 		if (rv <= 0)
 			break;
-		failover_notified(debug_mode, diag, NULL, NULL);
+		failover_notified(debug_mode, diag);
 	}
 }
 
@@ -747,7 +740,7 @@ sleep_or_wait_failover_recv_fd(int seconds)
 	    diag);
 #endif /* !HAVE_POLL */
 	if (rv == 0) /* this is connecting to gfmd, which handles it */
-		failover_notified(debug_mode, diag, NULL, NULL);
+		failover_notified(debug_mode, diag);
 	return (rv);
 }
 
@@ -7695,7 +7688,8 @@ wait_2fds(int fd0, int fd1, const char *diag)
 /*
  * whether the connection to gfmd is not broken, i.e. it is to the master
  * gfmd, which knows the files that this process opened by it, and the
- * claims that this process sent by it
+ * claims that this process sent by it.
+ * if the connection is half-open, this waits for network_receive_timeout.
  */
 static int
 gfm_server_is_alive(void)
@@ -7711,7 +7705,7 @@ gfm_server_is_alive(void)
 	    1, &n, &e2, &self_info);
 	if (e == GFARM_ERR_NO_ERROR && e2 == GFARM_ERR_NO_ERROR)
 		gfarm_host_info_free(&self_info);
-	return (e == GFARM_ERR_NO_ERROR);
+	return (!IS_CONNECTION_ERROR(e));
 }
 
 /*
@@ -7740,14 +7734,10 @@ claim_requested(void)
 static void
 failover_pipe_notified(const char *diag)
 {
-	int failover, claim;
-
-	failover_notified(debug_mode, diag, &failover, &claim);
-	if (failover)
-		reconnect_gfm_server_for_failover("failover signal");
-	else if (claim)
+	if (failover_notified(debug_mode, diag) == CLAIM_EVENT)
 		claim_requested();
-	/* otherwise, already handled with the previous one */
+	else
+		reconnect_gfm_server_for_failover("failover signal");
 }
 
 /* wait for a request of the client, and retry delayed closes meanwhile */
@@ -8658,7 +8648,7 @@ watch_fds(struct gfp_xdr *conn, gfp_xdr_async_peer_t async)
 		if (fds[1].revents != 0) { /* check failover_notify_recv_fd */
 			gflog_info(GFARM_MSG_1004182,
 			    "back channel: failover notified");
-			failover_notified(1, "back channel gfsd", NULL, NULL);
+			failover_notified(1, "back channel gfsd");
 			return (0); /* reconnect gfmd */
 		}
 		if (fds[0].revents != 0) /* check gfmd_fd */
@@ -8750,7 +8740,7 @@ watch_fds(struct gfp_xdr *conn, gfp_xdr_async_peer_t async)
 		if (FD_ISSET(failover_notify_recv_fd, &fds)) {
 			gflog_info(GFARM_MSG_1004183,
 			    "back channel: failover notified");
-			failover_notified(1, "back channel gfsd", NULL, NULL);
+			failover_notified(1, "back channel gfsd");
 			return (0); /* reconnect gfmd */
 		}
 		if (FD_ISSET(gfp_xdr_fd(conn), &fds))
