@@ -126,6 +126,7 @@
 /regress/manual/lib/libgfarm/gfarm/auth_xoauth2/gfarm_sasl.conf
 /regress/manual/server/gfsd/fo_notify_test/fo_notify_test
 /regress/server/gfmd/db_journal/db_journal_test
+/regress/server/gfmd/truncated_request/truncated_request
 /regress/spool_check_config.sh
 /regress/log.w_root.local
 /regress/log.wo_root.remote

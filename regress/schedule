@@ -225,6 +225,7 @@ server/gfmd/db_journal/db_journal_open.sh
 server/gfmd/db_journal/db_journal_write.sh
 server/gfmd/db_journal/db_journal_ops.sh
 server/gfmd/db_journal/db_journal_apply.sh
+server/gfmd/truncated_request/truncated_request.sh
 server/gfmd/replica_check/ncopy.sh
 server/gfmd/replica_check/repattr.sh
 server/gfmd/replica_check/ncopy-nlink2.sh
