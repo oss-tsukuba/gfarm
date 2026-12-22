@@ -518,6 +518,11 @@ recv_sized(struct gfp_xdr *conn, int just, int do_timeout, void *p, size_t sz,
 	return (GFARM_ERR_NO_ERROR); /* rv may be 0, if sz == 0 */
 }
 
+/*
+ * free the memory which gfp_xdr_vrecv_sized_x() allocated before an error
+ * happened.  the pointers are cleared, because the caller of
+ * gfp_xdr_vrecv*() may free them again in its own error handling.
+ */
 static void
 gfp_xdr_vrecv_free(int format_parsed, const char *format, va_list *app)
 {
@@ -545,6 +550,7 @@ gfp_xdr_vrecv_free(int format_parsed, const char *format, va_list *app)
 		case 's':
 			sp = va_arg(*app, char **);
 			free(*sp);
+			*sp = NULL;
 			continue;
 		case 'b':
 			(void)va_arg(*app, size_t);
@@ -555,6 +561,7 @@ gfp_xdr_vrecv_free(int format_parsed, const char *format, va_list *app)
 			(void)va_arg(*app, size_t *);
 			sp = va_arg(*app, char **);
 			free(*sp);
+			*sp = NULL;
 			continue;
 		case 'f':
 #ifndef __KERNEL__	/* double */
