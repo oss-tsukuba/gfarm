@@ -388,7 +388,7 @@ gfm_server_fsngroup_get_by_hostname(
 		peer, diag,
 		"s", &hostname);
 	if (e != GFARM_ERR_NO_ERROR)
-		goto bailout;
+		return (e);
 	if (skip) {
 		e = GFARM_ERR_NO_ERROR;
 		goto bailout;

@@ -27,6 +27,7 @@ SUBDIRS=	\
 	lib/libgfarm/gfarm/gfm_inode_or_name_op_test \
 	lib/libgfarm/gfarm/gfs_pio_reconnect_threads \
 	server/gfmd/db_journal \
+	server/gfmd/truncated_request \
 	manual/lib/libgfarm/gfarm/gfs_pio_failover \
 	manual/server/gfsd/fo_notify_test
 
