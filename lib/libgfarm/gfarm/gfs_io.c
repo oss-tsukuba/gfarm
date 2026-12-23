@@ -353,6 +353,8 @@ gfm_fhopen_fd(gfarm_ino_t inum, gfarm_uint64_t gen, int flags,
 		    gfarm_error_string(e));
 		return (e);
 	}
+	/* the connection may be shared with other threads */
+	gfm_client_connection_lock(gfm_server);
 	if ((e = gfm_client_compound_begin_request(gfm_server))
 	    != GFARM_ERR_NO_ERROR)
 		gflog_warning(GFARM_MSG_1003727, "compound_begin request: %s",
@@ -407,6 +409,7 @@ gfm_fhopen_fd(gfarm_ino_t inum, gfarm_uint64_t gen, int flags,
 		gflog_warning(GFARM_MSG_1003734, "compound_end result: %s",
 		    gfarm_error_string(e));
 	}
+	gfm_client_connection_unlock(gfm_server);
 
 	if (ci != NULL) {
 		if (e == GFARM_ERR_NO_ERROR) {
