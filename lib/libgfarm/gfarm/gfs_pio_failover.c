@@ -550,7 +550,7 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 	struct gfs_file_list *gfl = NULL;
 	struct gfm_connection *gfm_server0 = gfm_server;
 	char *host = NULL, *user = NULL;
-	int fc, i, ok = 0, lock_depth;
+	int fc, i, ok = 0;
 
 	if (gfm_server) {
 		fs = gfarm_filesystem_get_by_connection(gfm_server);
@@ -564,10 +564,10 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 		/*
 		 * the caller may not hold a reference to gfm_server,
 		 * e.g. gf->gfm_server.  another failover may free it
-		 * while this thread waits for the lock below.
+		 * while this thread waits for it below.
 		 */
 		gfm_client_connection_addref(gfm_server0);
-		lock_depth = gfs_pio_failover_lock_begin();
+		gfs_pio_failover_begin(gfarm_filesystem_opened_file_list(fs));
 		gfarm_filesystem_set_in_failover_process(fs, 1);
 		fc = gfarm_filesystem_failover_count(fs);
 		if ((host = strdup(gfm_client_hostname(gfm_server))) ==  NULL) {
@@ -613,7 +613,7 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 			    "recursively");
 			return (e);
 		}
-		lock_depth = gfs_pio_failover_lock_begin();
+		gfs_pio_failover_begin(gfarm_filesystem_opened_file_list(fs));
 		gfarm_filesystem_set_in_failover_process(fs, 1);
 		if (!gfarm_filesystem_failover_detected(fs)) {
 			/* another thread has failed over while waiting */
@@ -700,7 +700,7 @@ end:
 	free(host);
 	free(user);
 	gfarm_filesystem_set_in_failover_process(fs, 0);
-	gfs_pio_failover_lock_end(lock_depth);
+	gfs_pio_failover_end(gfarm_filesystem_opened_file_list(fs));
 	if (gfm_server0 != NULL)
 		gfm_client_connection_free(gfm_server0);
 
@@ -714,7 +714,7 @@ error_all:
 	if (gfl != NULL)
 		gfs_pio_file_list_foreach(gfl, set_error, &e);
 	gfarm_filesystem_set_in_failover_process(fs, 0);
-	gfs_pio_failover_lock_end(lock_depth);
+	gfs_pio_failover_end(gfarm_filesystem_opened_file_list(fs));
 	if (gfm_server0 != NULL)
 		gfm_client_connection_free(gfm_server0);
 
@@ -753,9 +753,17 @@ gfm_client_connection_failover(struct gfm_connection *gfm_server)
 gfarm_error_t
 gfs_pio_failover(GFS_File gf)
 {
-	gfarm_error_t e = failover(gf->gfm_server);
+	gfarm_error_t e;
 	int fc;
 
+	/*
+	 * the caller may not hold gf->mutex, e.g.
+	 * gfs_replicate_from_to_internal().  hold it, otherwise a failover
+	 * by another thread may replace gf->fd and gf->gfm_server while
+	 * this thread checks them below.  gf->mutex is recursive.
+	 */
+	gfs_pio_file_lock(gf, __func__);
+	e = failover(gf->gfm_server);
 	if (e == GFARM_ERR_NO_ERROR) {
 		fc = gfarm_filesystem_failover_count(
 		    gfarm_filesystem_get_by_connection(gf->gfm_server));
@@ -775,6 +783,7 @@ gfs_pio_failover(GFS_File gf)
 	}
 	if (e != GFARM_ERR_NO_ERROR)
 		gf->error = e;
+	gfs_pio_file_unlock(gf, __func__);
 	return (e);
 }
 

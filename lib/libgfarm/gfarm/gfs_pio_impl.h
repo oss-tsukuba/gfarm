@@ -113,6 +113,11 @@ struct gfs_file {
 	GFARM_HCIRCLEQ_ENTRY(gfs_file) hcircleq;
 
 	pthread_mutex_t mutex;
+
+	/* see the failover in gfs_pio.c */
+	struct gfs_file *held_next;	/* files held by a thread */
+	int held_count;			/* recursion of mutex by the thread */
+	int failover_secured;		/* held by a failover */
 };
 
 
