@@ -25,6 +25,7 @@ SUBDIRS=	\
 	lib/libgfarm/gfarm/gfs_xattr \
 	lib/libgfarm/gfarm/gfs_getxattr_cached \
 	lib/libgfarm/gfarm/gfm_inode_or_name_op_test \
+	lib/libgfarm/gfarm/gfs_pio_reconnect_threads \
 	server/gfmd/db_journal \
 	manual/lib/libgfarm/gfarm/gfs_pio_failover \
 	manual/server/gfsd/fo_notify_test

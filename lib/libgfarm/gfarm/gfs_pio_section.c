@@ -997,18 +997,19 @@ gfs_pio_reconnect(GFS_File gf)
 		return (e);
 	}
 
+	/* the connection may be shared with other threads */
+	gfm_client_connection_lock(gf->gfm_server);
 	if ((e = gfm_client_revoke_gfsd_access_request(gf->gfm_server, gf->fd))
-	    != GFARM_ERR_NO_ERROR) {
+	    != GFARM_ERR_NO_ERROR)
 		gflog_debug(GFARM_MSG_1002660,
 		    "%s", gfarm_error_string(e));
-		return (e);
-	}
-	if ((e = gfm_client_revoke_gfsd_access_result(gf->gfm_server))
-	    != GFARM_ERR_NO_ERROR) {
+	else if ((e = gfm_client_revoke_gfsd_access_result(gf->gfm_server))
+	    != GFARM_ERR_NO_ERROR)
 		gflog_debug(GFARM_MSG_1002661,
 		    "%s", gfarm_error_string(e));
+	gfm_client_connection_unlock(gf->gfm_server);
+	if (e != GFARM_ERR_NO_ERROR)
 		return (e);
-	}
 
 	host = strdup(gfs_client_hostname(sc));
 	if (host == NULL) {
