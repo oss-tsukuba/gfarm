@@ -110,6 +110,10 @@ mutex 間の依存関係にループがあってはいけない。デッドロ�
 同時に複数の mutex の獲得を行なう場合の獲得順序は、すべて文書化が必要。
 
 server/gfmd/README にも主要な mutex の獲得順序を記載している。
+libgfarm 側の mutex の獲得順序は lib/libgfarm/README.MT-safe に記載している。
+ただし、クライアントの gfm_connection フェイルオーバで使う mutex
+(GFS_File::mutex、gfs_pio.c の failover.mutex) は、gfs_pio_*() や
+フェイルオーバを行なわない gfmd では獲得されない。
 各関数の獲得順序は、ソースコード中の PREREQUISITE:, LOCKS:, SLEEPS:
 コメントを参照。
 

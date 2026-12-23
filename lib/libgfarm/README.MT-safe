@@ -41,6 +41,23 @@ README.MT-safe
     to remain valid independently of the directory handle.
   - gfs_seekdir
   - gfs_telldir
+  - gfs_fstat
+  - gfs_fstat_cksum
+  - gfs_fstat_cksum_set
+  - gfs_fgetxattr
+  - gfs_fsetxattr
+  - gfs_fremovexattr
+    These take the lock of the GFS_File, since a gfmd failover by another
+    thread may replace the descriptor and the gfmd connection of the file.
+
+- gfmd failover
+
+  A gfmd failover reopens all the opened GFS_Files of the process.  Only one
+  thread does a failover at a time.  The other threads which detect the
+  connection error wait for it, and then retry their operation with the new
+  connection.  Threads which start an operation on a GFS_File wait while a
+  failover is in progress.  See "gfm_connection フェイルオーバとスレッド" in
+  doc/internal/ja/libgfarm-internal.txt.
 
 - MT-safe APIs with exclusive-close requirement
 
@@ -60,20 +77,55 @@ README.MT-safe
 
 - locks and locking order
 
-  Locks below are implemented or expanded. They are not related each other.
-                                           ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-                                              FIXME
-  FIXME:
-	  The above description is not right.
-	  For example, the following locking order does exist (and maybe more):
-	     gfs_pio_mutex_lock -> gfm_conneciton lock
-	     gfs_pio_mutex_lock -> gfs_client_connection_lock
-		 -> struct gfp_conn_cache::mutex
+  Locks below are implemented or expanded.
+
+  The following locking order does exist (and maybe more):
+	gfs_pio_mutex_lock (struct gfs_file::mutex)
+	    -> gfm_connection lock
+	gfs_pio_mutex_lock (struct gfs_file::mutex)
+	    -> gfs_client_connection_lock
+	    -> struct gfp_conn_cache::mutex
+	gfs_pio_mutex_lock (struct gfs_file::mutex)
+	    -> struct gfs_file_list::mutex
+	    e.g. gfs_pio_close() removes the file from the list.
+	struct gfs_file_list::mutex -> struct gfs_file::mutex is not allowed,
+	    except for a trylock and an unlock by a failover.
+
+  A gfmd failover holds struct gfs_file::mutex of all the opened files of
+  the filesystem while it reopens them (gfs_pio_failover_begin() and
+  gfs_pio_failover_end()).  It takes them by trylock under
+  struct gfs_file_list::mutex, and if a file is busy, it waits without
+  struct gfs_file_list::mutex until the file is released, then tries
+  again.  A thread which waits for the failover releases
+  struct gfs_file::mutex which it holds, and takes it again after the
+  failover.  Threads do not take struct gfs_file::mutex while a failover
+  is in progress, except the thread doing the failover.
+  Thus the following rules must be kept:
+	- a thread holds at most one GFS_File at a time.
+	  the thread which does a failover is the only exception.
+	- a thread must not wait for another thread while it holds
+	  struct gfs_file::mutex, since the other thread may wait for a
+	  failover, which waits for struct gfs_file::mutex.
+	- the failover must not wait for a lock which a thread holding
+	  struct gfs_file::mutex may hold, e.g. a gfm_connection lock,
+	  while it takes struct gfs_file::mutex of the files.
+  An operation without a failover does not take any lock shared by the
+  files, except for the connection locks.  A thread-local list of the
+  files held by the thread and a hint of a failover in progress are used
+  instead.
 
   - gfarm/
     - conn_cache.c: GFSP_CONN_MUTEX (included in staticp)
+    - filesystem.c: struct gfarm_filesystem::mutex
+      a leaf lock.  it protects in_failover_process and failover_thread.
     - gfs_client.c: GFS_CLIENT_MUTEX (included in staticp)
     - gfs_dircache.c: stat_cache_mutex (static variable)
+    - gfs_pio.c: struct gfs_file_list::mutex
+      a leaf lock, except for gfs_pio_file_list_foreach(), which calls
+      the callback with it held, and for a failover, which takes
+      struct gfs_file::mutex by trylock and unlocks it with it held.
+    - gfs_pio.c: failover.mutex (static variable)
+      a leaf lock.  struct gfs_file::mutex may be unlocked with it held.
     - gfs_pio_impl.h: struct gfs_file { mutex; }
     - gfs_profile.c: profile_mutex (static variable)
     - schedule.c: SCHED_MUTEX_DCL (included in staticp)
