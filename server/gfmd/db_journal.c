@@ -496,7 +496,7 @@ db_journal_xdr_recv_string_array(struct gfp_xdr *xdr,
 			GFLOG_DEBUG_WITH_OPE(GFARM_MSG_1003050,
 			    "gfp_xdr_recv", e, ope);
 			for (j = 0; j < i; ++j)
-				free(ary[i]);
+				free(ary[j]);
 			free(ary);
 			return (e);
 		}
