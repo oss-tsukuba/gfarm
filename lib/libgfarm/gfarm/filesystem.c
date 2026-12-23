@@ -40,8 +40,14 @@ struct gfarm_filesystem {
 
 	int failover_count;
 
-	/* if gfm_connection of this filesystem is in failover process or not */
+	/*
+	 * if gfm_connection of this filesystem is in failover process or not,
+	 * and the thread which does it.  other threads wait for the failover
+	 * by gfs_pio_failover_lock_begin(), instead of regarding it as
+	 * in progress.
+	 */
 	int in_failover_process;
+	pthread_t failover_thread;
 
 	pthread_mutex_t mutex;
 };
@@ -500,14 +506,30 @@ gfarm_filesystem_set_failover_count(struct gfarm_filesystem *fs, int count)
 	fs->failover_count = count;
 }
 
+/* whether the calling thread is in the failover process */
 int
 gfarm_filesystem_in_failover_process(struct gfarm_filesystem *fs)
 {
-	return (fs != NULL ? fs->in_failover_process : 0);
+	static const char diag[] = "gfarm_filesystem_in_failover_process";
+	int b;
+
+	if (fs == NULL)
+		return (0);
+	gfarm_filesystem_lock(fs, diag);
+	b = fs->in_failover_process &&
+	    pthread_equal(fs->failover_thread, pthread_self());
+	gfarm_filesystem_unlock(fs, diag);
+	return (b);
 }
 
 void
 gfarm_filesystem_set_in_failover_process(struct gfarm_filesystem *fs, int b)
 {
+	static const char diag[] = "gfarm_filesystem_set_in_failover_process";
+
+	gfarm_filesystem_lock(fs, diag);
 	fs->in_failover_process = b;
+	if (b)
+		fs->failover_thread = pthread_self();
+	gfarm_filesystem_unlock(fs, diag);
 }

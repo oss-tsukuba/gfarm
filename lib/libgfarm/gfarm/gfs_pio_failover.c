@@ -548,8 +548,9 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 	gfarm_error_t e;
 	struct gfarm_filesystem *fs;
 	struct gfs_file_list *gfl = NULL;
+	struct gfm_connection *gfm_server0 = gfm_server;
 	char *host = NULL, *user = NULL;
-	int fc, i, ok = 0;
+	int fc, i, ok = 0, lock_depth;
 
 	if (gfm_server) {
 		fs = gfarm_filesystem_get_by_connection(gfm_server);
@@ -558,8 +559,15 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 			gflog_debug(GFARM_MSG_1003964,
 			    "gfmd connection failover process called "
 			    "recursively");
-			goto error_all;
+			return (e);
 		}
+		/*
+		 * the caller may not hold a reference to gfm_server,
+		 * e.g. gf->gfm_server.  another failover may free it
+		 * while this thread waits for the lock below.
+		 */
+		gfm_client_connection_addref(gfm_server0);
+		lock_depth = gfs_pio_failover_lock_begin();
 		gfarm_filesystem_set_in_failover_process(fs, 1);
 		fc = gfarm_filesystem_failover_count(fs);
 		if ((host = strdup(gfm_client_hostname(gfm_server))) ==  NULL) {
@@ -603,9 +611,15 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 			gflog_debug(GFARM_MSG_1003965,
 			    "gfmd connection failover process called "
 			    "recursively");
-			goto error_all;
+			return (e);
 		}
+		lock_depth = gfs_pio_failover_lock_begin();
 		gfarm_filesystem_set_in_failover_process(fs, 1);
+		if (!gfarm_filesystem_failover_detected(fs)) {
+			/* another thread has failed over while waiting */
+			e = GFARM_ERR_NO_ERROR;
+			goto end;
+		}
 		fc = gfarm_filesystem_failover_count(fs);
 		if ((host = strdup(host0)) ==  NULL) {
 			e = GFARM_ERR_NO_MEMORY;
@@ -686,6 +700,9 @@ end:
 	free(host);
 	free(user);
 	gfarm_filesystem_set_in_failover_process(fs, 0);
+	gfs_pio_failover_lock_end(lock_depth);
+	if (gfm_server0 != NULL)
+		gfm_client_connection_free(gfm_server0);
 
 	return (e);
 
@@ -697,6 +714,9 @@ error_all:
 	if (gfl != NULL)
 		gfs_pio_file_list_foreach(gfl, set_error, &e);
 	gfarm_filesystem_set_in_failover_process(fs, 0);
+	gfs_pio_failover_lock_end(lock_depth);
+	if (gfm_server0 != NULL)
+		gfm_client_connection_free(gfm_server0);
 
 	return (e);
 }
@@ -981,8 +1001,15 @@ compound_file_op(GFS_File gf,
 		closure
 	};
 
+	/*
+	 * the caller may not hold gf->mutex, e.g. gfs_fstat().
+	 * hold it, otherwise a failover by another thread may replace
+	 * gf->fd and free gf->gfm_server while this thread uses them.
+	 */
+	gfs_pio_file_lock(gf, __func__);
 	e = gfm_client_rpc_with_failover(compound_file_op_rpc, NULL,
 	    NULL, compound_file_op_must_be_warned_op, &ci);
+	gfs_pio_file_unlock(gf, __func__);
 	return (e);
 }
 

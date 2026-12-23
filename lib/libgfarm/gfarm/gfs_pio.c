@@ -7,6 +7,7 @@
 #include <sys/time.h>
 #include <assert.h>
 #include <stddef.h>
+#include <stdint.h>	/* intptr_t */
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>	/* [FRWX]_OK */
@@ -124,6 +125,151 @@ gfs_pio_mutex_destroy(pthread_mutex_t *mutex, const char *where)
 	gfarm_mutex_destroy(mutex, where, "GFS_File");
 }
 
+#ifndef __KERNEL__	/* failover */
+/*
+ * the failover lock.
+ *
+ * a gfmd failover reopens all the opened files, and replaces their
+ * gf->fd, gf->gfm_server and the descriptors of gfsd, without their mutex.
+ * a thread which uses a GFS_File holds the failover lock as a reader
+ * while it holds gf->mutex, and a failover holds it as a writer, so that
+ * no other thread uses a file while the failover reopens it.
+ *
+ * the order of the locks is gf->mutex, then the failover lock.
+ * a failover does not take gf->mutex of other files, since a thread
+ * which waits for the failover may hold it.
+ *
+ * the writer is preferred, otherwise threads which keep reading files
+ * may make a failover wait forever.  a reader does not take the lock again
+ * while it holds it already, e.g. for another file, to avoid a deadlock
+ * with a waiting writer.  failover_lock_depth counts it for each thread.
+ */
+static struct {
+	pthread_mutex_t mutex;
+	pthread_cond_t cond;
+	int readers, writer, writers_waiting;
+} failover_lock = {
+	PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, 0, 0, 0
+};
+static const char failover_lock_what[] = "gfs_pio failover lock";
+static pthread_key_t failover_lock_depth_key;
+static pthread_once_t failover_lock_depth_key_once = PTHREAD_ONCE_INIT;
+
+static void
+failover_lock_depth_key_create(void)
+{
+	int err = pthread_key_create(&failover_lock_depth_key, NULL);
+
+	if (err != 0)
+		gflog_fatal(GFARM_MSG_UNFIXED,
+		    "gfs_pio failover lock: pthread_key_create: %s",
+		    strerror(err));
+}
+
+static int
+failover_lock_depth(void)
+{
+	pthread_once(&failover_lock_depth_key_once,
+	    failover_lock_depth_key_create);
+	return ((int)(intptr_t)pthread_getspecific(failover_lock_depth_key));
+}
+
+static void
+failover_lock_set_depth(int depth)
+{
+	int err = pthread_setspecific(failover_lock_depth_key,
+	    (void *)(intptr_t)depth);
+
+	if (err != 0)
+		gflog_fatal(GFARM_MSG_UNFIXED,
+		    "gfs_pio failover lock: pthread_setspecific: %s",
+		    strerror(err));
+}
+
+static void
+failover_lock_rdlock(const char *where)
+{
+	gfarm_mutex_lock(&failover_lock.mutex, where, failover_lock_what);
+	while (failover_lock.writer || failover_lock.writers_waiting > 0)
+		gfarm_cond_wait(&failover_lock.cond, &failover_lock.mutex,
+		    where, failover_lock_what);
+	failover_lock.readers++;
+	gfarm_mutex_unlock(&failover_lock.mutex, where, failover_lock_what);
+}
+
+static void
+failover_lock_rdunlock(const char *where)
+{
+	gfarm_mutex_lock(&failover_lock.mutex, where, failover_lock_what);
+	if (--failover_lock.readers == 0)
+		gfarm_cond_broadcast(&failover_lock.cond,
+		    where, failover_lock_what);
+	gfarm_mutex_unlock(&failover_lock.mutex, where, failover_lock_what);
+}
+
+/*
+ * called by a failover.  the caller may hold the lock as a reader,
+ * thus it is released while the failover holds the lock as a writer.
+ * returns the depth to be passed to gfs_pio_failover_lock_end().
+ */
+int
+gfs_pio_failover_lock_begin(void)
+{
+	static const char diag[] = "gfs_pio_failover_lock_begin";
+	int depth = failover_lock_depth();
+
+	if (depth > 0)
+		failover_lock_rdunlock(diag);
+	gfarm_mutex_lock(&failover_lock.mutex, diag, failover_lock_what);
+	failover_lock.writers_waiting++;
+	while (failover_lock.writer || failover_lock.readers > 0)
+		gfarm_cond_wait(&failover_lock.cond, &failover_lock.mutex,
+		    diag, failover_lock_what);
+	failover_lock.writers_waiting--;
+	failover_lock.writer = 1;
+	gfarm_mutex_unlock(&failover_lock.mutex, diag, failover_lock_what);
+	/* files locked during the failover must not wait for the lock */
+	failover_lock_set_depth(depth + 1);
+	return (depth);
+}
+
+void
+gfs_pio_failover_lock_end(int depth)
+{
+	static const char diag[] = "gfs_pio_failover_lock_end";
+
+	failover_lock_set_depth(depth);
+	gfarm_mutex_lock(&failover_lock.mutex, diag, failover_lock_what);
+	failover_lock.writer = 0;
+	gfarm_cond_broadcast(&failover_lock.cond, diag, failover_lock_what);
+	gfarm_mutex_unlock(&failover_lock.mutex, diag, failover_lock_what);
+	if (depth > 0)
+		failover_lock_rdlock(diag);
+}
+
+static void
+gfs_pio_mutex_lock(pthread_mutex_t *mutex, const char *where)
+{
+	int depth;
+
+	gfarm_mutex_lock(mutex, where, "GFS_File");
+	depth = failover_lock_depth();
+	if (depth == 0)
+		failover_lock_rdlock(where);
+	failover_lock_set_depth(depth + 1);
+}
+
+static void
+gfs_pio_mutex_unlock(pthread_mutex_t *mutex, const char *where)
+{
+	int depth = failover_lock_depth() - 1;
+
+	failover_lock_set_depth(depth);
+	if (depth == 0)
+		failover_lock_rdunlock(where);
+	gfarm_mutex_unlock(mutex, where, "GFS_File");
+}
+#else /* __KERNEL__ */
 static void
 gfs_pio_mutex_lock(pthread_mutex_t *mutex, const char *where)
 {
@@ -134,6 +280,20 @@ static void
 gfs_pio_mutex_unlock(pthread_mutex_t *mutex, const char *where)
 {
 	gfarm_mutex_unlock(mutex, where, "GFS_File");
+}
+#endif /* __KERNEL__ */
+
+/* for the functions outside of this file, which do not hold gf->mutex */
+void
+gfs_pio_file_lock(GFS_File gf, const char *where)
+{
+	gfs_pio_mutex_lock(&gf->mutex, where);
+}
+
+void
+gfs_pio_file_unlock(GFS_File gf, const char *where)
+{
+	gfs_pio_mutex_unlock(&gf->mutex, where);
 }
 
 /*
@@ -803,8 +963,7 @@ gfs_pio_close_getgen(GFS_File gf, gfarm_uint64_t *igenp)
 {
 	gfarm_error_t e, e_save, e_not_reopened = GFARM_ERR_NO_ERROR;
 	gfarm_timerval_t t1, t2;
-	struct gfarm_filesystem *fs = gfarm_filesystem_get_by_connection(
-		gf->gfm_server);
+	struct gfarm_filesystem *fs;
 	struct gfs_pio_internal_cksum_info *cip = NULL;
 	struct gfs_stat gst;
 	gfarm_off_t filesize = gf->md.filesize;
@@ -815,6 +974,8 @@ gfs_pio_close_getgen(GFS_File gf, gfarm_uint64_t *igenp)
 	gfs_profile(gfarm_gettimerval(&t1));
 
 	gfs_pio_mutex_lock(&gf->mutex, __func__);
+	/* gf->gfm_server may be replaced by a failover without gf->mutex */
+	fs = gfarm_filesystem_get_by_connection(gf->gfm_server);
 
 	/*
 	 * no need to check and set the default file view here

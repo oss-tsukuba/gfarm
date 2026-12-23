@@ -24,6 +24,12 @@ struct gfs_failover_file_ops {
 	gfarm_ino_t (*get_ino)(struct gfs_failover_file *);
 };
 
+/* gfs_pio.c */
+void gfs_pio_file_lock(GFS_File, const char *);
+void gfs_pio_file_unlock(GFS_File, const char *);
+int gfs_pio_failover_lock_begin(void);
+void gfs_pio_failover_lock_end(int);
+
 /* gfs_pio_failover.c */
 int gfm_client_connection_should_failover(struct gfm_connection *,
 	gfarm_error_t);
