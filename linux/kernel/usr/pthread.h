@@ -45,6 +45,7 @@ static inline int pthread_mutex_destroy(pthread_mutex_t *mutex)
 
 typedef pid_t pthread_t;
 #define pthread_self()	(current->pid)
+#define pthread_equal(t1, t2)	((t1) == (t2))
 
 struct gfarm_rmutex {
 	struct mutex	r_lock;

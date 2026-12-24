@@ -554,7 +554,9 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 
 	if (gfm_server) {
 		fs = gfarm_filesystem_get_by_connection(gfm_server);
-		if (gfarm_filesystem_in_failover_process(fs)) {
+		/* a failover of this or another filesystem is in progress */
+		if (gfarm_filesystem_in_failover_process(fs) ||
+		    gfs_pio_failover_by_self()) {
 			e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 			gflog_debug(GFARM_MSG_1003964,
 			    "gfmd connection failover process called "
@@ -606,7 +608,9 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 	} else {
 		fs = gfarm_filesystem_get(host0, port);
 		assert(fs != NULL);
-		if (gfarm_filesystem_in_failover_process(fs)) {
+		/* a failover of this or another filesystem is in progress */
+		if (gfarm_filesystem_in_failover_process(fs) ||
+		    gfs_pio_failover_by_self()) {
 			e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 			gflog_debug(GFARM_MSG_1003965,
 			    "gfmd connection failover process called "

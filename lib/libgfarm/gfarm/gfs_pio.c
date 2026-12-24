@@ -280,6 +280,24 @@ failover_by_self(void)
 }
 
 /*
+ * whether the calling thread is doing a failover, of any filesystem.
+ * a failover of another filesystem must not be started then, since
+ * only one failover runs at a time, see gfs_pio_failover_begin().
+ */
+int
+gfs_pio_failover_by_self(void)
+{
+	int b;
+
+	gfarm_mutex_lock(&failover.mutex, "gfs_pio_failover_by_self",
+	    failover_what);
+	b = failover_by_self();
+	gfarm_mutex_unlock(&failover.mutex, "gfs_pio_failover_by_self",
+	    failover_what);
+	return (b);
+}
+
+/*
  * wait until the failover by another thread ends.
  * the files held by this thread are released while waiting.
  */
@@ -453,6 +471,12 @@ gfs_pio_mutex_unlock(pthread_mutex_t *mutex, const char *where)
 		failover_notify_release(where);
 }
 #else /* __KERNEL__ */
+int
+gfs_pio_failover_by_self(void)
+{
+	return (0);
+}
+
 void
 gfs_pio_failover_begin(struct gfs_file_list *gfl)
 {
@@ -978,7 +1002,7 @@ gfs_pio_create_igen(const char *url, int flags, gfarm_mode_t mode,
 	gfarm_timerval_t t1, t2;
 	char *real_url = NULL;
 	/* for gfarm_file_trace */
-	int src_port;
+	int src_port, trace_ref = 0;
 	gfarm_ino_t inum;
 	gfarm_uint64_t gen;
 	struct gfs_pio_internal_cksum_info ci, *cip =
@@ -991,6 +1015,15 @@ gfs_pio_create_igen(const char *url, int flags, gfarm_mode_t mode,
 	e = open_common(1, url, flags, mode, &gfm_server, &fd, &type,
 	    &inum, &gen, &real_url, cip);
 	if (e == GFARM_ERR_NO_ERROR) {
+		/*
+		 * the reference of gfm_server is passed to the file below,
+		 * and a failover by another thread may free the connection
+		 * then.  keep another reference for the trace log.
+		 */
+		if (gfarm_ctxp->file_trace) {
+			gfm_client_connection_addref(gfm_server);
+			trace_ref = 1;
+		}
 		if (type != GFS_DT_REG) {
 			e = type == GFS_DT_DIR ? GFARM_ERR_IS_A_DIRECTORY :
 			    type == GFS_DT_LNK ? GFARM_ERR_IS_A_SYMBOLIC_LINK :
@@ -1034,6 +1067,8 @@ gfs_pio_create_igen(const char *url, int flags, gfarm_mode_t mode,
 		    gfm_client_port(gfm_server),
 		    (unsigned long long)inum, (unsigned long long)gen, url);
 	}
+	if (trace_ref)
+		gfm_client_connection_free(gfm_server);
 
 	return (e);
 }

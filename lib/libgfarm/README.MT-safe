@@ -109,6 +109,10 @@ README.MT-safe
 	- the failover must not wait for a lock which a thread holding
 	  struct gfs_file::mutex may hold, e.g. a gfm_connection lock,
 	  while it takes struct gfs_file::mutex of the files.
+	- the thread which does a failover must not start a failover of
+	  another filesystem, since only one failover runs at a time.
+	  failover0() returns GFARM_ERR_OPERATION_NOT_PERMITTED then,
+	  as it does for a recursive failover of the same filesystem.
   An operation without a failover does not take any lock shared by the
   files, except for the connection locks.  A thread-local list of the
   files held by the thread and a hint of a failover in progress are used

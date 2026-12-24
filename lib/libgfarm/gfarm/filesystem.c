@@ -43,7 +43,7 @@ struct gfarm_filesystem {
 	/*
 	 * if gfm_connection of this filesystem is in failover process or not,
 	 * and the thread which does it.  other threads wait for the failover
-	 * by gfs_pio_failover_lock_begin(), instead of regarding it as
+	 * by gfs_pio_failover_begin(), instead of regarding it as
 	 * in progress.
 	 */
 	int in_failover_process;
