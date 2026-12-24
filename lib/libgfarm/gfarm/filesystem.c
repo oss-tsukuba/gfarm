@@ -41,6 +41,12 @@ struct gfarm_filesystem {
 	 */
 	int failover_detected;
 
+	/*
+	 * the number of the failovers of gfm_connection.
+	 * the failover thread writes it, and other threads read it without
+	 * a lock to see whether their connection is stale.  a thread which
+	 * reads an old value detects the failover later by an error.
+	 */
 	int failover_count;
 
 	/*
@@ -495,39 +501,38 @@ gfarm_filesystem_opened_file_list(struct gfarm_filesystem *fs)
 	return (fs->file_list);
 }
 
+/* the fields read without a lock, see their comments above */
 #ifdef __GNUC__
-#define FAILOVER_DETECTED(fs) \
-	__atomic_load_n(&(fs)->failover_detected, __ATOMIC_RELAXED)
-#define FAILOVER_SET_DETECTED(fs, b) \
-	__atomic_store_n(&(fs)->failover_detected, (b), __ATOMIC_RELAXED)
+#define LOAD_UNLOCKED(p)	__atomic_load_n((p), __ATOMIC_RELAXED)
+#define STORE_UNLOCKED(p, v)	__atomic_store_n((p), (v), __ATOMIC_RELAXED)
 #else
-#define FAILOVER_DETECTED(fs)		((fs)->failover_detected)
-#define FAILOVER_SET_DETECTED(fs, b)	((fs)->failover_detected = (b))
+#define LOAD_UNLOCKED(p)	(*(p))
+#define STORE_UNLOCKED(p, v)	(*(p) = (v))
 #endif
 
 int
 gfarm_filesystem_failover_detected(struct gfarm_filesystem *fs)
 {
-	return (fs != NULL ? FAILOVER_DETECTED(fs) : 0);
+	return (fs != NULL ? LOAD_UNLOCKED(&fs->failover_detected) : 0);
 }
 
 void
 gfarm_filesystem_set_failover_detected(struct gfarm_filesystem *fs,
 	int detected)
 {
-	FAILOVER_SET_DETECTED(fs, detected);
+	STORE_UNLOCKED(&fs->failover_detected, detected);
 }
 
 int
 gfarm_filesystem_failover_count(struct gfarm_filesystem *fs)
 {
-	return (fs != NULL ? fs->failover_count : 0);
+	return (fs != NULL ? LOAD_UNLOCKED(&fs->failover_count) : 0);
 }
 
 void
 gfarm_filesystem_set_failover_count(struct gfarm_filesystem *fs, int count)
 {
-	fs->failover_count = count;
+	STORE_UNLOCKED(&fs->failover_count, count);
 }
 
 gfarm_error_t
