@@ -447,6 +447,20 @@ failover_secure_files(struct gfs_file_list *gfl, const char *where)
 	}
 }
 
+/* whether the failover processing of any filesystem is in progress */
+int
+gfs_pio_failover_in_progress(void)
+{
+	int b;
+
+	gfarm_mutex_lock(&failover.mutex, "gfs_pio_failover_in_progress",
+	    failover_what);
+	b = FAILOVER_IS_ACTIVE();
+	gfarm_mutex_unlock(&failover.mutex, "gfs_pio_failover_in_progress",
+	    failover_what);
+	return (b);
+}
+
 /* the number of the ended failovers, of any filesystem */
 unsigned int
 gfs_pio_failover_nended(void)
@@ -555,6 +569,12 @@ gfs_pio_mutex_unlock(pthread_mutex_t *mutex, const char *where)
 #else /* __KERNEL__ */
 int
 gfs_pio_failover_by_self(void)
+{
+	return (0);
+}
+
+int
+gfs_pio_failover_in_progress(void)
 {
 	return (0);
 }

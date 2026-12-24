@@ -7,8 +7,9 @@
  *
  * The threads must not get any error, since the operations are retried
  * after the failover.  The connection is broken again after the
- * failover ends, since an operation is retried only once.  An alarm
- * limits the time, so that a hang fails the test.
+ * failover ends and the other threads retry their operations, since
+ * an operation is retried only once.  An alarm limits the time, so that
+ * a hang fails the test.
  */
 
 #include <pthread.h>
@@ -22,6 +23,7 @@
 #include <gfarm/gfarm.h>
 
 #include "gfm_client.h"
+#include "gfs_failover.h"
 #include "lookup.h"
 #include "filesystem.h"
 
@@ -29,7 +31,7 @@
 #define	NSHARERS	2	/* read a shared file */
 #define	NWORKERS	(NREADERS + NSHARERS + 3) /* + opener, dir, stat */
 #define	BUFSIZE		1024
-/* microseconds after a failover starts, for it to end */
+/* microseconds after a failover ends, for the threads to retry */
 #define	BREAK_INTERVAL	300000
 #define	FAILOVER_WAIT	10	/* seconds to wait for a failover */
 #define	TIME_LIMIT	60	/* seconds */
@@ -157,7 +159,7 @@ opener_run(void *arg)
 /*
  * read the opened directory again and again.
  * the number of the entries is not checked, since a GFS_Dir reopened
- * by a failover reads the entries from the beginning again.
+ * by a failover reads the entries from the beginning again (#1445).
  */
 static void *
 dir_run(void *arg)
@@ -205,6 +207,21 @@ stat_run(void *arg)
 	return (NULL);
 }
 
+/* wait until a failover by a thread starts and ends */
+static int
+wait_for_failover(struct gfarm_filesystem *fs, int fc)
+{
+	int i;
+
+	for (i = 0; gfarm_filesystem_failover_count(fs) == fc ||
+	    gfs_pio_failover_in_progress(); i++) {
+		if (i >= FAILOVER_WAIT * 100)
+			return (0);
+		usleep(10000);
+	}
+	return (1);
+}
+
 /* break the connection to gfmd, and wait until a thread fails over */
 static int
 break_connections(const char *path, int nbreaks)
@@ -212,7 +229,7 @@ break_connections(const char *path, int nbreaks)
 	gfarm_error_t e;
 	struct gfm_connection *gfm_server;
 	struct gfarm_filesystem *fs;
-	int i, j, fc;
+	int i, fc;
 
 	for (i = 0; i < nbreaks; i++) {
 		usleep(BREAK_INTERVAL);
@@ -226,13 +243,10 @@ break_connections(const char *path, int nbreaks)
 		fc = gfarm_filesystem_failover_count(fs);
 		shutdown(gfm_client_connection_fd(gfm_server), SHUT_RDWR);
 		gfm_client_connection_free(gfm_server);
-		for (j = 0; gfarm_filesystem_failover_count(fs) == fc; j++) {
-			if (j >= FAILOVER_WAIT * 100) {
-				fprintf(stderr, "%s: break %d: no failover\n",
-				    program_name, i);
-				return (1);
-			}
-			usleep(10000);
+		if (!wait_for_failover(fs, fc)) {
+			fprintf(stderr, "%s: break %d: no failover\n",
+			    program_name, i);
+			return (1);
 		}
 	}
 	return (0);

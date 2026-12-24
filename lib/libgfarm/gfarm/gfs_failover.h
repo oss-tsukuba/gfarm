@@ -31,6 +31,7 @@ int gfs_pio_file_release(GFS_File, const char *);
 void gfs_pio_file_take_back(GFS_File, int, const char *);
 struct gfs_file_list;
 int gfs_pio_failover_by_self(void);
+int gfs_pio_failover_in_progress(void);
 unsigned int gfs_pio_failover_nended(void);
 unsigned int gfs_pio_failover_begin(struct gfs_file_list *);
 void gfs_pio_failover_end(struct gfs_file_list *);
