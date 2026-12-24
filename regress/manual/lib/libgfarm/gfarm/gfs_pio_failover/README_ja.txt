@@ -244,3 +244,13 @@
   migrate-to         ... gfs_migrate_to()
   migrate-fromto     ... gfs_migrate_fromto()
 
+ - マルチスレッドのクライアント
+
+  gfarm2fs-failover  ... gfarm2fs (マルチスレッド) をマウントし、複数の
+                         プロセスが読み書きを続ける間に、45 秒間、15 秒ごとに
+                         gfmd をフェイルオーバさせる。全ての操作が成功し、
+                         読んだデータが書いたデータと一致することを確認する。
+                         gfarm2fs のスレッドは gfmd への接続を共有し、
+                         フェイルオーバも共有する (#1441)。
+                         gfarm2fs がインストールされていない場合は何もせずに
+                         成功する。gfarm2fs-failover.sh を参照。
