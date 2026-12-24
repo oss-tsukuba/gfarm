@@ -325,6 +325,17 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     gf->held_next のリストで管理する。GFS_File::mutex は再帰的
     mutex なので、gf->held_count でその深さを数える。
 
+  - このように解放された GFS_File には gf->failover_lent を立てる。
+    そのスレッドの操作は途中であり、その GFS_File を使ってよいのは
+    フェイルオーバだけである。他のスレッドがその GFS_File::mutex を
+    獲得した場合は、すぐに解放し、元のスレッドが獲得し直すまで待つ
+    (failover_wait_lent())。さもないと、操作途中の GFS_File (例えば
+    スケジューリングの途中で gf->ops が設定されていないもの) を使って
+    しまう。また、gf->held_count が元のスレッドの値と混ざり、その
+    スレッドがフェイルオーバを待つ際に GFS_File を解放しないため、
+    フェイルオーバが終わらなくなる。gf->failover_lent は failover.mutex
+    と GFS_File::mutex の両方を保持して書く。
+
   - GFS_File::mutex を保持したスレッド (例えば gfs_pio_read() の中) が
     フェイルオーバを始めることがある。そのスレッドが保持している
     GFS_File は、獲得し直さずにそのまま開き直す。

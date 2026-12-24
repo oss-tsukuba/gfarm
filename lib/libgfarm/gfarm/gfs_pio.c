@@ -149,6 +149,13 @@ gfs_pio_mutex_destroy(pthread_mutex_t *mutex, const char *where)
  *   holds, and takes it again after the failover.  the failover reopens
  *   the file in the meantime, as a failover in a single thread does
  *   in the middle of an operation.
+ * - gf->failover_lent tells that a file is released so.  the operation
+ *   of the thread is in progress, and only the failover may use the
+ *   file.  another thread which takes gf->mutex of the file releases it,
+ *   and waits until the thread takes the file again.  otherwise it may
+ *   see the file in the middle of the operation, and its own
+ *   gf->held_count is mixed with the one of the waiting thread.
+ *   gf->failover_lent is written under failover.mutex and gf->mutex.
  * - a thread does not take gf->mutex while a failover is in progress,
  *   otherwise threads which keep using files may make the failover wait
  *   forever.  failover_active tells it without failover.mutex.
@@ -313,10 +320,12 @@ failover_wait(const char *where)
 		return;
 	}
 	if (held != NULL) {
-		for (gf = held; gf != NULL; gf = gf->held_next)
+		for (gf = held; gf != NULL; gf = gf->held_next) {
+			gf->failover_lent = 1;
 			for (i = 0; i < gf->held_count; i++)
 				gfarm_mutex_unlock(&gf->mutex,
 				    where, "GFS_File");
+		}
 		failover.events++;
 		gfarm_cond_broadcast(&failover.cond, where, failover_what);
 	}
@@ -324,6 +333,8 @@ failover_wait(const char *where)
 		gfarm_cond_wait(&failover.cond, &failover.mutex,
 		    where, failover_what);
 	gfarm_mutex_unlock(&failover.mutex, where, failover_what);
+	if (held == NULL)
+		return;
 
 	/*
 	 * this does not deadlock with a failover which starts now,
@@ -332,6 +343,29 @@ failover_wait(const char *where)
 	for (gf = held; gf != NULL; gf = gf->held_next)
 		for (i = 0; i < gf->held_count; i++)
 			gfarm_mutex_lock(&gf->mutex, where, "GFS_File");
+
+	gfarm_mutex_lock(&failover.mutex, where, failover_what);
+	for (gf = held; gf != NULL; gf = gf->held_next)
+		gf->failover_lent = 0;
+	gfarm_cond_broadcast(&failover.cond, where, failover_what);
+	gfarm_mutex_unlock(&failover.mutex, where, failover_what);
+}
+
+/*
+ * wait until the thread which released `gf' to wait for a failover
+ * takes it again.  called after releasing gf->mutex.
+ */
+static void
+failover_wait_lent(GFS_File gf, const char *where)
+{
+	gfarm_mutex_lock(&failover.mutex, where, failover_what);
+	/* this thread may have made the failover fail to take the file */
+	failover.events++;
+	gfarm_cond_broadcast(&failover.cond, where, failover_what);
+	while (gf->failover_lent)
+		gfarm_cond_wait(&failover.cond, &failover.mutex,
+		    where, failover_what);
+	gfarm_mutex_unlock(&failover.mutex, where, failover_what);
 }
 
 static void
@@ -445,16 +479,22 @@ gfs_pio_mutex_lock(pthread_mutex_t *mutex, const char *where)
 {
 	GFS_File gf = GFS_FILE_OF_MUTEX(mutex);
 
-	if (FAILOVER_IS_ACTIVE())
-		failover_wait(where);
-	gfarm_mutex_lock(mutex, where, "GFS_File");
-	/*
-	 * a file secured by a failover is locked again only by the thread
-	 * doing the failover.  do not touch held_count, which belongs to
-	 * the thread waiting for the failover.
-	 */
-	if (gf->failover_secured)
-		return;
+	for (;;) {
+		if (FAILOVER_IS_ACTIVE())
+			failover_wait(where);
+		gfarm_mutex_lock(mutex, where, "GFS_File");
+		/*
+		 * a file secured by a failover is locked again only by
+		 * the thread doing the failover.  do not touch held_count,
+		 * which belongs to the thread waiting for the failover.
+		 */
+		if (gf->failover_secured)
+			return;
+		if (!gf->failover_lent)
+			break;
+		gfarm_mutex_unlock(mutex, where, "GFS_File");
+		failover_wait_lent(gf, where);
+	}
 	if (gf->held_count++ == 0)
 		file_hold(gf);
 }

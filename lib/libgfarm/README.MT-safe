@@ -59,6 +59,12 @@ README.MT-safe
   failover is in progress.  See "gfm_connection フェイルオーバとスレッド" in
   doc/internal/ja/libgfarm-internal.txt.
 
+  A child process which fork(2) creates in a multithreaded process must
+  not use libgfarm before exec(2), since POSIX allows only
+  async-signal-safe functions there.  If another thread was doing a
+  failover at the fork, an operation on a GFS_File in the child waits
+  forever, since the child has no thread which ends the failover.
+
 - MT-safe APIs with exclusive-close requirement
 
   The per-object locks serialize operations on the same GFS_File or GFS_Dir.
@@ -98,8 +104,12 @@ README.MT-safe
   struct gfs_file_list::mutex until the file is released, then tries
   again.  A thread which waits for the failover releases
   struct gfs_file::mutex which it holds, and takes it again after the
-  failover.  Threads do not take struct gfs_file::mutex while a failover
-  is in progress, except the thread doing the failover.
+  failover.  Only the failover may use the file in the meantime, since
+  the operation of the thread is in progress.  Another thread which
+  takes struct gfs_file::mutex of the file releases it at once, and
+  waits until the thread takes it again.  Threads do not take
+  struct gfs_file::mutex while a failover is in progress, except the
+  thread doing the failover.
   Thus the following rules must be kept:
 	- a thread holds at most one GFS_File at a time.
 	  the thread which does a failover is the only exception.

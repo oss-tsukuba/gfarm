@@ -9,6 +9,12 @@
  * descriptor and freed the connection of a file while another thread
  * used them, and the process aborted or crashed.  An alarm limits the
  * time, so that a hang fails the test.
+ *
+ * Other threads share one GFS_File, and fail over with it and read it.
+ * A thread which waits for a failover in the middle of an operation
+ * releases the file.  Another thread sharing the file took it then,
+ * used the file in the middle of the operation and crashed, or held it
+ * while waiting for the failover, and the failover waited forever.
  */
 
 #include <pthread.h>
@@ -22,6 +28,7 @@
 #include "gfs_failover.h"
 
 #define	NTHREADS	4	/* the first half fail over */
+#define	NSHARERS	3	/* share a GFS_File, and fail over with it */
 #define	BUFSIZE		256
 #define	TIME_LIMIT	60	/* seconds */
 
@@ -31,6 +38,7 @@ static int loops;
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
 static int nready, nfailover_started, nfailover_done;
+static GFS_File shared_gf;
 
 struct worker {
 	const char *path;
@@ -47,10 +55,10 @@ static void
 wait_for_start(void)
 {
 	pthread_mutex_lock(&mutex);
-	if (++nready == NTHREADS)
+	if (++nready == NTHREADS + NSHARERS)
 		pthread_cond_broadcast(&cond);
 	else {
-		while (nready < NTHREADS)
+		while (nready < NTHREADS + NSHARERS)
 			pthread_cond_wait(&cond, &mutex);
 	}
 	pthread_mutex_unlock(&mutex);
@@ -169,12 +177,36 @@ worker_run(void *arg)
 	return (NULL);
 }
 
+/* fail over with the shared file, and read it, until the failovers end */
+static void *
+sharer_run(void *arg)
+{
+	struct worker *w = arg;
+	gfarm_error_t e;
+	int i;
+
+	if ((e = gfs_pio_pread(shared_gf, w->data, sizeof(w->data), 0,
+	    &w->size)) != GFARM_ERR_NO_ERROR)
+		error(w, "the first read", 0, e);
+
+	wait_for_start();
+
+	for (i = 0; !w->failed && !failover_done(); i++) {
+		if ((e = gfs_pio_failover(shared_gf)) != GFARM_ERR_NO_ERROR)
+			error(w, "failover", i, e);
+		else
+			check_file(w, shared_gf, i);
+		w->count++;
+	}
+	return (NULL);
+}
+
 int
 main(int argc, char **argv)
 {
 	gfarm_error_t e;
-	struct worker w[NTHREADS];
-	pthread_t threads[NTHREADS];
+	struct worker w[NTHREADS + NSHARERS];
+	pthread_t threads[NTHREADS + NSHARERS];
 	int i, failed = 0;
 
 	if (argc != NTHREADS + 2) {
@@ -190,20 +222,32 @@ main(int argc, char **argv)
 		return (2);
 	}
 	loops = atoi(argv[NTHREADS + 1]);
-	for (i = 0; i < NTHREADS; i++) {
+	/* the file of the last reader is shared */
+	if ((e = gfs_pio_open(argv[NTHREADS], GFARM_FILE_RDONLY, &shared_gf))
+	    != GFARM_ERR_NO_ERROR) {
+		fprintf(stderr, "%s: open %s: %s\n", program_name,
+		    argv[NTHREADS], gfarm_error_string(e));
+		return (2);
+	}
+	for (i = 0; i < NTHREADS + NSHARERS; i++) {
 		memset(&w[i], 0, sizeof(w[i]));
 		w[i].id = i;
-		w[i].path = argv[1 + i];
-		if (pthread_create(&threads[i], NULL, worker_run, &w[i])
-		    != 0) {
+		w[i].path = argv[i < NTHREADS ? 1 + i : NTHREADS];
+		if (pthread_create(&threads[i], NULL,
+		    i < NTHREADS ? worker_run : sharer_run, &w[i]) != 0) {
 			fprintf(stderr, "%s: pthread_create failed\n",
 			    program_name);
 			return (2);
 		}
 	}
-	for (i = 0; i < NTHREADS; i++) {
+	for (i = 0; i < NTHREADS + NSHARERS; i++) {
 		pthread_join(threads[i], NULL);
 		failed |= w[i].failed;
+	}
+	if ((e = gfs_pio_close(shared_gf)) != GFARM_ERR_NO_ERROR) {
+		fprintf(stderr, "%s: close the shared file: %s\n",
+		    program_name, gfarm_error_string(e));
+		failed = 1;
 	}
 	if (!failed) {
 		/*

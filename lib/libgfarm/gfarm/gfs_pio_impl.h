@@ -118,6 +118,7 @@ struct gfs_file {
 	struct gfs_file *held_next;	/* files held by a thread */
 	int held_count;			/* recursion of mutex by the thread */
 	int failover_secured;		/* held by a failover */
+	int failover_lent;		/* released to wait for a failover */
 };
 
 
