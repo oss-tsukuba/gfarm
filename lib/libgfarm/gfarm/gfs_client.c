@@ -913,7 +913,13 @@ gfs_client_check_failovercount_or_reset_process(
 	int fc = gfarm_filesystem_failover_count(fs);
 	int old_fc = gfs_server->failover_count;
 
-	if (old_fc == fc)
+	/*
+	 * the failover count is not enough.  the connection may have been
+	 * set to the process of another gfm_connection, e.g. by a thread
+	 * which used the connection before a failover.  gfsd rejects
+	 * the descriptors of this process then.
+	 */
+	if (old_fc == fc && gfarm_client_process_is_set(gfs_server, gfm_server))
 		return (GFARM_ERR_NO_ERROR);
 	gflog_debug(GFARM_MSG_1003900,
 	    "detected gfmd connection failover before acquring "
@@ -987,7 +993,18 @@ gfs_client_connection_and_process_acquire(
 		}
 
 		gfs_client_connection_lock(gfs_server);
-		if (gfs_client_pid(gfs_server) == 0) /* new connection */
+		/*
+		 * do not set the gfs_connection to the process of
+		 * a gfm_connection before a failover.  the gfs_connection
+		 * is shared by the threads, and the threads using
+		 * the gfm_connection after the failover would be rejected.
+		 * fail over to replace *gfm_serverp below.
+		 */
+		if (gfm_client_connection_failover_count(*gfm_serverp) <
+		    gfarm_filesystem_failover_count(
+		    gfarm_filesystem_get_by_connection(*gfm_serverp)))
+			e = GFARM_ERR_GFMD_FAILED_OVER;
+		else if (gfs_client_pid(gfs_server) == 0) /* new connection */
 			e = gfarm_client_process_set(gfs_server, *gfm_serverp);
 		else /* cached connection */
 			e = gfs_client_check_failovercount_or_reset_process(
@@ -1002,7 +1019,8 @@ gfs_client_connection_and_process_acquire(
 		    "gfarm_client_process_(re)set: %s", gfarm_error_string(e));
 		gfs_client_connection_free(gfs_server);
 
-		if (e == GFARM_ERR_NO_SUCH_PROCESS &&
+		if ((e == GFARM_ERR_NO_SUCH_PROCESS ||
+		    e == GFARM_ERR_GFMD_FAILED_OVER) &&
 		    --failover_nretries >= 0) {
 			e = gfs_client_gfmd_failover_at_connect(gfm_serverp);
 			if (e != GFARM_ERR_NO_ERROR)

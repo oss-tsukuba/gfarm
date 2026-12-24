@@ -384,8 +384,24 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     GFS_File::mutex を獲得する。gfs_replicate_from_to_internal() は、
     gf->gfm_server (の参照) と gf->fd を GFS_File::mutex を保持して
     読み出すが、gfsd による複製の間は保持しない。複製の間フェイル
-    オーバスレッドを待たせないためである。複製中に gf->fd が置き換え
-    られると複製は失敗し、リトライされる。
+    オーバスレッドを待たせないためである。gfsd コネクションを獲得する
+    間のフェイルオーバで gfm_connection が置き換えられた場合や、複製中
+    に gf->gfm_server と gf->fd が置き換えられた場合は、新しい gf->fd で
+    複製をやり直す。古い fd は、フェイルオーバ後は別のファイルのもの
+    かもしれないからである。
+
+  - gfs_connection はキャッシュされ、スレッド間で共有される。
+    gfs_client_connection_and_process_acquire() は、gfs_connection を
+    呼び出し側の gfm_connection のプロセスに設定 (process set/reset)
+    するが、その gfm_connection がフェイルオーバ前のもの (failover count
+    がファイルシステムのものより小さい) なら設定せず、フェイルオーバで
+    *gfm_serverp を置き換えてから設定する。以前は古いプロセスに設定し、
+    gfs_connection の failover count は最新になるため、その後に新しい
+    gfm_connection を使うスレッドが同じ gfs_connection を獲得しても
+    再設定されず、gfsd がそのスレッドの fd を拒否 (bad file descriptor)
+    していた。また gfs_client_check_failovercount_or_reset_process() は、
+    failover count が同じでも、gfs_connection が別の gfm_connection の
+    プロセスに設定されていれば再設定する。
 
   - gfs_pio_open() などが gfmd に open した後、GFS_File を
     gfs_file_list に加える前に、他のフェイルオーバスレッドが

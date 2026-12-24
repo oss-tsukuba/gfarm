@@ -112,6 +112,7 @@
 /regress/lib/libgfarm/gfarm/gfarm_error_to_errno/all_errno
 /regress/lib/libgfarm/gfarm/gfm_inode_or_name_op_test/gfm_inode_or_name_op_test
 /regress/lib/libgfarm/gfarm/gfs_pio_failover_threads/gfs_pio_failover_threads
+/regress/lib/libgfarm/gfarm/gfs_replicate_failover_threads/gfs_replicate_failover_threads
 /regress/lib/libgfarm/gfarm/gfs_pio_reconnect_threads/gfs_pio_reconnect_threads
 /regress/lib/libgfarm/gfarm/gfs_dir_test/gfs_dir_test
 /regress/lib/libgfarm/gfarm/gfs_getxattr_cached/size0
