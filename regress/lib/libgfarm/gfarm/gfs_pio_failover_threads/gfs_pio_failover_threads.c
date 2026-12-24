@@ -20,6 +20,11 @@
  * just before a failover by another thread ended was not reopened by it,
  * and the process aborted by an assertion that the files in the list
  * use the same connection.
+ *
+ * The files have different contents, so that a read with a descriptor
+ * of another file is detected.  Each gfs_pio_failover() must increase
+ * the failover count of the filesystem, i.e. fail over by itself, or
+ * wait for a failover by another thread.
  */
 
 #include <pthread.h>
@@ -31,12 +36,14 @@
 #include <gfarm/gfarm.h>
 
 #include "gfs_failover.h"
+#include "gfs_misc.h"
+#include "filesystem.h"
 
 #define	NTHREADS	4	/* the first half fail over */
 #define	NSHARERS	3	/* share a GFS_File, and fail over with it */
 #define	NOPENERS	4	/* open and close a file repeatedly */
 #define	NWORKERS	(NTHREADS + NSHARERS + NOPENERS)
-#define	BUFSIZE		256
+#define	BUFSIZE		1024
 #define	TIME_LIMIT	60	/* seconds */
 
 static const char *program_name = "gfs_pio_failover_threads";
@@ -46,6 +53,7 @@ static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
 static int nready, nfailover_started, nfailover_done;
 static GFS_File shared_gf;
+static struct gfarm_filesystem *fs;
 
 struct worker {
 	const char *path;
@@ -118,6 +126,22 @@ error(struct worker *w, const char *diag, int i, gfarm_error_t e)
 	w->failed = 1;
 }
 
+/* gfs_pio_failover(), which must increase the failover count */
+static gfarm_error_t
+failover(struct worker *w, GFS_File gf, int i)
+{
+	gfarm_error_t e;
+	int fc = gfarm_filesystem_failover_count(fs);
+
+	if ((e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR)
+		error(w, "failover", i, e);
+	else if (gfarm_filesystem_failover_count(fs) <= fc) {
+		e = GFARM_ERR_UNKNOWN;
+		error(w, "failover count not increased", i, e);
+	}
+	return (e);
+}
+
 /* read the whole file with gfs_pio_pread(), and gfs_fstat() it */
 static void
 check_file(struct worker *w, GFS_File gf, int i)
@@ -165,10 +189,8 @@ worker_run(void *arg)
 
 		if (does_failover) {
 			set_failover_started();
-			if ((e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR) {
-				error(w, "failover", i, e);
+			if (failover(w, gf, i) != GFARM_ERR_NO_ERROR)
 				break;
-			}
 		}
 		during = failovers_in_progress();
 		check_file(w, gf, i);
@@ -199,9 +221,7 @@ sharer_run(void *arg)
 	wait_for_start();
 
 	for (i = 0; !w->failed && !failover_done(); i++) {
-		if ((e = gfs_pio_failover(shared_gf)) != GFARM_ERR_NO_ERROR)
-			error(w, "failover", i, e);
-		else
+		if (failover(w, shared_gf, i) == GFARM_ERR_NO_ERROR)
 			check_file(w, shared_gf, i);
 		w->count++;
 	}
@@ -272,6 +292,8 @@ main(int argc, char **argv)
 		    argv[NTHREADS], gfarm_error_string(e));
 		return (2);
 	}
+	/* no other thread uses it yet */
+	fs = gfarm_filesystem_get_by_connection(gfs_pio_metadb(shared_gf));
 	for (i = 0; i < NWORKERS; i++) {
 		memset(&w[i], 0, sizeof(w[i]));
 		w[i].id = i;

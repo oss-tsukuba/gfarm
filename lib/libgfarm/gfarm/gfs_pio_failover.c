@@ -183,8 +183,19 @@ gfs_pio_reopen(struct gfarm_filesystem *fs, GFS_File gf)
 		if (e != GFARM_ERR_GFMD_FAILED_OVER)
 			gf->error = e;
 		return (e);
-	} else if (gfm_server != gf->gfm_server ||
-	    type != GFS_DT_REG || ino != gf->ino) {
+	} else if (gfm_server != gf->gfm_server) {
+		/*
+		 * the connection to gfmd which this failover made is lost
+		 * again, e.g. by another thread which uses a path, and
+		 * gfm_open_fd() made another connection.  the file is not
+		 * stale.  retry the failover with the new connection.
+		 */
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "gfs_pio_reopen(%s): reconnected to gfmd during the "
+		    "failover", gfs_pio_url(gf));
+		(void)gfm_close_fd(gfm_server, fd, NULL, NULL);
+		e = GFARM_ERR_GFMD_FAILED_OVER;
+	} else if (type != GFS_DT_REG || ino != gf->ino) {
 		e = GFARM_ERR_STALE_FILE_HANDLE;
 	} else {
 		gf->fd = fd;
@@ -551,12 +562,13 @@ acquire_valid_connection(struct gfm_connection *gfm_server, const char *host,
  */
 static gfarm_error_t
 failover_failed_while_waiting(struct gfarm_filesystem *fs,
-	unsigned int arrival_seq)
+	unsigned int nended_at_arrival)
 {
-	unsigned int seq;
-	gfarm_error_t e = gfarm_filesystem_failover_error(fs, &seq);
+	unsigned int nended;
+	gfarm_error_t e = gfarm_filesystem_failover_error(fs, &nended);
 
-	if (e != GFARM_ERR_NO_ERROR && (int)(seq - arrival_seq) > 0) {
+	/* the failover has ended after the arrival, even if it wraps around */
+	if (e != GFARM_ERR_NO_ERROR && (int)(nended - nended_at_arrival) > 0) {
 		gflog_debug(GFARM_MSG_UNFIXED,
 		    "the failover which this thread waited for failed: %s",
 		    gfarm_error_string(e));
@@ -575,13 +587,16 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 	struct gfm_connection *gfm_server0 = gfm_server;
 	char *host = NULL, *user = NULL;
 	int fc, i, ok = 0;
-	unsigned int arrival_seq;
+	unsigned int nended_at_arrival;
 
 	if (gfm_server) {
 		fs = gfarm_filesystem_get_by_connection(gfm_server);
-		/* the failover processing of any filesystem is in progress */
-		if (gfarm_filesystem_in_failover_process(fs) ||
-		    gfs_pio_failover_by_self()) {
+		/*
+		 * called by the failover processing of this thread, of
+		 * this or another filesystem.  only one failover runs at
+		 * a time, see gfs_pio_failover_begin().
+		 */
+		if (gfs_pio_failover_by_self()) {
 			e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 			gflog_debug(GFARM_MSG_1003964,
 			    "gfmd connection failover process called "
@@ -594,10 +609,10 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 		 * while this thread waits for it below.
 		 */
 		gfm_client_connection_addref(gfm_server0);
-		arrival_seq = gfs_pio_failover_begin(
+		nended_at_arrival = gfs_pio_failover_begin(
 		    gfarm_filesystem_opened_file_list(fs));
 		gfarm_filesystem_set_in_failover_process(fs, 1);
-		if ((e = failover_failed_while_waiting(fs, arrival_seq))
+		if ((e = failover_failed_while_waiting(fs, nended_at_arrival))
 		    != GFARM_ERR_NO_ERROR)
 			goto end;
 		fc = gfarm_filesystem_failover_count(fs);
@@ -637,19 +652,22 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 	} else {
 		fs = gfarm_filesystem_get(host0, port);
 		assert(fs != NULL);
-		/* the failover processing of any filesystem is in progress */
-		if (gfarm_filesystem_in_failover_process(fs) ||
-		    gfs_pio_failover_by_self()) {
+		/*
+		 * called by the failover processing of this thread, of
+		 * this or another filesystem.  only one failover runs at
+		 * a time, see gfs_pio_failover_begin().
+		 */
+		if (gfs_pio_failover_by_self()) {
 			e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 			gflog_debug(GFARM_MSG_1003965,
 			    "gfmd connection failover process called "
 			    "recursively");
 			return (e);
 		}
-		arrival_seq = gfs_pio_failover_begin(
+		nended_at_arrival = gfs_pio_failover_begin(
 		    gfarm_filesystem_opened_file_list(fs));
 		gfarm_filesystem_set_in_failover_process(fs, 1);
-		if ((e = failover_failed_while_waiting(fs, arrival_seq))
+		if ((e = failover_failed_while_waiting(fs, nended_at_arrival))
 		    != GFARM_ERR_NO_ERROR)
 			goto end;
 		if (!gfarm_filesystem_failover_detected(fs)) {
@@ -733,7 +751,7 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 			e = GFARM_ERR_OPERATION_TIMED_OUT;
 		/* the number of the ended failovers after this one ends */
 		gfarm_filesystem_set_failover_error(fs, e,
-		    gfs_pio_failover_seq() + 1);
+		    gfs_pio_failover_nended() + 1);
 		gflog_debug(GFARM_MSG_1003392,
 		    "failover failed: %s", gfarm_error_string(e));
 	}
@@ -754,6 +772,9 @@ error_all:
 
 	if (gfl != NULL)
 		gfs_pio_file_list_foreach(gfl, set_error, &e);
+	/* the threads which waited for this failover return the error */
+	gfarm_filesystem_set_failover_error(fs, e,
+	    gfs_pio_failover_nended() + 1);
 	gfarm_filesystem_set_in_failover_process(fs, 0);
 	gfs_pio_failover_end(gfarm_filesystem_opened_file_list(fs));
 	if (gfm_server0 != NULL)

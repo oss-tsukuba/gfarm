@@ -10,10 +10,21 @@ gftmp2=$gftmp.2
 gftmp3=$gftmp.3
 gftmp4=$gftmp.4
 
-trap 'gfrm -f $gftmp1 $gftmp2 $gftmp3 $gftmp4; exit $exit_trap' $trap_sigs
+trap 'gfrm -f $gftmp1 $gftmp2 $gftmp3 $gftmp4; rm -f $localtmp;
+	exit $exit_trap' $trap_sigs
 
-if gfreg $data/65byte $gftmp1 && gfreg $data/65byte $gftmp2 &&
-   gfreg $data/65byte $gftmp3 && gfreg $data/65byte $gftmp4; then
+# different contents and sizes, so that a read of a wrong file is detected
+registered() {
+	i=1
+	for f in $gftmp1 $gftmp2 $gftmp3 $gftmp4; do
+		awk -v i=$i 'BEGIN { for (j = 0; j < i * 10; j++)
+			printf "file%d-%d\n", i, j }' > $localtmp &&
+		gfreg $localtmp $f || return 1
+		i=`expr $i + 1`
+	done
+}
+
+if registered; then
 	if $testbin/gfs_pio_failover_threads \
 	    $gftmp1 $gftmp2 $gftmp3 $gftmp4 10; then
 		exit_code=$exit_pass
@@ -23,4 +34,5 @@ else
 fi
 
 gfrm -f $gftmp1 $gftmp2 $gftmp3 $gftmp4
+rm -f $localtmp
 exit $exit_code

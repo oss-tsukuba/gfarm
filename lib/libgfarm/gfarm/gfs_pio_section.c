@@ -713,7 +713,17 @@ gfarm_schedule_file_cache(GFS_File gf, char **hostp, gfarm_int32_t *portp,
 	if (gfarm_ctxp->on_demand_replication &&
 	    e == GFARM_ERR_NO_ERROR &&
 	    !gfm_canonical_hostname_is_local(gf->gfm_server, host)) {
+		int nlocks;
+
+		/*
+		 * the caller holds gf->mutex.  release it during the
+		 * replication, otherwise a failover by another thread,
+		 * and every thread waiting for it, would wait until
+		 * the replication of the whole file ends.
+		 */
+		nlocks = gfs_pio_file_release(gf, __func__);
 		e = gfs_replicate_to_local(gf, host, port);
+		gfs_pio_file_take_back(gf, nlocks, __func__);
 		if (e == GFARM_ERR_NO_ERROR) {
 			free(host);
 			/*

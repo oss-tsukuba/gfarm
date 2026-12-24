@@ -995,14 +995,18 @@ gfs_client_connection_and_process_acquire(
 		gfs_client_connection_lock(gfs_server);
 		/*
 		 * do not set the gfs_connection to the process of
-		 * a gfm_connection before a failover.  the gfs_connection
-		 * is shared by the threads, and the threads using
-		 * the gfm_connection after the failover would be rejected.
-		 * fail over to replace *gfm_serverp below.
+		 * a gfm_connection before a failover, or of one which is
+		 * purged from the cache, e.g. because a failover replaced
+		 * it by another connection at a retry, with the same
+		 * failover count.  the gfs_connection is shared by
+		 * the threads, and the threads using the current
+		 * gfm_connection would be rejected.  replace *gfm_serverp
+		 * by gfs_client_gfmd_failover_at_connect() below.
 		 */
 		if (gfm_client_connection_failover_count(*gfm_serverp) <
 		    gfarm_filesystem_failover_count(
-		    gfarm_filesystem_get_by_connection(*gfm_serverp)))
+		    gfarm_filesystem_get_by_connection(*gfm_serverp)) ||
+		    !gfm_client_is_connection_valid(*gfm_serverp))
 			e = GFARM_ERR_GFMD_FAILED_OVER;
 		else if (gfs_client_pid(gfs_server) == 0) /* new connection */
 			e = gfarm_client_process_set(gfs_server, *gfm_serverp);

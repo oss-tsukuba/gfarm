@@ -98,6 +98,10 @@ README.MT-safe
 	gfs_pio_mutex_lock (struct gfs_file::mutex)
 	    -> struct gfs_file_list::mutex
 	    e.g. gfs_pio_close() removes the file from the list.
+	gfs_pio_mutex_lock (struct gfs_file::mutex)
+	    -> failover.mutex in gfs_pio.c
+	gfs_pio_mutex_lock (struct gfs_file::mutex)
+	    -> struct gfarm_filesystem::mutex
 	struct gfs_file_list::mutex -> struct gfs_file::mutex is not allowed,
 	    except for a trylock and an unlock by the failover thread.
 
@@ -108,12 +112,12 @@ README.MT-safe
   it waits without struct gfs_file_list::mutex until the file is
   released, then tries again.  A thread which waits until the failover
   processing ends releases struct gfs_file::mutex which it holds, and
-  takes it again after that.  Only the failover thread may use the file
-  in the meantime, since the operation of the waiting thread is in
-  progress.  Another thread which takes struct gfs_file::mutex of the
-  file releases it at once, and waits until the waiting thread takes it
-  again.  While the failover processing is in progress, threads other
-  than the failover thread do not take struct gfs_file::mutex.
+  takes it again after that.  A thread may also release a file during
+  a long operation which does not need it, e.g. an on-demand replication
+  (gfs_pio_file_release() and gfs_pio_file_take_back()).  Other threads
+  do not use a file released so until it is taken again.  See the
+  comment at the top of gfs_pio.c and "gfm_connection フェイルオーバと
+  スレッド" in doc/internal/ja/libgfarm-internal.txt for the details.
   Thus the following rules must be kept:
 	- a thread holds at most one GFS_File at a time.
 	  the failover thread is the only exception.

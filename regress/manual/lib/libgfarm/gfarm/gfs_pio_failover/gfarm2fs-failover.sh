@@ -16,6 +16,8 @@
 #	then close and verify it.
 # - write_whole: create, write and close a file, then verify it.
 # - stat_dir: list the directory with the attributes.
+#
+# exits with 6 (unsupported), if gfarm2fs is not installed.
 
 : ${srcdir:=.}
 
@@ -28,14 +30,17 @@ GFDIR=/tmp/gfarm2fs_failover_test
 DIR=$MNT$GFDIR
 BS=65536
 NBLOCKS=256	# 16 MiB
+HANG_TIMEOUT=120	# seconds after $DURATION, to regard as a hang
+EXIT_UNSUPPORTED=6
 
 if ! type gfarm2fs >/dev/null 2>&1; then
 	echo "gfarm2fs is not installed, skipped"
-	exit 0
+	exit $EXIT_UNSUPPORTED
 fi
 
 cleanup() {
-	fusermount -u $MNT 2>/dev/null
+	# -z: a process which hangs may still use it
+	fusermount -u -z $MNT 2>/dev/null
 	rmdir $MNT 2>/dev/null
 	rm -rf $LTMP
 	gfrm -rf $GFDIR 2>/dev/null
@@ -172,6 +177,7 @@ watch_master() {
 }
 
 cleanup
+trap '${srcdir}/failover-loop-end.sh; cleanup; exit 1' 1 2 15
 if ! mkdir -p $MNT $LTMP || ! gfmkdir $GFDIR; then
 	echo "cannot create the directories"
 	cleanup
@@ -202,12 +208,18 @@ write_opened w2 & pids="$pids $!"
 write_whole w3 & pids="$pids $!"
 write_whole w4 & pids="$pids $!"
 stat_dir & pids="$pids $!"
+nworkers=`echo $pids | wc -w`
 watch_master & pids="$pids $!"
-# the first failover starts at once, after the workers open their files
+# start the failovers 2 seconds later, after the workers open their files
 sleep 2
 ${srcdir}/failover-loop-start.sh `expr $DURATION - 2` &
+# a worker which hangs in gfarm2fs is a failure
+( sleep `expr $DURATION + $HANG_TIMEOUT`; touch $LTMP/timeout;
+  kill $pids 2>/dev/null ) &
+watchdog=$!
 # wait for the workers, but not for failover-loop-start.sh
 wait $pids
+kill $watchdog 2>/dev/null
 
 ${srcdir}/failover-loop-end.sh
 
@@ -215,7 +227,10 @@ ${srcdir}/failover-loop-end.sh
 for done in $LTMP/done.*; do
 	echo "`basename $done | sed 's/^done\.//'`: `cat $done`"
 done
-if [ `ls $LTMP/done.* | wc -l` -ne 9 ]; then
+if [ -f $LTMP/timeout ]; then
+	error "some processes hung, and were killed"
+fi
+if [ `ls $LTMP/done.* | wc -l` -ne $nworkers ]; then
 	error "some processes did not finish:" `ls $LTMP/done.*`
 fi
 failovers=`cat $LTMP/failovers 2>/dev/null`

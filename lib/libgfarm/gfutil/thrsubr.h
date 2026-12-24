@@ -1,5 +1,19 @@
 struct timespec;
 
+/*
+ * load and store a variable which is read without a lock, e.g. as
+ * a hint.  they are not data races, but they do not order other memory
+ * accesses.
+ */
+#ifdef __GNUC__
+#define GFARM_LOAD_RELAXED(p)		__atomic_load_n((p), __ATOMIC_RELAXED)
+#define GFARM_STORE_RELAXED(p, v) \
+	__atomic_store_n((p), (v), __ATOMIC_RELAXED)
+#else
+#define GFARM_LOAD_RELAXED(p)		(*(p))
+#define GFARM_STORE_RELAXED(p, v)	(*(p) = (v))
+#endif
+
 void gfarm_mutex_init(pthread_mutex_t *, const char *, const char *);
 void gfarm_mutex_recursive_init(pthread_mutex_t *, const char *, const char *);
 void gfarm_mutex_lock(pthread_mutex_t *, const char *, const char *);

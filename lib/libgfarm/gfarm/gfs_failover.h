@@ -27,9 +27,11 @@ struct gfs_failover_file_ops {
 /* gfs_pio.c */
 void gfs_pio_file_lock(GFS_File, const char *);
 void gfs_pio_file_unlock(GFS_File, const char *);
+int gfs_pio_file_release(GFS_File, const char *);
+void gfs_pio_file_take_back(GFS_File, int, const char *);
 struct gfs_file_list;
 int gfs_pio_failover_by_self(void);
-unsigned int gfs_pio_failover_seq(void);
+unsigned int gfs_pio_failover_nended(void);
 unsigned int gfs_pio_failover_begin(struct gfs_file_list *);
 void gfs_pio_failover_end(struct gfs_file_list *);
 

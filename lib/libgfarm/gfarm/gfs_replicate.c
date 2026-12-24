@@ -126,24 +126,28 @@ gfs_replicate_file_to(const char *file, const char *dsthost, int flags)
 }
 
 
-/* XXX FIXME */
+/*
+ * try a replication of gf once.
+ * *replacedp is set, if a failover by another thread replaced gf->fd,
+ * which this try read.  the result is not reliable then, see below.
+ * *acquiredp is set, if the connection to gfsd is acquired.
+ */
 static gfarm_error_t
-gfs_replicate_from_to_internal(GFS_File gf, char *srchost, int srcport,
-	char *dsthost, int dstport)
+replicate_from_to_once(GFS_File gf, char *srchost, int srcport,
+	char *dsthost, int dstport, int *replacedp, int *acquiredp)
 {
 	gfarm_error_t e;
 	struct gfm_connection *gfm_server, *gfm_server0;
 	struct gfs_connection *gfs_server;
-	int fd, replaced, should_failover;
-	int gfsd_nretries = GFS_CONN_RETRY_COUNT;
-	int failover_nretries = GFS_FAILOVER_RETRY_COUNT;
+	int fd;
 
-retry:
 	/*
 	 * the failover thread may replace gf->gfm_server and gf->fd, and
 	 * free the connection.  read them under gf->mutex, but do not hold
 	 * it during the replication, which would make the failover wait.
-	 * keep a reference to gfm_server0 to see whether they are replaced.
+	 * one reference to gfm_server0 identifies the connection which
+	 * gf->fd belongs to.  the other one, gfm_server, may be replaced
+	 * by gfs_client_connection_and_process_acquire().
 	 */
 	gfs_pio_file_lock(gf, __func__);
 	gfm_server0 = gfs_pio_metadb(gf);
@@ -152,72 +156,94 @@ retry:
 	gfm_client_connection_addref(gfm_server);
 	fd = gfs_pio_fileno(gf);
 	gfs_pio_file_unlock(gf, __func__);
-	/* this may replace gfm_server by a failover, see below */
+
 	e = gfs_client_connection_and_process_acquire(
 	    &gfm_server, dsthost, dstport, &gfs_server, NULL);
-	replaced = e == GFARM_ERR_NO_ERROR && gfm_server != gfm_server0;
+	*acquiredp = e == GFARM_ERR_NO_ERROR;
+	*replacedp = e == GFARM_ERR_NO_ERROR && gfm_server != gfm_server0;
 	gfm_client_connection_delref(gfm_server);
 	if (e != GFARM_ERR_NO_ERROR) {
-		gfm_client_connection_delref(gfm_server0);
 		gflog_debug(GFARM_MSG_1001388,
 			"acquirement of client connection failed: %s",
 			gfarm_error_string(e));
-		return (e);
-	}
-	if (replaced) {
+	} else if (*replacedp) {
 		/*
-		 * the gfs_connection is set to the process of the new
-		 * gfm_connection, and fd is a descriptor of the old one.
-		 * read gf->fd again, which the failover has reopened.
+		 * a failover replaced the gfm_connection, and
+		 * the gfs_connection is set to its process.  fd is
+		 * a descriptor of the old one.  do not use it.
 		 */
 		gfs_client_connection_free(gfs_server);
 		e = GFARM_ERR_GFMD_FAILED_OVER;
-		should_failover = 0;
 	} else {
 		e = gfs_client_replica_add_from(gfs_server,
 		    srchost, srcport, fd);
 		gfs_client_connection_free(gfs_server);
-
 		/*
-		 * if a failover by another thread replaced gf->fd during
-		 * the replication, gfsd may have used the old fd, which may
-		 * belong to another file after the failover.  retry with
-		 * the new fd, even if it succeeded.
-		 * GFARM_ERR_ALREADY_EXISTS by the retry means that
-		 * the replica has been made.
+		 * if a failover replaced gf->fd during the replication,
+		 * gfsd may have used the old fd, which may belong to
+		 * another file after the failover.
 		 */
 		gfs_pio_file_lock(gf, __func__);
-		replaced = gfs_pio_metadb(gf) != gfm_server0 ||
+		*replacedp = gfs_pio_metadb(gf) != gfm_server0 ||
 		    gfs_pio_fileno(gf) != fd;
-		should_failover = !replaced && e != GFARM_ERR_NO_ERROR &&
-		    gfs_pio_should_failover(gf, e);
 		gfs_pio_file_unlock(gf, __func__);
 	}
 	gfm_client_connection_delref(gfm_server0);
+	return (e);
+}
 
-	if (replaced) {
-		gflog_debug(GFARM_MSG_UNFIXED,
-		    "fd %d is replaced by a failover: %s",
-		    fd, gfarm_error_string(e));
-		if (--failover_nretries >= 0)
-			goto retry;
-		e = GFARM_ERR_GFMD_FAILED_OVER;
-	} else if (e != GFARM_ERR_NO_ERROR) {
+/* XXX FIXME */
+static gfarm_error_t
+gfs_replicate_from_to_internal(GFS_File gf, char *srchost, int srcport,
+	char *dsthost, int dstport)
+{
+	gfarm_error_t e;
+	int replaced, acquired, should_failover, succeeded = 0;
+	int gfsd_nretries = GFS_CONN_RETRY_COUNT;
+	int failover_nretries = GFS_FAILOVER_RETRY_COUNT;
+
+	for (;;) {
+		e = replicate_from_to_once(gf, srchost, srcport,
+		    dsthost, dstport, &replaced, &acquired);
+		if (replaced) {
+			/*
+			 * retry with the new gf->fd, even if it succeeded.
+			 * GFARM_ERR_ALREADY_EXISTS by the retry means that
+			 * this replication has made the replica.
+			 */
+			gflog_debug(GFARM_MSG_UNFIXED,
+			    "gf->fd is replaced by a failover: %s",
+			    gfarm_error_string(e));
+			if (e == GFARM_ERR_NO_ERROR)
+				succeeded = 1;
+			if (--failover_nretries >= 0)
+				continue;
+			e = GFARM_ERR_GFMD_FAILED_OVER;
+			break;
+		}
+		if (e == GFARM_ERR_NO_ERROR || !acquired)
+			break;
 		gflog_debug(GFARM_MSG_1003982,
 		    "gfs_client_replica_add_from: %s",
 		    gfarm_error_string(e));
 		if (gfs_client_is_connection_error(e) &&
 		    --gfsd_nretries >= 0)
-			goto retry;
-		if (should_failover &&
-		    --failover_nretries >= 0) {
-			if ((e = gfs_pio_failover(gf)) == GFARM_ERR_NO_ERROR)
-				goto retry;
+			continue;
+		/* gfs_pio_should_failover() reads gf->gfm_server */
+		gfs_pio_file_lock(gf, __func__);
+		should_failover = gfs_pio_should_failover(gf, e);
+		gfs_pio_file_unlock(gf, __func__);
+		if (!should_failover || --failover_nretries < 0)
+			break;
+		if ((e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR) {
 			gflog_debug(GFARM_MSG_1003983,
 			    "gfs_pio_failover: %s",
 			    gfarm_error_string(e));
+			break;
 		}
 	}
+	if (e == GFARM_ERR_ALREADY_EXISTS && succeeded)
+		return (GFARM_ERR_NO_ERROR);
 	if ((e == GFARM_ERR_ALREADY_EXISTS || e == GFARM_ERR_FILE_BUSY) &&
 	    (gfsd_nretries != GFS_CONN_RETRY_COUNT ||
 	     failover_nretries != GFS_FAILOVER_RETRY_COUNT)) {

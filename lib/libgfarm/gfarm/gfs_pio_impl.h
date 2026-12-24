@@ -119,6 +119,8 @@ struct gfs_file {
 	int held_count;			/* recursion of mutex by the thread */
 	int failover_secured;		/* held by the failover thread */
 	int failover_lent;		/* released until the failover ends */
+	int released;			/* see gfs_pio_file_release() */
+	pthread_t releaser;		/* the thread which released it */
 };
 
 

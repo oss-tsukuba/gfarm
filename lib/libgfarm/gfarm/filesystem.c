@@ -61,11 +61,11 @@ struct gfarm_filesystem {
 	/*
 	 * the error of the last failover processing, and the number of
 	 * the ended failovers in the process at its end, see
-	 * gfs_pio_failover_seq().  written and read only by the failover
+	 * gfs_pio_failover_nended().  written and read only by the failover
 	 * thread.
 	 */
 	gfarm_error_t failover_error;
-	unsigned int failover_error_seq;
+	unsigned int failover_error_nended;
 
 	pthread_mutex_t mutex;
 };
@@ -190,7 +190,7 @@ gfarm_filesystem_new(struct gfarm_filesystem **fsp)
 	fs->failover_count = 0;
 	fs->in_failover_process = 0;
 	fs->failover_error = GFARM_ERR_NO_ERROR;
-	fs->failover_error_seq = 0;
+	fs->failover_error_nended = 0;
 
 	gfarm_mutex_init(&fs->mutex, diag, mutex_what);
 
@@ -502,13 +502,8 @@ gfarm_filesystem_opened_file_list(struct gfarm_filesystem *fs)
 }
 
 /* the fields read without a lock, see their comments above */
-#ifdef __GNUC__
-#define LOAD_UNLOCKED(p)	__atomic_load_n((p), __ATOMIC_RELAXED)
-#define STORE_UNLOCKED(p, v)	__atomic_store_n((p), (v), __ATOMIC_RELAXED)
-#else
-#define LOAD_UNLOCKED(p)	(*(p))
-#define STORE_UNLOCKED(p, v)	(*(p) = (v))
-#endif
+#define LOAD_UNLOCKED(p)	GFARM_LOAD_RELAXED(p)
+#define STORE_UNLOCKED(p, v)	GFARM_STORE_RELAXED(p, v)
 
 int
 gfarm_filesystem_failover_detected(struct gfarm_filesystem *fs)
@@ -537,18 +532,18 @@ gfarm_filesystem_set_failover_count(struct gfarm_filesystem *fs, int count)
 
 gfarm_error_t
 gfarm_filesystem_failover_error(struct gfarm_filesystem *fs,
-	unsigned int *seqp)
+	unsigned int *nendedp)
 {
-	*seqp = fs->failover_error_seq;
+	*nendedp = fs->failover_error_nended;
 	return (fs->failover_error);
 }
 
 void
 gfarm_filesystem_set_failover_error(struct gfarm_filesystem *fs,
-	gfarm_error_t e, unsigned int seq)
+	gfarm_error_t e, unsigned int nended)
 {
 	fs->failover_error = e;
-	fs->failover_error_seq = seq;
+	fs->failover_error_nended = nended;
 }
 
 /* whether the calling thread is the failover thread of this filesystem */

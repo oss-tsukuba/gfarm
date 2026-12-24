@@ -159,6 +159,14 @@ gfs_pio_mutex_destroy(pthread_mutex_t *mutex, const char *where)
  *   operation, and its own gf->held_count is mixed with the one of the
  *   waiting thread.
  *   gf->failover_lent is written under failover.mutex and gf->mutex.
+ * - a thread may release a file which it holds during a long operation
+ *   which does not need the file to be locked, e.g. a replication by
+ *   gfsd, by gfs_pio_file_release(), so that a failover does not wait
+ *   for the operation.  other threads wait until the thread takes it
+ *   again by gfs_pio_file_take_back(), as gf->failover_lent, but the
+ *   thread itself may take it in the meantime.
+ *   gf->released and gf->releaser are written under failover.mutex and
+ *   gf->mutex.
  * - while the failover processing is in progress, threads other than
  *   the failover thread do not take gf->mutex, otherwise threads which
  *   keep using files may make the failover thread wait forever.
@@ -176,8 +184,10 @@ static struct {
 	pthread_mutex_t mutex;
 	pthread_cond_t cond;
 	pthread_t thread;	/* the failover thread */
-	unsigned int events;	/* a file is released during the failover */
-	unsigned int seq;	/* the number of the ended failovers */
+	/* the number of the files released during the failover processing */
+	unsigned int nreleases;
+	/* the number of the ended failover processings, it wraps around */
+	unsigned int nended;
 } failover = {
 	PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER
 };
@@ -185,15 +195,8 @@ static const char failover_what[] = "gfs_pio failover";
 
 /* written under failover.mutex, read without it as a hint */
 static int failover_active;
-#ifdef __GNUC__
-#define FAILOVER_IS_ACTIVE() \
-	__atomic_load_n(&failover_active, __ATOMIC_RELAXED)
-#define FAILOVER_SET_ACTIVE(b) \
-	__atomic_store_n(&failover_active, (b), __ATOMIC_RELAXED)
-#else /* a hint, it is read once for each lock and unlock */
-#define FAILOVER_IS_ACTIVE()	(failover_active)
-#define FAILOVER_SET_ACTIVE(b)	(failover_active = (b))
-#endif
+#define FAILOVER_IS_ACTIVE()	GFARM_LOAD_RELAXED(&failover_active)
+#define FAILOVER_SET_ACTIVE(b)	GFARM_STORE_RELAXED(&failover_active, (b))
 
 #define FAILOVER_RETRY_INTERVAL_NSEC	100000000 /* 100 msec */
 
@@ -331,7 +334,7 @@ failover_wait(const char *where)
 				gfarm_mutex_unlock(&gf->mutex,
 				    where, "GFS_File");
 		}
-		failover.events++;
+		failover.nreleases++;
 		gfarm_cond_broadcast(&failover.cond, where, failover_what);
 	}
 	while (FAILOVER_IS_ACTIVE())
@@ -357,17 +360,29 @@ failover_wait(const char *where)
 }
 
 /*
- * wait until the thread which released `gf' to wait for a failover
- * takes it again.  called after releasing gf->mutex.
+ * whether the operation of another thread is in progress on `gf',
+ * which the thread released to wait for a failover, or during a long
+ * operation.  called with gf->mutex or failover.mutex held.
+ */
+static int
+file_is_lent(GFS_File gf)
+{
+	return (gf->failover_lent ||
+	    (gf->released && !pthread_equal(gf->releaser, pthread_self())));
+}
+
+/*
+ * wait until the thread which released `gf' takes it again.
+ * called after releasing gf->mutex.
  */
 static void
 failover_wait_lent(GFS_File gf, const char *where)
 {
 	gfarm_mutex_lock(&failover.mutex, where, failover_what);
 	/* this thread may have made the failover thread fail to take it */
-	failover.events++;
+	failover.nreleases++;
 	gfarm_cond_broadcast(&failover.cond, where, failover_what);
-	while (gf->failover_lent)
+	while (file_is_lent(gf))
 		gfarm_cond_wait(&failover.cond, &failover.mutex,
 		    where, failover_what);
 	gfarm_mutex_unlock(&failover.mutex, where, failover_what);
@@ -377,7 +392,7 @@ static void
 failover_notify_release(const char *where)
 {
 	gfarm_mutex_lock(&failover.mutex, where, failover_what);
-	failover.events++;
+	failover.nreleases++;
 	gfarm_cond_broadcast(&failover.cond, where, failover_what);
 	gfarm_mutex_unlock(&failover.mutex, where, failover_what);
 }
@@ -387,14 +402,14 @@ static void
 failover_secure_files(struct gfs_file_list *gfl, const char *where)
 {
 	GFS_File gf;
-	unsigned int events;
+	unsigned int nreleases;
 	int busy;
 	struct timeval now;
 	struct timespec timeout;
 
 	for (;;) {
 		gfarm_mutex_lock(&failover.mutex, where, failover_what);
-		events = failover.events;
+		nreleases = failover.nreleases;
 		gfarm_mutex_unlock(&failover.mutex, where, failover_what);
 
 		busy = 0;
@@ -424,7 +439,7 @@ failover_secure_files(struct gfs_file_list *gfl, const char *where)
 			timeout.tv_nsec -= GFARM_SECOND_BY_NANOSEC;
 		}
 		gfarm_mutex_lock(&failover.mutex, where, failover_what);
-		while (failover.events == events &&
+		while (failover.nreleases == nreleases &&
 		    gfarm_cond_timedwait(&failover.cond, &failover.mutex,
 		    &timeout, where, failover_what))
 			;
@@ -434,32 +449,32 @@ failover_secure_files(struct gfs_file_list *gfl, const char *where)
 
 /* the number of the ended failovers, of any filesystem */
 unsigned int
-gfs_pio_failover_seq(void)
+gfs_pio_failover_nended(void)
 {
-	unsigned int seq;
+	unsigned int nended;
 
-	gfarm_mutex_lock(&failover.mutex, "gfs_pio_failover_seq",
+	gfarm_mutex_lock(&failover.mutex, "gfs_pio_failover_nended",
 	    failover_what);
-	seq = failover.seq;
-	gfarm_mutex_unlock(&failover.mutex, "gfs_pio_failover_seq",
+	nended = failover.nended;
+	gfarm_mutex_unlock(&failover.mutex, "gfs_pio_failover_nended",
 	    failover_what);
-	return (seq);
+	return (nended);
 }
 
 /*
  * called by a failover of the filesystem whose opened files are `gfl'.
  * waits for a failover by another thread, then holds all the files.
- * returns gfs_pio_failover_seq() when this function is called, to tell
+ * returns gfs_pio_failover_nended() when this function is called, to tell
  * which failovers have ended while waiting.
  */
 unsigned int
 gfs_pio_failover_begin(struct gfs_file_list *gfl)
 {
 	static const char diag[] = "gfs_pio_failover_begin";
-	unsigned int arrival_seq;
+	unsigned int nended_at_arrival;
 
 	gfarm_mutex_lock(&failover.mutex, diag, failover_what);
-	arrival_seq = failover.seq;
+	nended_at_arrival = failover.nended;
 	gfarm_mutex_unlock(&failover.mutex, diag, failover_what);
 	for (;;) {
 		gfarm_mutex_lock(&failover.mutex, diag, failover_what);
@@ -472,7 +487,8 @@ gfs_pio_failover_begin(struct gfs_file_list *gfl)
 	FAILOVER_SET_ACTIVE(1);
 	gfarm_mutex_unlock(&failover.mutex, diag, failover_what);
 
-	failover_secure_files(gfl, diag);	return (arrival_seq);
+	failover_secure_files(gfl, diag);
+	return (nended_at_arrival);
 }
 
 void
@@ -491,7 +507,7 @@ gfs_pio_failover_end(struct gfs_file_list *gfl)
 	gfarm_mutex_unlock(&gfl->mutex, diag, GFS_FILE_LIST_MUTEX);
 
 	gfarm_mutex_lock(&failover.mutex, diag, failover_what);
-	failover.seq++;
+	failover.nended++;
 	FAILOVER_SET_ACTIVE(0);
 	gfarm_cond_broadcast(&failover.cond, diag, failover_what);
 	gfarm_mutex_unlock(&failover.mutex, diag, failover_what);
@@ -516,7 +532,7 @@ gfs_pio_mutex_lock(pthread_mutex_t *mutex, const char *where)
 		 */
 		if (gf->failover_secured)
 			return;
-		if (!gf->failover_lent)
+		if (!file_is_lent(gf))
 			break;
 		gfarm_mutex_unlock(mutex, where, "GFS_File");
 		failover_wait_lent(gf, where);
@@ -544,7 +560,7 @@ gfs_pio_failover_by_self(void)
 }
 
 unsigned int
-gfs_pio_failover_seq(void)
+gfs_pio_failover_nended(void)
 {
 	return (0);
 }
@@ -570,6 +586,71 @@ static void
 gfs_pio_mutex_unlock(pthread_mutex_t *mutex, const char *where)
 {
 	gfarm_mutex_unlock(mutex, where, "GFS_File");
+}
+#endif /* __KERNEL__ */
+
+#ifndef __KERNEL__	/* failover */
+/*
+ * release `gf', which this thread holds, during a long operation which
+ * does not need gf->mutex, so that a failover by another thread does not
+ * wait for the operation.  other threads wait until this thread takes
+ * it again by gfs_pio_file_take_back().  this thread may lock it in
+ * the meantime.  the failover thread may reopen it, i.e. gf->fd and
+ * gf->gfm_server may be replaced.
+ * returns the number of the locks released, which is passed to
+ * gfs_pio_file_take_back().
+ */
+int
+gfs_pio_file_release(GFS_File gf, const char *where)
+{
+	int i, n = gf->held_count;
+
+	/* not held by this thread, or secured by the failover thread */
+	if (n == 0 || gf->failover_secured || gf->released)
+		return (0);
+	gfarm_mutex_lock(&failover.mutex, where, failover_what);
+	gf->released = 1;
+	gf->releaser = pthread_self();
+	gfarm_mutex_unlock(&failover.mutex, where, failover_what);
+	gf->held_count = 0;
+	file_unhold(gf, where);
+	for (i = 0; i < n; i++)
+		gfarm_mutex_unlock(&gf->mutex, where, "GFS_File");
+	if (FAILOVER_IS_ACTIVE())
+		failover_notify_release(where);
+	return (n);
+}
+
+void
+gfs_pio_file_take_back(GFS_File gf, int n, const char *where)
+{
+	int i;
+
+	if (n == 0)
+		return;
+	/* this thread holds no file now */
+	if (FAILOVER_IS_ACTIVE())
+		failover_wait(where);
+	/* this waits until the failover processing which secured it ends */
+	for (i = 0; i < n; i++)
+		gfarm_mutex_lock(&gf->mutex, where, "GFS_File");
+	gf->held_count = n;
+	file_hold(gf);
+	gfarm_mutex_lock(&failover.mutex, where, failover_what);
+	gf->released = 0;
+	gfarm_cond_broadcast(&failover.cond, where, failover_what);
+	gfarm_mutex_unlock(&failover.mutex, where, failover_what);
+}
+#else /* __KERNEL__ */
+int
+gfs_pio_file_release(GFS_File gf, const char *where)
+{
+	return (0);
+}
+
+void
+gfs_pio_file_take_back(GFS_File gf, int n, const char *where)
+{
 }
 #endif /* __KERNEL__ */
 
@@ -1256,7 +1337,6 @@ gfs_pio_close_getgen(GFS_File gf, gfarm_uint64_t *igenp)
 	gfs_profile(gfarm_gettimerval(&t1));
 
 	gfs_pio_mutex_lock(&gf->mutex, __func__);
-	/* the failover thread may replace gf->gfm_server without gf->mutex */
 	fs = gfarm_filesystem_get_by_connection(gf->gfm_server);
 
 	/*
