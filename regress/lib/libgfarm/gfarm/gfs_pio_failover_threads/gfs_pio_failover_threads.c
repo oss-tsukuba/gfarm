@@ -15,6 +15,11 @@
  * releases the file.  Another thread sharing the file took it then,
  * used the file in the middle of the operation and crashed, or held it
  * while waiting for the failover, and the failover waited forever.
+ *
+ * Other threads open, read and close a file repeatedly.  A file opened
+ * just before a failover by another thread ended was not reopened by it,
+ * and the process aborted by an assertion that the files in the list
+ * use the same connection.
  */
 
 #include <pthread.h>
@@ -29,6 +34,8 @@
 
 #define	NTHREADS	4	/* the first half fail over */
 #define	NSHARERS	3	/* share a GFS_File, and fail over with it */
+#define	NOPENERS	4	/* open and close a file repeatedly */
+#define	NWORKERS	(NTHREADS + NSHARERS + NOPENERS)
 #define	BUFSIZE		256
 #define	TIME_LIMIT	60	/* seconds */
 
@@ -55,10 +62,10 @@ static void
 wait_for_start(void)
 {
 	pthread_mutex_lock(&mutex);
-	if (++nready == NTHREADS + NSHARERS)
+	if (++nready == NWORKERS)
 		pthread_cond_broadcast(&cond);
 	else {
-		while (nready < NTHREADS + NSHARERS)
+		while (nready < NWORKERS)
 			pthread_cond_wait(&cond, &mutex);
 	}
 	pthread_mutex_unlock(&mutex);
@@ -201,12 +208,48 @@ sharer_run(void *arg)
 	return (NULL);
 }
 
+/* open, read and close the file, until the failovers end */
+static void *
+opener_run(void *arg)
+{
+	struct worker *w = arg;
+	gfarm_error_t e, e2;
+	GFS_File gf;
+	int i;
+
+	if ((e = gfs_pio_open(w->path, GFARM_FILE_RDONLY, &gf))
+	    != GFARM_ERR_NO_ERROR)
+		error(w, "the first open", 0, e);
+	else {
+		if ((e = gfs_pio_pread(gf, w->data, sizeof(w->data), 0,
+		    &w->size)) != GFARM_ERR_NO_ERROR)
+			error(w, "the first read", 0, e);
+		if ((e = gfs_pio_close(gf)) != GFARM_ERR_NO_ERROR)
+			error(w, "the first close", 0, e);
+	}
+
+	wait_for_start();
+
+	for (i = 0; !w->failed && !failover_done(); i++) {
+		if ((e = gfs_pio_open(w->path, GFARM_FILE_RDONLY, &gf))
+		    != GFARM_ERR_NO_ERROR) {
+			error(w, "open", i, e);
+			break;
+		}
+		check_file(w, gf, i);
+		if ((e2 = gfs_pio_close(gf)) != GFARM_ERR_NO_ERROR)
+			error(w, "close", i, e2);
+		w->count++;
+	}
+	return (NULL);
+}
+
 int
 main(int argc, char **argv)
 {
 	gfarm_error_t e;
-	struct worker w[NTHREADS + NSHARERS];
-	pthread_t threads[NTHREADS + NSHARERS];
+	struct worker w[NWORKERS];
+	pthread_t threads[NWORKERS];
 	int i, failed = 0;
 
 	if (argc != NTHREADS + 2) {
@@ -229,18 +272,20 @@ main(int argc, char **argv)
 		    argv[NTHREADS], gfarm_error_string(e));
 		return (2);
 	}
-	for (i = 0; i < NTHREADS + NSHARERS; i++) {
+	for (i = 0; i < NWORKERS; i++) {
 		memset(&w[i], 0, sizeof(w[i]));
 		w[i].id = i;
 		w[i].path = argv[i < NTHREADS ? 1 + i : NTHREADS];
 		if (pthread_create(&threads[i], NULL,
-		    i < NTHREADS ? worker_run : sharer_run, &w[i]) != 0) {
+		    i < NTHREADS ? worker_run :
+		    i < NTHREADS + NSHARERS ? sharer_run : opener_run,
+		    &w[i]) != 0) {
 			fprintf(stderr, "%s: pthread_create failed\n",
 			    program_name);
 			return (2);
 		}
 	}
-	for (i = 0; i < NTHREADS + NSHARERS; i++) {
+	for (i = 0; i < NWORKERS; i++) {
 		pthread_join(threads[i], NULL);
 		failed |= w[i].failed;
 	}

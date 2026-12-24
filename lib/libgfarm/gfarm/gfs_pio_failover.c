@@ -541,6 +541,30 @@ acquire_valid_connection(struct gfm_connection *gfm_server, const char *host,
 	return (GFARM_ERR_NO_ERROR);
 }
 
+/*
+ * if the failover of `fs' by another thread failed while this thread
+ * waited for it, return its error, instead of trying again at once.
+ * otherwise the threads which wait for a failover would try one after
+ * another, and the last one would report the error after all of them
+ * gave up.  a thread which detects the error after the failover failed
+ * tries again.
+ */
+static gfarm_error_t
+failover_failed_while_waiting(struct gfarm_filesystem *fs,
+	unsigned int arrival_seq)
+{
+	unsigned int seq;
+	gfarm_error_t e = gfarm_filesystem_failover_error(fs, &seq);
+
+	if (e != GFARM_ERR_NO_ERROR && (int)(seq - arrival_seq) > 0) {
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "the failover which this thread waited for failed: %s",
+		    gfarm_error_string(e));
+		return (e);
+	}
+	return (GFARM_ERR_NO_ERROR);
+}
+
 static gfarm_error_t
 failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 	const char *user0)
@@ -551,10 +575,11 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 	struct gfm_connection *gfm_server0 = gfm_server;
 	char *host = NULL, *user = NULL;
 	int fc, i, ok = 0;
+	unsigned int arrival_seq;
 
 	if (gfm_server) {
 		fs = gfarm_filesystem_get_by_connection(gfm_server);
-		/* a failover of this or another filesystem is in progress */
+		/* the failover processing of any filesystem is in progress */
 		if (gfarm_filesystem_in_failover_process(fs) ||
 		    gfs_pio_failover_by_self()) {
 			e = GFARM_ERR_OPERATION_NOT_PERMITTED;
@@ -565,12 +590,16 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 		}
 		/*
 		 * the caller may not hold a reference to gfm_server,
-		 * e.g. gf->gfm_server.  another failover may free it
+		 * e.g. gf->gfm_server.  another failover thread may free it
 		 * while this thread waits for it below.
 		 */
 		gfm_client_connection_addref(gfm_server0);
-		gfs_pio_failover_begin(gfarm_filesystem_opened_file_list(fs));
+		arrival_seq = gfs_pio_failover_begin(
+		    gfarm_filesystem_opened_file_list(fs));
 		gfarm_filesystem_set_in_failover_process(fs, 1);
+		if ((e = failover_failed_while_waiting(fs, arrival_seq))
+		    != GFARM_ERR_NO_ERROR)
+			goto end;
 		fc = gfarm_filesystem_failover_count(fs);
 		if ((host = strdup(gfm_client_hostname(gfm_server))) ==  NULL) {
 			e = GFARM_ERR_NO_MEMORY;
@@ -608,7 +637,7 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 	} else {
 		fs = gfarm_filesystem_get(host0, port);
 		assert(fs != NULL);
-		/* a failover of this or another filesystem is in progress */
+		/* the failover processing of any filesystem is in progress */
 		if (gfarm_filesystem_in_failover_process(fs) ||
 		    gfs_pio_failover_by_self()) {
 			e = GFARM_ERR_OPERATION_NOT_PERMITTED;
@@ -617,8 +646,12 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 			    "recursively");
 			return (e);
 		}
-		gfs_pio_failover_begin(gfarm_filesystem_opened_file_list(fs));
+		arrival_seq = gfs_pio_failover_begin(
+		    gfarm_filesystem_opened_file_list(fs));
 		gfarm_filesystem_set_in_failover_process(fs, 1);
+		if ((e = failover_failed_while_waiting(fs, arrival_seq))
+		    != GFARM_ERR_NO_ERROR)
+			goto end;
 		if (!gfarm_filesystem_failover_detected(fs)) {
 			/* another thread has failed over while waiting */
 			e = GFARM_ERR_NO_ERROR;
@@ -689,6 +722,7 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 
 	if (ok) {
 		gfarm_filesystem_set_failover_detected(fs, 0);
+		gfarm_filesystem_set_failover_error(fs, GFARM_ERR_NO_ERROR, 0);
 		e = GFARM_ERR_NO_ERROR;
 		gflog_notice(GFARM_MSG_1003391,
 		    "connection to metadb server was failed over successfully");
@@ -697,6 +731,9 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 		invalidate_stale_fds(gfl, fc + 1);
 		if (e == GFARM_ERR_NO_ERROR)
 			e = GFARM_ERR_OPERATION_TIMED_OUT;
+		/* the number of the ended failovers after this one ends */
+		gfarm_filesystem_set_failover_error(fs, e,
+		    gfs_pio_failover_seq() + 1);
 		gflog_debug(GFARM_MSG_1003392,
 		    "failover failed: %s", gfarm_error_string(e));
 	}
@@ -754,6 +791,36 @@ gfm_client_connection_failover(struct gfm_connection *gfm_server)
 	return (failover(gfm_server));
 }
 
+/*
+ * called after `gf' is added to the opened file list.
+ * a failover by another thread may have ended between the open of `gf'
+ * and its addition to the list, without reopening `gf', since it was
+ * not in the list yet.  gf->fd belongs to the connection before the
+ * failover then, and the same fd may be used by another file now.
+ * fail over again to reopen it.  if the failover fails, gf->fd is
+ * invalidated, and the operations on `gf' report the error.
+ */
+void
+gfs_pio_failover_if_missed(GFS_File gf)
+{
+#ifndef __KERNEL__	/* failover */
+	struct gfarm_filesystem *fs;
+	int stale;
+
+	/* this waits until the failover processing in progress ends */
+	gfs_pio_file_lock(gf, __func__);
+	fs = gfarm_filesystem_get_by_connection(gf->gfm_server);
+	stale = gfs_file_is_stale(gf, gfarm_filesystem_failover_count(fs));
+	if (stale) {
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s is opened before a failover, and not reopened",
+		    gf->url != NULL ? gf->url : "(fhopen)");
+		(void)gfs_pio_failover(gf);
+	}
+	gfs_pio_file_unlock(gf, __func__);
+#endif /* __KERNEL__ */
+}
+
 gfarm_error_t
 gfs_pio_failover(GFS_File gf)
 {
@@ -762,8 +829,8 @@ gfs_pio_failover(GFS_File gf)
 
 	/*
 	 * the caller may not hold gf->mutex, e.g.
-	 * gfs_replicate_from_to_internal().  hold it, otherwise a failover
-	 * by another thread may replace gf->fd and gf->gfm_server while
+	 * gfs_replicate_from_to_internal().  hold it, otherwise another
+	 * failover thread may replace gf->fd and gf->gfm_server while
 	 * this thread checks them below.  gf->mutex is recursive.
 	 */
 	gfs_pio_file_lock(gf, __func__);
@@ -1016,7 +1083,7 @@ compound_file_op(GFS_File gf,
 
 	/*
 	 * the caller may not hold gf->mutex, e.g. gfs_fstat().
-	 * hold it, otherwise a failover by another thread may replace
+	 * hold it, otherwise the failover thread may replace
 	 * gf->fd and free gf->gfm_server while this thread uses them.
 	 */
 	gfs_pio_file_lock(gf, __func__);

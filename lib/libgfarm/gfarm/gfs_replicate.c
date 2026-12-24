@@ -134,12 +134,23 @@ gfs_replicate_from_to_internal(GFS_File gf, char *srchost, int srcport,
 	gfarm_error_t e;
 	struct gfm_connection *gfm_server;
 	struct gfs_connection *gfs_server;
+	int fd, should_failover;
 	int gfsd_nretries = GFS_CONN_RETRY_COUNT;
 	int failover_nretries = GFS_FAILOVER_RETRY_COUNT;
 
 retry:
+	/*
+	 * the failover thread may replace gf->gfm_server and gf->fd, and
+	 * free the connection.  read them under gf->mutex, but do not hold
+	 * it during the replication, which would make the failover wait.
+	 * if gf->fd is replaced during the replication, it fails and is
+	 * retried below.
+	 */
+	gfs_pio_file_lock(gf, __func__);
 	gfm_server = gfs_pio_metadb(gf);
 	gfm_client_connection_addref(gfm_server);
+	fd = gfs_pio_fileno(gf);
+	gfs_pio_file_unlock(gf, __func__);
 	e = gfs_client_connection_and_process_acquire(
 	    &gfm_server, dsthost, dstport, &gfs_server, NULL);
 	gfm_client_connection_delref(gfm_server);
@@ -150,8 +161,7 @@ retry:
 		return (e);
 	}
 
-	e = gfs_client_replica_add_from(gfs_server, srchost, srcport,
-	    gfs_pio_fileno(gf));
+	e = gfs_client_replica_add_from(gfs_server, srchost, srcport, fd);
 	gfs_client_connection_free(gfs_server);
 	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1003982,
@@ -160,7 +170,10 @@ retry:
 		if (gfs_client_is_connection_error(e) &&
 		    --gfsd_nretries >= 0)
 			goto retry;
-		if (gfs_pio_should_failover(gf, e) &&
+		gfs_pio_file_lock(gf, __func__);
+		should_failover = gfs_pio_should_failover(gf, e);
+		gfs_pio_file_unlock(gf, __func__);
+		if (should_failover &&
 		    --failover_nretries >= 0) {
 			if ((e = gfs_pio_failover(gf)) == GFARM_ERR_NO_ERROR)
 				goto retry;
@@ -236,12 +249,17 @@ gfarm_error_t
 gfs_replicate_to_local(GFS_File gf, char *srchost, int srcport)
 {
 	gfarm_error_t e;
-	struct gfm_connection *gfm_server = gfs_pio_metadb(gf);
 	char *self;
 	int port, nretries = GFS_FAILOVER_RETRY_COUNT;
 
+	/*
+	 * hold gf->mutex, since the caller may not hold it.  gf->gfm_server
+	 * is read again after a failover, which replaces it.
+	 */
+	gfs_pio_file_lock(gf, __func__);
 	for (;;) {
-		e = gfm_host_get_canonical_self_name(gfm_server, &self, &port);
+		e = gfm_host_get_canonical_self_name(gfs_pio_metadb(gf),
+		    &self, &port);
 		if (e == GFARM_ERR_NO_ERROR)
 			break;
 		if (!gfm_client_connection_should_failover(
@@ -253,6 +271,7 @@ gfs_replicate_to_local(GFS_File gf, char *srchost, int srcport)
 			break;
 		}
 	}
+	gfs_pio_file_unlock(gf, __func__);
 	if (e == GFARM_ERR_NO_ERROR) {
 		e = gfs_replicate_from_to_internal(gf, srchost, srcport,
 		    self, port);

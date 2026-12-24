@@ -35,19 +35,31 @@ struct gfarm_filesystem {
 	 *
 	 * gfm_connection MUST NOT be acquired without calling
 	 * gfs_pio_failover() when failover_detected is true.
+	 *
+	 * threads read and write it without a lock, as a hint.
+	 * a thread which misses it detects the failover by an error.
 	 */
 	int failover_detected;
 
 	int failover_count;
 
 	/*
-	 * if gfm_connection of this filesystem is in failover process or not,
-	 * and the thread which does it.  other threads wait for the failover
-	 * by gfs_pio_failover_begin(), instead of regarding it as
-	 * in progress.
+	 * whether the failover processing of gfm_connection of this
+	 * filesystem is in progress, and the failover thread doing it.
+	 * other threads wait until it ends by gfs_pio_failover_begin(),
+	 * instead of regarding it as in progress.
 	 */
 	int in_failover_process;
 	pthread_t failover_thread;
+
+	/*
+	 * the error of the last failover processing, and the number of
+	 * the ended failovers in the process at its end, see
+	 * gfs_pio_failover_seq().  written and read only by the failover
+	 * thread.
+	 */
+	gfarm_error_t failover_error;
+	unsigned int failover_error_seq;
 
 	pthread_mutex_t mutex;
 };
@@ -171,6 +183,8 @@ gfarm_filesystem_new(struct gfarm_filesystem **fsp)
 	fs->failover_detected = 0;
 	fs->failover_count = 0;
 	fs->in_failover_process = 0;
+	fs->failover_error = GFARM_ERR_NO_ERROR;
+	fs->failover_error_seq = 0;
 
 	gfarm_mutex_init(&fs->mutex, diag, mutex_what);
 
@@ -481,17 +495,27 @@ gfarm_filesystem_opened_file_list(struct gfarm_filesystem *fs)
 	return (fs->file_list);
 }
 
+#ifdef __GNUC__
+#define FAILOVER_DETECTED(fs) \
+	__atomic_load_n(&(fs)->failover_detected, __ATOMIC_RELAXED)
+#define FAILOVER_SET_DETECTED(fs, b) \
+	__atomic_store_n(&(fs)->failover_detected, (b), __ATOMIC_RELAXED)
+#else
+#define FAILOVER_DETECTED(fs)		((fs)->failover_detected)
+#define FAILOVER_SET_DETECTED(fs, b)	((fs)->failover_detected = (b))
+#endif
+
 int
 gfarm_filesystem_failover_detected(struct gfarm_filesystem *fs)
 {
-	return (fs != NULL ? fs->failover_detected : 0);
+	return (fs != NULL ? FAILOVER_DETECTED(fs) : 0);
 }
 
 void
 gfarm_filesystem_set_failover_detected(struct gfarm_filesystem *fs,
 	int detected)
 {
-	fs->failover_detected = detected;
+	FAILOVER_SET_DETECTED(fs, detected);
 }
 
 int
@@ -506,7 +530,23 @@ gfarm_filesystem_set_failover_count(struct gfarm_filesystem *fs, int count)
 	fs->failover_count = count;
 }
 
-/* whether the calling thread is in the failover process */
+gfarm_error_t
+gfarm_filesystem_failover_error(struct gfarm_filesystem *fs,
+	unsigned int *seqp)
+{
+	*seqp = fs->failover_error_seq;
+	return (fs->failover_error);
+}
+
+void
+gfarm_filesystem_set_failover_error(struct gfarm_filesystem *fs,
+	gfarm_error_t e, unsigned int seq)
+{
+	fs->failover_error = e;
+	fs->failover_error_seq = seq;
+}
+
+/* whether the calling thread is the failover thread of this filesystem */
 int
 gfarm_filesystem_in_failover_process(struct gfarm_filesystem *fs)
 {

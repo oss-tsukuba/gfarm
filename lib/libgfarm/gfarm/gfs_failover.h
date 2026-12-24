@@ -29,7 +29,8 @@ void gfs_pio_file_lock(GFS_File, const char *);
 void gfs_pio_file_unlock(GFS_File, const char *);
 struct gfs_file_list;
 int gfs_pio_failover_by_self(void);
-void gfs_pio_failover_begin(struct gfs_file_list *);
+unsigned int gfs_pio_failover_seq(void);
+unsigned int gfs_pio_failover_begin(struct gfs_file_list *);
 void gfs_pio_failover_end(struct gfs_file_list *);
 
 /* gfs_pio_failover.c */
@@ -43,6 +44,7 @@ gfarm_error_t gfm_client_connection_failover(struct gfm_connection *);
 gfarm_error_t gfm_client_connection_failover_pre_connect(
 	const char *, int, const char *);
 gfarm_error_t gfs_pio_failover(GFS_File);
+void gfs_pio_failover_if_missed(GFS_File);
 
 gfarm_error_t gfm_client_rpc_with_failover(
 	gfarm_error_t (*)(struct gfm_connection **, void *),

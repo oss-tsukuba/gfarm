@@ -759,7 +759,17 @@ gfarm_schedule_file_cache(GFS_File gf, char **hostp, gfarm_int32_t *portp,
 gfarm_error_t
 gfarm_schedule_file(GFS_File gf, char **hostp, gfarm_int32_t *portp)
 {
-	return (gfarm_schedule_file_cache(gf, hostp, portp, NULL));
+	gfarm_error_t e;
+
+	/*
+	 * the caller may not hold gf->mutex, e.g. gfs_replicate_to().
+	 * hold it, otherwise the failover thread may replace
+	 * gf->gfm_server while this thread uses it.
+	 */
+	gfs_pio_file_lock(gf, __func__);
+	e = gfarm_schedule_file_cache(gf, hostp, portp, NULL);
+	gfs_pio_file_unlock(gf, __func__);
+	return (e);
 }
 
 static gfarm_error_t

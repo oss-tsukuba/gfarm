@@ -129,50 +129,55 @@ gfs_pio_mutex_destroy(pthread_mutex_t *mutex, const char *where)
 
 #ifndef __KERNEL__	/* failover */
 /*
- * a gfmd failover reopens all the opened files of the filesystem, and
- * replaces their gf->fd, gf->gfm_server and the descriptors of gfsd.
- * the thread which does the failover holds gf->mutex of all the files,
- * so that no other thread uses a file while the failover reopens it.
- * an operation without a failover does not touch any lock shared by
+ * at a gfmd failover, failover0() reopens all the opened files of the
+ * filesystem, and replaces their gf->fd, gf->gfm_server and the
+ * descriptors of gfsd.  below, "the failover processing" means this
+ * processing, and "the failover thread" means the thread running it.
+ * the failover thread holds gf->mutex of all the files, so that no other
+ * thread uses a file while the failover thread reopens it.  an operation
+ * without the failover processing does not touch any lock shared by
  * the files.
  *
- * - a thread holds at most one file at a time, except the thread
- *   which does a failover.  gf->mutex is recursive, and gf->held_count
- *   counts it.  the files held by a thread are listed by held_files()
- *   and gf->held_next.
- * - the failover takes gf->mutex of the files by trylock under
+ * - a thread holds at most one file at a time, except the failover
+ *   thread.  gf->mutex is recursive, and gf->held_count counts it.
+ *   the files held by a thread are listed by held_files() and
+ *   gf->held_next.
+ * - the failover thread takes gf->mutex of the files by trylock under
  *   gfs_file_list::mutex, since gfs_pio_close() takes
  *   gfs_file_list::mutex while holding gf->mutex.  if a file is busy,
- *   the failover releases gfs_file_list::mutex, waits until a thread
- *   releases gf->mutex, and tries again.
- * - a thread which waits for the failover releases gf->mutex which it
- *   holds, and takes it again after the failover.  the failover reopens
- *   the file in the meantime, as a failover in a single thread does
- *   in the middle of an operation.
+ *   the failover thread releases gfs_file_list::mutex, waits until a
+ *   thread releases gf->mutex, and tries again.
+ * - a thread which waits until the failover processing ends releases
+ *   gf->mutex which it holds, and takes it again after that.  the
+ *   failover thread reopens the file in the meantime, as the failover
+ *   processing in a single thread does in the middle of an operation.
  * - gf->failover_lent tells that a file is released so.  the operation
- *   of the thread is in progress, and only the failover may use the
- *   file.  another thread which takes gf->mutex of the file releases it,
- *   and waits until the thread takes the file again.  otherwise it may
- *   see the file in the middle of the operation, and its own
- *   gf->held_count is mixed with the one of the waiting thread.
+ *   of the waiting thread is in progress, and only the failover thread
+ *   may use the file.  another thread which takes gf->mutex of the file
+ *   releases it, and waits until the waiting thread takes the file
+ *   again.  otherwise it may see the file in the middle of the
+ *   operation, and its own gf->held_count is mixed with the one of the
+ *   waiting thread.
  *   gf->failover_lent is written under failover.mutex and gf->mutex.
- * - a thread does not take gf->mutex while a failover is in progress,
- *   otherwise threads which keep using files may make the failover wait
- *   forever.  failover_active tells it without failover.mutex.
- * - the files which the thread doing the failover holds are reopened
- *   without taking gf->mutex again.  the thread may take gf->mutex of
- *   any file during the failover, since gf->mutex is recursive.
- *   gf->held_count of a file secured by the failover is not changed then,
- *   since it belongs to the thread which waits for the failover.
+ * - while the failover processing is in progress, threads other than
+ *   the failover thread do not take gf->mutex, otherwise threads which
+ *   keep using files may make the failover thread wait forever.
+ *   failover_active tells it without failover.mutex.
+ * - the files which the failover thread holds are reopened without
+ *   taking gf->mutex again.  the failover thread may take gf->mutex of
+ *   any file during the failover processing, since gf->mutex is
+ *   recursive.  gf->held_count of a file secured by the failover thread
+ *   is not changed then, since it belongs to the waiting thread.
  *
- * only one failover is in progress in a process, even for different
- * filesystems.
+ * only one thread is the failover thread in a process, even for
+ * different filesystems.
  */
 static struct {
 	pthread_mutex_t mutex;
 	pthread_cond_t cond;
-	pthread_t thread;	/* the thread doing the failover */
-	unsigned int events;	/* a file is released during a failover */
+	pthread_t thread;	/* the failover thread */
+	unsigned int events;	/* a file is released during the failover */
+	unsigned int seq;	/* the number of the ended failovers */
 } failover = {
 	PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER
 };
@@ -305,7 +310,7 @@ gfs_pio_failover_by_self(void)
 }
 
 /*
- * wait until the failover by another thread ends.
+ * wait until the failover processing by another thread ends.
  * the files held by this thread are released while waiting.
  */
 static void
@@ -337,7 +342,7 @@ failover_wait(const char *where)
 		return;
 
 	/*
-	 * this does not deadlock with a failover which starts now,
+	 * this does not deadlock with a failover thread which starts now,
 	 * since this thread holds at most one file.
 	 */
 	for (gf = held; gf != NULL; gf = gf->held_next)
@@ -359,7 +364,7 @@ static void
 failover_wait_lent(GFS_File gf, const char *where)
 {
 	gfarm_mutex_lock(&failover.mutex, where, failover_what);
-	/* this thread may have made the failover fail to take the file */
+	/* this thread may have made the failover thread fail to take it */
 	failover.events++;
 	gfarm_cond_broadcast(&failover.cond, where, failover_what);
 	while (gf->failover_lent)
@@ -427,15 +432,35 @@ failover_secure_files(struct gfs_file_list *gfl, const char *where)
 	}
 }
 
+/* the number of the ended failovers, of any filesystem */
+unsigned int
+gfs_pio_failover_seq(void)
+{
+	unsigned int seq;
+
+	gfarm_mutex_lock(&failover.mutex, "gfs_pio_failover_seq",
+	    failover_what);
+	seq = failover.seq;
+	gfarm_mutex_unlock(&failover.mutex, "gfs_pio_failover_seq",
+	    failover_what);
+	return (seq);
+}
+
 /*
  * called by a failover of the filesystem whose opened files are `gfl'.
  * waits for a failover by another thread, then holds all the files.
+ * returns gfs_pio_failover_seq() when this function is called, to tell
+ * which failovers have ended while waiting.
  */
-void
+unsigned int
 gfs_pio_failover_begin(struct gfs_file_list *gfl)
 {
 	static const char diag[] = "gfs_pio_failover_begin";
+	unsigned int arrival_seq;
 
+	gfarm_mutex_lock(&failover.mutex, diag, failover_what);
+	arrival_seq = failover.seq;
+	gfarm_mutex_unlock(&failover.mutex, diag, failover_what);
 	for (;;) {
 		gfarm_mutex_lock(&failover.mutex, diag, failover_what);
 		if (!FAILOVER_IS_ACTIVE())
@@ -447,7 +472,7 @@ gfs_pio_failover_begin(struct gfs_file_list *gfl)
 	FAILOVER_SET_ACTIVE(1);
 	gfarm_mutex_unlock(&failover.mutex, diag, failover_what);
 
-	failover_secure_files(gfl, diag);
+	failover_secure_files(gfl, diag);	return (arrival_seq);
 }
 
 void
@@ -466,6 +491,7 @@ gfs_pio_failover_end(struct gfs_file_list *gfl)
 	gfarm_mutex_unlock(&gfl->mutex, diag, GFS_FILE_LIST_MUTEX);
 
 	gfarm_mutex_lock(&failover.mutex, diag, failover_what);
+	failover.seq++;
 	FAILOVER_SET_ACTIVE(0);
 	gfarm_cond_broadcast(&failover.cond, diag, failover_what);
 	gfarm_mutex_unlock(&failover.mutex, diag, failover_what);
@@ -484,9 +510,9 @@ gfs_pio_mutex_lock(pthread_mutex_t *mutex, const char *where)
 			failover_wait(where);
 		gfarm_mutex_lock(mutex, where, "GFS_File");
 		/*
-		 * a file secured by a failover is locked again only by
-		 * the thread doing the failover.  do not touch held_count,
-		 * which belongs to the thread waiting for the failover.
+		 * a file secured by the failover thread is locked again
+		 * only by it.  do not touch held_count, which belongs to
+		 * the thread waiting until the failover processing ends.
 		 */
 		if (gf->failover_secured)
 			return;
@@ -517,9 +543,16 @@ gfs_pio_failover_by_self(void)
 	return (0);
 }
 
-void
+unsigned int
+gfs_pio_failover_seq(void)
+{
+	return (0);
+}
+
+unsigned int
 gfs_pio_failover_begin(struct gfs_file_list *gfl)
 {
+	return (0);
 }
 
 void
@@ -680,24 +713,6 @@ gfs_pio_url(GFS_File gf)
 	return (gf == NULL ? "(GFS_File is null)" :
 		gf->url == NULL ? "(GFS_File::url is null)" : gf->url);
 }
-
-#ifndef __KERNEL__	/* not support failover */
-#ifndef NDEBUG
-static int
-check_connection_in_file_list(GFS_File gf, void *closure)
-{
-	struct gfm_connection *gfm_server = closure;
-
-	/*
-	 * all gfm_connection related to GFS_File in opened file list MUST be
-	 * the same instance to execute failover process against all opened
-	 * files at the same time in gfs_pio_failover().
-	 */
-	assert(gf->gfm_server == gfm_server);
-	return (1);
-}
-#endif
-#endif /* __KERNEL__ */
 
 #ifdef GFARM_USE_OPENSSL
 int
@@ -882,14 +897,13 @@ gfs_file_alloc(struct gfm_connection *gfm_server, gfarm_int32_t fd, int flags,
 
 	gfl = gfarm_filesystem_opened_file_list(
 	    gfarm_filesystem_get_by_connection(gfm_server));
-#ifndef __KERNEL__	/* not support failover */
-#ifndef NDEBUG
-	gfs_pio_file_list_foreach(gfl, check_connection_in_file_list,
-	    gfm_server);
-#endif
-#endif /* __KERNEL__ */
 	gfs_pio_mutex_init(&gf->mutex, __func__);
 	gfs_pio_file_list_add(gfl, gf);
+	/*
+	 * gfm_server may be older than the connection of the other files,
+	 * if a failover by another thread has ended after the open.
+	 */
+	gfs_pio_failover_if_missed(gf);
 
 	*gfp = gf;
 	return (GFARM_ERR_NO_ERROR);
@@ -1057,7 +1071,7 @@ gfs_pio_create_igen(const char *url, int flags, gfarm_mode_t mode,
 	if (e == GFARM_ERR_NO_ERROR) {
 		/*
 		 * the reference of gfm_server is passed to the file below,
-		 * and a failover by another thread may free the connection
+		 * and the failover thread may free the connection
 		 * then.  keep another reference for the trace log.
 		 */
 		if (gfarm_ctxp->file_trace) {
@@ -1242,7 +1256,7 @@ gfs_pio_close_getgen(GFS_File gf, gfarm_uint64_t *igenp)
 	gfs_profile(gfarm_gettimerval(&t1));
 
 	gfs_pio_mutex_lock(&gf->mutex, __func__);
-	/* gf->gfm_server may be replaced by a failover without gf->mutex */
+	/* the failover thread may replace gf->gfm_server without gf->mutex */
 	fs = gfarm_filesystem_get_by_connection(gf->gfm_server);
 
 	/*
