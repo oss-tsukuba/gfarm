@@ -6,7 +6,8 @@
 # (failover-loop-start.sh).  gfarm2fs is multi-threaded by default, and
 # its threads share the connection to gfmd and fail it over, see #1441.
 # every operation must succeed, and every data read must be the same as
-# the data written.
+# the data written.  the master gfmd must change at least once while
+# the processes run, otherwise the test would pass without a failover.
 #
 # the processes:
 # - read_opened: keep a file opened, and read it block by block.
@@ -146,6 +147,30 @@ stat_dir() {
 	echo $n > $LTMP/done.stat_dir
 }
 
+get_master() {
+	gfmdhost -l 2>/dev/null |
+	    awk '/^\+/ && $2 == "master" { print $(NF-1) }'
+}
+
+# count the changes of the master gfmd, i.e. the failovers
+watch_master() {
+	n=0
+	old=`get_master`
+	while running; do
+		sleep 1
+		new=`get_master`
+		if [ -z "$new" ]; then
+			continue	# e.g. during a switch
+		elif [ -z "$old" ]; then
+			old=$new
+		elif [ X"$new" != X"$old" ]; then
+			n=`expr $n + 1`
+			old=$new
+		fi
+	done
+	echo $n > $LTMP/failovers
+}
+
 cleanup
 if ! mkdir -p $MNT $LTMP || ! gfmkdir $GFDIR; then
 	echo "cannot create the directories"
@@ -166,7 +191,6 @@ if ! gfarm2fs -o direct_io $MNT; then
 fi
 
 end=`expr \`date +%s\` + $DURATION`
-${srcdir}/failover-loop-start.sh $DURATION &
 
 pids=
 read_opened r1 & pids="$pids $!"
@@ -178,6 +202,10 @@ write_opened w2 & pids="$pids $!"
 write_whole w3 & pids="$pids $!"
 write_whole w4 & pids="$pids $!"
 stat_dir & pids="$pids $!"
+watch_master & pids="$pids $!"
+# the first failover starts at once, after the workers open their files
+sleep 2
+${srcdir}/failover-loop-start.sh `expr $DURATION - 2` &
 # wait for the workers, but not for failover-loop-start.sh
 wait $pids
 
@@ -189,6 +217,11 @@ for done in $LTMP/done.*; do
 done
 if [ `ls $LTMP/done.* | wc -l` -ne 9 ]; then
 	error "some processes did not finish:" `ls $LTMP/done.*`
+fi
+failovers=`cat $LTMP/failovers 2>/dev/null`
+echo "failovers: ${failovers:-unknown}"
+if [ "${failovers:-0}" -lt 1 ]; then
+	error "gfmd did not fail over"
 fi
 if ! [ -d $DIR ]; then
 	error "gfarm2fs is not working"

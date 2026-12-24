@@ -30,13 +30,14 @@ static int loops;
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
-static int nready, nfailover_done;
+static int nready, nfailover_started, nfailover_done;
 
 struct worker {
 	const char *path;
 	int id;
 	int failed;
 	int count;
+	int count_during_failovers;	/* of the reads by a reader */
 	char data[BUFSIZE];
 	int size;
 };
@@ -72,6 +73,26 @@ set_failover_done(void)
 	pthread_mutex_lock(&mutex);
 	nfailover_done++;
 	pthread_mutex_unlock(&mutex);
+}
+
+static void
+set_failover_started(void)
+{
+	pthread_mutex_lock(&mutex);
+	nfailover_started++;
+	pthread_mutex_unlock(&mutex);
+}
+
+/* a failover has started, and some threads have not finished them */
+static int
+failovers_in_progress(void)
+{
+	int b;
+
+	pthread_mutex_lock(&mutex);
+	b = nfailover_started > 0 && nfailover_done < NTHREADS / 2;
+	pthread_mutex_unlock(&mutex);
+	return (b);
 }
 
 static void
@@ -125,13 +146,21 @@ worker_run(void *arg)
 
 	for (i = 0; !w->failed &&
 	    (does_failover ? i < loops : !failover_done()); i++) {
-		if (does_failover &&
-		    (e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR) {
-			error(w, "failover", i, e);
-			break;
+		int during;
+
+		if (does_failover) {
+			set_failover_started();
+			if ((e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR) {
+				error(w, "failover", i, e);
+				break;
+			}
 		}
+		during = failovers_in_progress();
 		check_file(w, gf, i);
 		w->count++;
+		/* the read started and ended while failovers went on */
+		if (during && failovers_in_progress())
+			w->count_during_failovers++;
 	}
 	if (does_failover)
 		set_failover_done();
@@ -177,11 +206,16 @@ main(int argc, char **argv)
 		failed |= w[i].failed;
 	}
 	if (!failed) {
-		/* the readers must have read during the failovers */
+		/*
+		 * the readers must have read during the failovers.
+		 * w->count is not used: a reader which was blocked during
+		 * all the failovers still counts the read after them.
+		 */
 		for (i = NTHREADS / 2; i < NTHREADS; i++) {
-			if (w[i].count == 0) {
-				fprintf(stderr, "%s: [%d] did not read\n",
-				    program_name, i);
+			if (w[i].count_during_failovers == 0) {
+				fprintf(stderr, "%s: [%d] did not read "
+				    "during the failovers (%d reads)\n",
+				    program_name, i, w[i].count);
 				failed = 1;
 			}
 		}
