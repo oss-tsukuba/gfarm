@@ -1794,7 +1794,8 @@ gfs_client_process_reset(struct gfs_connection *gfs_server,
 		 * the files opened on this connection keep it, and get
 		 * errors.  the failover in progress, or the next one if
 		 * this is not called from a failover, gives them up in
-		 * reset_and_reopen(), which examines the pid (#1444).
+		 * reset_and_reopen(): the file whose reset failed by
+		 * the error, and the others since the pid is 0 (#1444).
 		 */
 		gfs_client_purge_from_cache(gfs_server);
 		gflog_debug(GFARM_MSG_1003377,
