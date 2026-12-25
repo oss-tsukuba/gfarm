@@ -1023,8 +1023,8 @@ gfs_client_connection_and_process_acquire(
 			    "for its lock", gfs_client_hostname(gfs_server));
 			e = GFARM_ERR_CONNECTION_ABORTED;
 		} else if (gfs_client_pid(gfs_server) == 0) {
-			/* new connection */
 			/*
+			 * new connection.
 			 * the gfs_connection may have been made before
 			 * a failover which replaced *gfm_serverp below, and
 			 * has the failover count then.  set the current one,
@@ -1792,7 +1792,8 @@ gfs_client_process_reset(struct gfs_connection *gfs_server,
 		 * makes a new connection instead.
 		 *
 		 * the files opened on this connection keep it, and get
-		 * errors.  the next failover gives them up in
+		 * errors.  the failover in progress, or the next one if
+		 * this is not called from a failover, gives them up in
 		 * reset_and_reopen(), which examines the pid (#1444).
 		 */
 		gfs_client_purge_from_cache(gfs_server);
