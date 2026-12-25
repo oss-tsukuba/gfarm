@@ -109,6 +109,7 @@ main(int argc, char **argv)
 	struct file *f;
 	int i, n;
 
+	alarm(TIME_LIMIT); /* a hang is a failure */
 	check("gfarm_initialize", gfarm_initialize(&argc, &argv));
 	if (argc != 1 + NFILES) {
 		fprintf(stderr, "Usage: %s <file>...(%d files)\n",
@@ -117,12 +118,12 @@ main(int argc, char **argv)
 	}
 	for (i = 0; i < NFILES; i++)
 		files[i].path = argv[1 + i];
-	alarm(TIME_LIMIT); /* a hang is a failure */
 
 	/*
-	 * the last file is opened after the replacement.  two files are
-	 * opened before it, so that its descriptor has the same number
-	 * as that of a file of different contents.
+	 * the last file is opened after the replacement.  its descriptor
+	 * has the same number as that of the first file, which has
+	 * different contents.  that of the second file is not valid in
+	 * the new process.
 	 */
 	for (i = 0; i < NFILES; i++) {
 		f = &files[i];

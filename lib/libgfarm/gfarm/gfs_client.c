@@ -954,8 +954,8 @@ gfs_client_check_failovercount_or_reset_process(
 		}
 	}
 	gflog_debug(GFARM_MSG_1003900,
-	    "detected gfmd connection failover before acquring "
-	    "gfsd connection");
+	    "gfsd connection is not set to the process of the current "
+	    "gfmd connection, resetting");
 	/*
 	 * if cached gfs_connection is not related to GFS_File when failover
 	 * occurred, gfs_connection is not failed over.
