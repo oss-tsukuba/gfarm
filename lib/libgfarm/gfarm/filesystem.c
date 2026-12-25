@@ -24,9 +24,11 @@ struct gfarm_filesystem {
 	/*
 	 * opened file list
 	 *
-	 * all gfm_connection related to GFS_File in file_list MUST be
-	 * the same instance to execute failover process against all opened
-	 * files at the same time in gfs_pio_failover().
+	 * the files in file_list are failed over at the same time in
+	 * gfs_pio_failover().  their gfm_connection is the same instance
+	 * usually, but a file opened while a failover is in progress may
+	 * have an older or a newer one, see gfs_pio_failover_if_missed()
+	 * and reset_and_reopen().
 	 */
 	struct gfs_file_list *file_list;
 
@@ -35,13 +37,37 @@ struct gfarm_filesystem {
 	 *
 	 * gfm_connection MUST NOT be acquired without calling
 	 * gfs_pio_failover() when failover_detected is true.
+	 *
+	 * threads read and write it without a lock, as a hint.
+	 * a thread which misses it detects the failover by an error.
 	 */
 	int failover_detected;
 
+	/*
+	 * the number of the failovers of gfm_connection.
+	 * the failover thread writes it, and other threads read it without
+	 * a lock to see whether their connection is stale.  a thread which
+	 * reads an old value detects the failover later by an error.
+	 */
 	int failover_count;
 
-	/* if gfm_connection of this filesystem is in failover process or not */
+	/*
+	 * whether the failover processing of gfm_connection of this
+	 * filesystem is in progress, and the failover thread doing it.
+	 * gfarm_filesystem_in_failover_process() is true only in the
+	 * failover thread.
+	 */
 	int in_failover_process;
+	pthread_t failover_thread;
+
+	/*
+	 * the error of the last failover processing, and the number of
+	 * the ended failovers in the process at its end, see
+	 * gfs_pio_failover_nended().  written and read only by the failover
+	 * thread.
+	 */
+	gfarm_error_t failover_error;
+	unsigned int failover_error_nended;
 
 	pthread_mutex_t mutex;
 };
@@ -165,6 +191,8 @@ gfarm_filesystem_new(struct gfarm_filesystem **fsp)
 	fs->failover_detected = 0;
 	fs->failover_count = 0;
 	fs->in_failover_process = 0;
+	fs->failover_error = GFARM_ERR_NO_ERROR;
+	fs->failover_error_nended = 0;
 
 	gfarm_mutex_init(&fs->mutex, diag, mutex_what);
 
@@ -475,39 +503,91 @@ gfarm_filesystem_opened_file_list(struct gfarm_filesystem *fs)
 	return (fs->file_list);
 }
 
+/*
+ * the fields read without a lock, see their comments above.
+ *
+ * without the atomic builtins, they are read and written as plain ints.
+ * it is a data race in the C standard then, but an aligned int is not
+ * torn by the CPUs, and the callers in other files read them by
+ * a function call, so a compiler cannot keep them in a register.
+ * a mutex would not change the behavior: a value read under a mutex
+ * may become old right after the unlock as well, and a thread which
+ * uses an old value detects the failover by an error, as with
+ * the atomic builtins.  see also failover_active in gfs_pio.c.
+ */
+#ifdef HAVE_ATOMIC_LOAD_STORE
+#define LOAD_UNLOCKED(p)	GFARM_LOAD_RELAXED(p)
+#define STORE_UNLOCKED(p, v)	GFARM_STORE_RELAXED(p, v)
+#else
+#define LOAD_UNLOCKED(p)	(*(p))
+#define STORE_UNLOCKED(p, v)	(*(p) = (v))
+#endif
+
 int
 gfarm_filesystem_failover_detected(struct gfarm_filesystem *fs)
 {
-	return (fs != NULL ? fs->failover_detected : 0);
+	return (fs != NULL ? LOAD_UNLOCKED(&fs->failover_detected) : 0);
 }
 
 void
 gfarm_filesystem_set_failover_detected(struct gfarm_filesystem *fs,
 	int detected)
 {
-	fs->failover_detected = detected;
+	STORE_UNLOCKED(&fs->failover_detected, detected);
 }
 
 int
 gfarm_filesystem_failover_count(struct gfarm_filesystem *fs)
 {
-	return (fs != NULL ? fs->failover_count : 0);
+	return (fs != NULL ? LOAD_UNLOCKED(&fs->failover_count) : 0);
 }
 
 void
 gfarm_filesystem_set_failover_count(struct gfarm_filesystem *fs, int count)
 {
-	fs->failover_count = count;
+	STORE_UNLOCKED(&fs->failover_count, count);
 }
 
+gfarm_error_t
+gfarm_filesystem_failover_error(struct gfarm_filesystem *fs,
+	unsigned int *nendedp)
+{
+	*nendedp = fs->failover_error_nended;
+	return (fs->failover_error);
+}
+
+void
+gfarm_filesystem_set_failover_error(struct gfarm_filesystem *fs,
+	gfarm_error_t e, unsigned int nended)
+{
+	fs->failover_error = e;
+	fs->failover_error_nended = nended;
+}
+
+/* whether the calling thread is the failover thread of this filesystem */
 int
 gfarm_filesystem_in_failover_process(struct gfarm_filesystem *fs)
 {
-	return (fs != NULL ? fs->in_failover_process : 0);
+	static const char diag[] = "gfarm_filesystem_in_failover_process";
+	int b;
+
+	if (fs == NULL)
+		return (0);
+	gfarm_filesystem_lock(fs, diag);
+	b = fs->in_failover_process &&
+	    pthread_equal(fs->failover_thread, pthread_self());
+	gfarm_filesystem_unlock(fs, diag);
+	return (b);
 }
 
 void
 gfarm_filesystem_set_in_failover_process(struct gfarm_filesystem *fs, int b)
 {
+	static const char diag[] = "gfarm_filesystem_set_in_failover_process";
+
+	gfarm_filesystem_lock(fs, diag);
 	fs->in_failover_process = b;
+	if (b)
+		fs->failover_thread = pthread_self();
+	gfarm_filesystem_unlock(fs, diag);
 }

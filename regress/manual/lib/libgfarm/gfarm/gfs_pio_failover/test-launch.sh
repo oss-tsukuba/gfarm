@@ -59,6 +59,10 @@ sendfile-long-loop)
 	$PROG $autoopt $type $GF_TMPF $TMPF 120 10 1
 	;;
 
+gfarm2fs-failover)
+	sh ${srcdir}/gfarm2fs-failover.sh 45
+	;;
+
 statfsnode)
 	get_gfsd
 	$PROG $autoopt $type $GFSD0 $GF_TMPF

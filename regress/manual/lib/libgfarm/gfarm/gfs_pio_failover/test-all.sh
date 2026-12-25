@@ -18,6 +18,7 @@ echo -n > log
 
 npass=0
 nfail=0
+nskip=0
 
 while read type; do
 	if [ "$type" = "" ]; then
@@ -38,9 +39,13 @@ for type in $types; do
 		echo "================================"
 		${srcdir}/test-launch.sh $type $autotest
 	fi
-	if [ "$?" = "0" ]; then
+	status=$?
+	if [ "$status" = "0" ]; then
 		result=PASS
 		npass=`expr $npass + 1`
+	elif [ "$status" = "6" ]; then	# unsupported in this environment
+		result=SKIP
+		nskip=`expr $nskip + 1`
 	else
 		echo $type >> failed-list
 		result="*FAIL*"
@@ -56,7 +61,7 @@ for type in $types; do
 done
 
 echo ""
-echo "PASS: $npass  FAIL: $nfail"
+echo "PASS: $npass  FAIL: $nfail  SKIP: $nskip"
 
 ${srcdir}/cleanup.sh
 

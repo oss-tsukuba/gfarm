@@ -1,5 +1,20 @@
 struct timespec;
 
+/*
+ * load and store a variable which is read without a lock, e.g. as
+ * a hint.  they are not data races, but they do not order other memory
+ * accesses.
+ *
+ * defined only if HAVE_ATOMIC_LOAD_STORE is defined by configure, and
+ * a user of them must provide a fallback.  include <gfarm/gfarm.h>
+ * before this, for the definition.
+ */
+#ifdef HAVE_ATOMIC_LOAD_STORE
+#define GFARM_LOAD_RELAXED(p)		__atomic_load_n((p), __ATOMIC_RELAXED)
+#define GFARM_STORE_RELAXED(p, v) \
+	__atomic_store_n((p), (v), __ATOMIC_RELAXED)
+#endif
+
 void gfarm_mutex_init(pthread_mutex_t *, const char *, const char *);
 void gfarm_mutex_recursive_init(pthread_mutex_t *, const char *, const char *);
 void gfarm_mutex_lock(pthread_mutex_t *, const char *, const char *);

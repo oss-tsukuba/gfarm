@@ -72,6 +72,9 @@ write-long-loop
 write-verify-long-loop
 sendfile-long-loop
 
+# a multi-threaded client
+gfarm2fs-failover
+
 # xattr/xmlattr
 getxattr
 lgetxattr

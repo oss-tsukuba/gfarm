@@ -713,7 +713,17 @@ gfarm_schedule_file_cache(GFS_File gf, char **hostp, gfarm_int32_t *portp,
 	if (gfarm_ctxp->on_demand_replication &&
 	    e == GFARM_ERR_NO_ERROR &&
 	    !gfm_canonical_hostname_is_local(gf->gfm_server, host)) {
+		int nlocks;
+
+		/*
+		 * the caller holds gf->mutex.  release it during the
+		 * replication, otherwise a failover by another thread,
+		 * and every thread waiting for it, would wait until
+		 * the replication of the whole file ends.
+		 */
+		nlocks = gfs_pio_file_release(gf, __func__);
 		e = gfs_replicate_to_local(gf, host, port);
+		gfs_pio_file_take_back(gf, nlocks, __func__);
 		if (e == GFARM_ERR_NO_ERROR) {
 			free(host);
 			/*
@@ -759,7 +769,17 @@ gfarm_schedule_file_cache(GFS_File gf, char **hostp, gfarm_int32_t *portp,
 gfarm_error_t
 gfarm_schedule_file(GFS_File gf, char **hostp, gfarm_int32_t *portp)
 {
-	return (gfarm_schedule_file_cache(gf, hostp, portp, NULL));
+	gfarm_error_t e;
+
+	/*
+	 * the caller may not hold gf->mutex, e.g. gfs_replicate_to().
+	 * hold it, otherwise the failover thread may replace
+	 * gf->gfm_server while this thread uses it.
+	 */
+	gfs_pio_file_lock(gf, __func__);
+	e = gfarm_schedule_file_cache(gf, hostp, portp, NULL);
+	gfs_pio_file_unlock(gf, __func__);
+	return (e);
 }
 
 static gfarm_error_t
@@ -772,6 +792,32 @@ connect_and_open_with_reconnection(GFS_File gf, char *host, gfarm_int32_t port)
 		e = connect_and_open(gf, host, port);
 
 	return (e);
+}
+
+/*
+ * sleep before scheduling `gf' again.  `gf' is released meanwhile,
+ * otherwise a failover by another thread, and every thread waiting for
+ * it, would wait until this thread gives up.  the failover thread may
+ * reopen `gf' meanwhile.
+ */
+static gfarm_error_t
+schedule_file_sleep(GFS_File gf, int interval)
+{
+	gfarm_error_t e, e0 = gfs_pio_error_unlocked(gf);
+	int nlocks = gfs_pio_file_release(gf, __func__);
+
+	sleep(interval);
+	gfs_pio_file_take_back(gf, nlocks, __func__);
+	/*
+	 * if a failover meanwhile could not reopen `gf', report the reason,
+	 * instead of the bad file descriptor by the next scheduling.
+	 * if the failover itself failed, go on: the next scheduling
+	 * usually gets a connection error, fails over again, and
+	 * reopens `gf'.  an error here would be kept in gf->error, and
+	 * GFARM_ERR_STALE_FILE_HANDLE prevents the reopen for good.
+	 */
+	e = gfs_pio_not_reopened_reason(gf);
+	return (e != e0 ? e : GFARM_ERR_NO_ERROR);
 }
 
 static gfarm_error_t
@@ -796,7 +842,9 @@ schedule_file_loop(GFS_File gf, char *host, gfarm_int32_t port)
 				    gfarm_error_string(e));
 				gfs_client_connection_cache_change(-nc);
 				nc = 0;
-				sleep(sleep_interval);
+				e = schedule_file_sleep(gf, sleep_interval);
+				if (e != GFARM_ERR_NO_ERROR)
+					break;
 				if (sleep_interval < sleep_max_interval)
 					sleep_interval *= 2;
 				continue;
@@ -844,7 +892,9 @@ schedule_file_loop(GFS_File gf, char *host, gfarm_int32_t port)
 				gflog_info(GFARM_MSG_1001360,
 				    "sleep %d sec: %s", sleep_interval,
 				    gfarm_error_string(e));
-				sleep(sleep_interval);
+				e = schedule_file_sleep(gf, sleep_interval);
+				if (e != GFARM_ERR_NO_ERROR)
+					break;
 				if (sleep_interval < sleep_max_interval)
 					sleep_interval *= 2;
 				continue;

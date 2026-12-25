@@ -183,6 +183,27 @@ gfs_pio_reopen(struct gfarm_filesystem *fs, GFS_File gf)
 		if (e != GFARM_ERR_GFMD_FAILED_OVER)
 			gf->error = e;
 		return (e);
+	} else if (gfm_server != gf->gfm_server &&
+	    gfarm_filesystem_get_by_connection(gfm_server) == fs &&
+	    !gfm_client_is_connection_valid(gf->gfm_server)) {
+		/*
+		 * the connection to gfmd which this failover made is lost
+		 * again, e.g. by another thread which uses a path, and
+		 * gfm_open_fd() made another connection.  the file is not
+		 * stale.  retry the failover with the new connection.
+		 *
+		 * if the connection of this failover is still valid, or
+		 * the new one is of another filesystem, the path of
+		 * the file leads to another gfmd now, e.g. by a symbolic
+		 * link.  the file is stale then, see below.  a retry
+		 * would get the same connection again, and the failover
+		 * would fail for all the files.
+		 */
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "gfs_pio_reopen(%s): reconnected to gfmd during the "
+		    "failover", gfs_pio_url(gf));
+		(void)gfm_close_fd(gfm_server, fd, NULL, NULL);
+		e = GFARM_ERR_GFMD_FAILED_OVER;
 	} else if (gfm_server != gf->gfm_server ||
 	    type != GFS_DT_REG || ino != gf->ino) {
 		e = GFARM_ERR_STALE_FILE_HANDLE;
@@ -242,6 +263,55 @@ struct reset_and_reopen_info {
 	int must_retry;
 };
 
+static int
+gfsd_must_be_reset(struct gfs_connection *sc,
+	struct gfm_connection *gfm_server, int fc)
+{
+	/*
+	 * the failover count is not enough to tell whether the reset is
+	 * necessary.  if the connection to gfmd is replaced at a retry of
+	 * this failover, the count is the same, but the gfsd is still set
+	 * to the process of the previous connection, and it rejects
+	 * the descriptors of the new process.
+	 */
+	return (fc > gfs_client_connection_failover_count(sc) ||
+	    !gfarm_client_process_is_set(sc, gfm_server));
+}
+
+/*
+ * decide whether `gf' must be reopened at this try of the failover,
+ * before any gfsd is reset at this try.
+ *
+ * a file reopened by a previous try of this failover, i.e.
+ * reset_and_reopen_all() is retried because reopening another file
+ * failed, is not reopened again.  otherwise the descriptor which gfsd
+ * opened at the previous try remains opened, because
+ * gfarm_client_process_reset() is not called again for
+ * the gfs_connection, and gfsd keeps the replica opened even after
+ * this file is closed and removed.
+ *
+ * but if the gfsd is going to be reset at this try, e.g. because
+ * reopening another file on the same gfsd failed, the file must be
+ * reopened again, since the reset closes all the descriptors of
+ * the gfsd.  this must be decided for all the files before the reset:
+ * after the reset by the first file on the gfsd, the gfs_connection
+ * looks fine for the other files on it.
+ */
+static int
+mark_reopened(GFS_File gf, void *closure)
+{
+	struct reset_and_reopen_info *ri = closure;
+	struct gfm_connection *gfm_server = ri->gfm_server;
+	struct gfs_connection *sc = get_storage_context(gf->view_context);
+	int fc = gfarm_filesystem_failover_count(
+	    gfarm_filesystem_get_by_connection(gfm_server));
+
+	gf->failover_reopened = gf->gfm_server == gfm_server &&
+	    gf->fd != -1 &&
+	    (sc == NULL || !gfsd_must_be_reset(sc, gfm_server, fc));
+	return (1);
+}
+
 /*
  * invalidate the local fd of a file which is not reopened by this
  * failover, although the failover itself may succeed.
@@ -290,26 +360,8 @@ reset_and_reopen(GFS_File gf, void *closure)
 		return (0);
 	}
 
-	sc = get_storage_context(gf->view_context);
-	if (gf->gfm_server == gfm_server && gf->fd != -1 &&
-	    (sc == NULL ||
-	    (fc <= gfs_client_connection_failover_count(sc) &&
-	    gfarm_client_process_is_set(sc, gfm_server)))) {
-		/*
-		 * this file has already been reopened by a previous try of
-		 * this failover, i.e. reset_and_reopen_all() is retried
-		 * because reopening another file failed.
-		 * do not reopen it again.  otherwise the descriptor which
-		 * gfsd opened at the previous try remains opened, because
-		 * gfarm_client_process_reset() is not called again for
-		 * the gfs_connection, and gfsd keeps the replica opened
-		 * even after this file is closed and removed.
-		 *
-		 * but if the gfsd is going to be reset, e.g. because
-		 * reopening another file on the same gfsd failed, this file
-		 * must be reopened again, since the reset closes all the
-		 * descriptors of the gfsd.
-		 */
+	if (gf->failover_reopened) {
+		/* reopened by a previous try, see mark_reopened() */
 		gfm_client_connection_free(gfm_server1);
 		gflog_debug(GFARM_MSG_1005898,
 		    "%s: fd %d is already reopened",
@@ -339,18 +391,8 @@ reset_and_reopen(GFS_File gf, void *closure)
 			return (1);
 		}
 
-		/*
-		 * reset pid
-		 *
-		 * the failover count is not enough to tell whether
-		 * the reset is necessary.  if the connection to gfmd is
-		 * replaced at a retry of this failover, the count is
-		 * the same, but the gfsd is still set to the process of
-		 * the previous connection, and it rejects the descriptors
-		 * of the new process.
-		 */
-		if (fc > gfs_client_connection_failover_count(sc) ||
-		    !gfarm_client_process_is_set(sc, gfm_server)) {
+		/* reset pid */
+		if (gfsd_must_be_reset(sc, gfm_server, fc)) {
 			gfs_client_connection_set_failover_count(sc, fc);
 			/*
 			 * gfs_file just in scheduling is not related to
@@ -422,7 +464,12 @@ reset_and_reopen_all(struct gfm_connection *gfm_server,
 	ri.gfm_server = gfm_server;
 	ri.must_retry = 0;
 
-	gfs_pio_file_list_foreach(gfl, reset_and_reopen, &ri);
+	/*
+	 * do not release the list between them.  a file opened meanwhile
+	 * by another thread with the new connection would not be marked,
+	 * and would be reopened although its descriptor is valid.
+	 */
+	gfs_pio_file_list_foreach2(gfl, mark_reopened, reset_and_reopen, &ri);
 
 	return (ri.must_retry == 0);
 }
@@ -497,6 +544,31 @@ invalidate_stale_fd(GFS_File gf, void *closure)
 }
 
 /*
+ * the reason why a failover could not reopen `gf', which is kept by
+ * gfs_pio_reopen(), or GFARM_ERR_NO_ERROR.
+ *
+ * this is for a thread which released `gf' for a while, see
+ * gfs_pio_file_release().  GFARM_ERR_NO_ERROR is returned also when
+ * gf->fd is invalid because the failover itself failed, see
+ * invalidate_stale_fds().  the thread should not give up `gf' then,
+ * since the next failover reopens it.
+ *
+ * NOTE: this is gf->error, so it may be an older error of `gf' which
+ * is not related to the reopen, e.g. after the failover itself failed,
+ * or one set by reset_and_reopen().  a caller must compare it with
+ * the error before the release, as schedule_file_sleep() does.
+ */
+gfarm_error_t
+gfs_pio_not_reopened_reason(GFS_File gf)
+{
+	gfarm_error_t e = gfs_pio_error_unlocked(gf);
+
+	if (gf->fd != -1 || e == GFARM_ERR_GFMD_FAILED_OVER)
+		return (GFARM_ERR_NO_ERROR);
+	return (e);
+}
+
+/*
  * prevent the stale gf->fd from being used for the current gfmd and gfsd,
  * since the same fd may be used by another file.
  * such file will be reopened by the next failover.
@@ -541,6 +613,31 @@ acquire_valid_connection(struct gfm_connection *gfm_server, const char *host,
 	return (GFARM_ERR_NO_ERROR);
 }
 
+/*
+ * if the failover of `fs' by another thread failed while this thread
+ * waited for it, return its error, instead of trying again at once.
+ * otherwise the threads which wait for a failover would try one after
+ * another, and the last one would report the error after all of them
+ * gave up.  a thread which detects the error after the failover failed
+ * tries again.
+ */
+static gfarm_error_t
+failover_failed_while_waiting(struct gfarm_filesystem *fs,
+	unsigned int nended_at_arrival)
+{
+	unsigned int nended;
+	gfarm_error_t e = gfarm_filesystem_failover_error(fs, &nended);
+
+	/* the failover has ended after the arrival, even if it wraps around */
+	if (e != GFARM_ERR_NO_ERROR && (int)(nended - nended_at_arrival) > 0) {
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "the failover which this thread waited for failed: %s",
+		    gfarm_error_string(e));
+		return (e);
+	}
+	return (GFARM_ERR_NO_ERROR);
+}
+
 static gfarm_error_t
 failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 	const char *user0)
@@ -548,19 +645,37 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 	gfarm_error_t e;
 	struct gfarm_filesystem *fs;
 	struct gfs_file_list *gfl = NULL;
+	struct gfm_connection *gfm_server0 = gfm_server;
 	char *host = NULL, *user = NULL;
 	int fc, i, ok = 0;
+	unsigned int nended_at_arrival;
 
 	if (gfm_server) {
 		fs = gfarm_filesystem_get_by_connection(gfm_server);
-		if (gfarm_filesystem_in_failover_process(fs)) {
+		/*
+		 * called by the failover processing of this thread, of
+		 * this or another filesystem.  only one failover runs at
+		 * a time, see gfs_pio_failover_begin().
+		 */
+		if (gfs_pio_failover_by_self()) {
 			e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 			gflog_debug(GFARM_MSG_1003964,
 			    "gfmd connection failover process called "
-			    "recursively");
-			goto error_all;
+			    "during the failover processing");
+			return (e);
 		}
+		/*
+		 * the caller may not hold a reference to gfm_server,
+		 * e.g. gf->gfm_server.  another failover thread may free it
+		 * while this thread waits for it below.
+		 */
+		gfm_client_connection_addref(gfm_server0);
+		nended_at_arrival = gfs_pio_failover_begin(
+		    gfarm_filesystem_opened_file_list(fs));
 		gfarm_filesystem_set_in_failover_process(fs, 1);
+		if ((e = failover_failed_while_waiting(fs, nended_at_arrival))
+		    != GFARM_ERR_NO_ERROR)
+			goto end;
 		fc = gfarm_filesystem_failover_count(fs);
 		if ((host = strdup(gfm_client_hostname(gfm_server))) ==  NULL) {
 			e = GFARM_ERR_NO_MEMORY;
@@ -598,14 +713,29 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 	} else {
 		fs = gfarm_filesystem_get(host0, port);
 		assert(fs != NULL);
-		if (gfarm_filesystem_in_failover_process(fs)) {
+		/*
+		 * called by the failover processing of this thread, of
+		 * this or another filesystem.  only one failover runs at
+		 * a time, see gfs_pio_failover_begin().
+		 */
+		if (gfs_pio_failover_by_self()) {
 			e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 			gflog_debug(GFARM_MSG_1003965,
 			    "gfmd connection failover process called "
-			    "recursively");
-			goto error_all;
+			    "during the failover processing");
+			return (e);
 		}
+		nended_at_arrival = gfs_pio_failover_begin(
+		    gfarm_filesystem_opened_file_list(fs));
 		gfarm_filesystem_set_in_failover_process(fs, 1);
+		if ((e = failover_failed_while_waiting(fs, nended_at_arrival))
+		    != GFARM_ERR_NO_ERROR)
+			goto end;
+		if (!gfarm_filesystem_failover_detected(fs)) {
+			/* another thread has failed over while waiting */
+			e = GFARM_ERR_NO_ERROR;
+			goto end;
+		}
 		fc = gfarm_filesystem_failover_count(fs);
 		if ((host = strdup(host0)) ==  NULL) {
 			e = GFARM_ERR_NO_MEMORY;
@@ -671,6 +801,7 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 
 	if (ok) {
 		gfarm_filesystem_set_failover_detected(fs, 0);
+		gfarm_filesystem_set_failover_error(fs, GFARM_ERR_NO_ERROR, 0);
 		e = GFARM_ERR_NO_ERROR;
 		gflog_notice(GFARM_MSG_1003391,
 		    "connection to metadb server was failed over successfully");
@@ -679,6 +810,9 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 		invalidate_stale_fds(gfl, fc + 1);
 		if (e == GFARM_ERR_NO_ERROR)
 			e = GFARM_ERR_OPERATION_TIMED_OUT;
+		/* the number of the ended failovers after this one ends */
+		gfarm_filesystem_set_failover_error(fs, e,
+		    gfs_pio_failover_nended() + 1);
 		gflog_debug(GFARM_MSG_1003392,
 		    "failover failed: %s", gfarm_error_string(e));
 	}
@@ -686,6 +820,9 @@ end:
 	free(host);
 	free(user);
 	gfarm_filesystem_set_in_failover_process(fs, 0);
+	gfs_pio_failover_end(gfarm_filesystem_opened_file_list(fs));
+	if (gfm_server0 != NULL)
+		gfm_client_connection_free(gfm_server0);
 
 	return (e);
 
@@ -696,7 +833,13 @@ error_all:
 
 	if (gfl != NULL)
 		gfs_pio_file_list_foreach(gfl, set_error, &e);
+	/* the threads which waited for this failover return the error */
+	gfarm_filesystem_set_failover_error(fs, e,
+	    gfs_pio_failover_nended() + 1);
 	gfarm_filesystem_set_in_failover_process(fs, 0);
+	gfs_pio_failover_end(gfarm_filesystem_opened_file_list(fs));
+	if (gfm_server0 != NULL)
+		gfm_client_connection_free(gfm_server0);
 
 	return (e);
 }
@@ -730,12 +873,50 @@ gfm_client_connection_failover(struct gfm_connection *gfm_server)
 	return (failover(gfm_server));
 }
 
+/*
+ * called after `gf' is added to the opened file list.
+ * a failover by another thread may have ended between the open of `gf'
+ * and its addition to the list, without reopening `gf', since it was
+ * not in the list yet.  gf->fd belongs to the connection before the
+ * failover then, and the same fd may be used by another file now.
+ * fail over again to reopen it.  if the failover fails, gf->fd is
+ * invalidated, and the operations on `gf' report the error.
+ */
+void
+gfs_pio_failover_if_missed(GFS_File gf)
+{
+#ifndef __KERNEL__	/* failover */
+	struct gfarm_filesystem *fs;
+	int stale;
+
+	/* this waits until the failover processing in progress ends */
+	gfs_pio_file_lock(gf, __func__);
+	fs = gfarm_filesystem_get_by_connection(gf->gfm_server);
+	stale = gfs_file_is_stale(gf, gfarm_filesystem_failover_count(fs));
+	if (stale) {
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s is opened before a failover, and not reopened",
+		    gf->url != NULL ? gf->url : "(fhopen)");
+		(void)gfs_pio_failover(gf);
+	}
+	gfs_pio_file_unlock(gf, __func__);
+#endif /* __KERNEL__ */
+}
+
 gfarm_error_t
 gfs_pio_failover(GFS_File gf)
 {
-	gfarm_error_t e = failover(gf->gfm_server);
+	gfarm_error_t e;
 	int fc;
 
+	/*
+	 * the caller may not hold gf->mutex, e.g.
+	 * gfs_replicate_from_to_internal().  hold it, otherwise another
+	 * failover thread may replace gf->fd and gf->gfm_server while
+	 * this thread checks them below.  gf->mutex is recursive.
+	 */
+	gfs_pio_file_lock(gf, __func__);
+	e = failover(gf->gfm_server);
 	if (e == GFARM_ERR_NO_ERROR) {
 		fc = gfarm_filesystem_failover_count(
 		    gfarm_filesystem_get_by_connection(gf->gfm_server));
@@ -755,6 +936,7 @@ gfs_pio_failover(GFS_File gf)
 	}
 	if (e != GFARM_ERR_NO_ERROR)
 		gf->error = e;
+	gfs_pio_file_unlock(gf, __func__);
 	return (e);
 }
 
@@ -981,8 +1163,15 @@ compound_file_op(GFS_File gf,
 		closure
 	};
 
+	/*
+	 * the caller may not hold gf->mutex, e.g. gfs_fstat().
+	 * hold it, otherwise the failover thread may replace
+	 * gf->fd and free gf->gfm_server while this thread uses them.
+	 */
+	gfs_pio_file_lock(gf, __func__);
 	e = gfm_client_rpc_with_failover(compound_file_op_rpc, NULL,
 	    NULL, compound_file_op_must_be_warned_op, &ci);
+	gfs_pio_file_unlock(gf, __func__);
 	return (e);
 }
 

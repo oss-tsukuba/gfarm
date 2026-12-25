@@ -210,6 +210,34 @@ AC_SUBST(pthread_cflags)
 AC_SUBST(pthread_targets)
 
 ###
+### atomic builtins and thread-local storage, used by libgfarm if available
+###
+AC_CACHE_CHECK([for __atomic_load_n and __atomic_store_n],
+  [gfarm_cv_have_atomic_load_store],
+  [AC_LINK_IFELSE([AC_LANG_PROGRAM([[static int x;]], [[
+__atomic_store_n(&x, __atomic_load_n(&x, __ATOMIC_RELAXED) + 1,
+    __ATOMIC_RELAXED);
+return (x);
+]])],
+    [gfarm_cv_have_atomic_load_store=yes],
+    [gfarm_cv_have_atomic_load_store=no])])
+if test x"${gfarm_cv_have_atomic_load_store}" = x"yes"; then
+  AC_DEFINE(HAVE_ATOMIC_LOAD_STORE, 1,
+    [__atomic_load_n() and __atomic_store_n() exist])
+fi
+
+AC_CACHE_CHECK([for __thread], [gfarm_cv_have___thread],
+  [AC_LINK_IFELSE([AC_LANG_PROGRAM([[static __thread int x;]], [[
+x++;
+return (x);
+]])],
+    [gfarm_cv_have___thread=yes],
+    [gfarm_cv_have___thread=no])])
+if test x"${gfarm_cv_have___thread}" = x"yes"; then
+  AC_DEFINE(HAVE___THREAD, 1, [__thread storage class exists])
+fi
+
+###
 ### --with-openssl=OpenSSL_PKG
 ###
 
