@@ -552,6 +552,11 @@ invalidate_stale_fd(GFS_File gf, void *closure)
  * gf->fd is invalid because the failover itself failed, see
  * invalidate_stale_fds().  the thread should not give up `gf' then,
  * since the next failover reopens it.
+ *
+ * NOTE: this is gf->error, so it may be an older error of `gf' which
+ * is not related to the reopen, e.g. after the failover itself failed,
+ * or one set by reset_and_reopen().  a caller must compare it with
+ * the error before the release, as schedule_file_sleep() does.
  */
 gfarm_error_t
 gfs_pio_not_reopened_reason(GFS_File gf)
