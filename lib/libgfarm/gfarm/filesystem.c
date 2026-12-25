@@ -503,45 +503,22 @@ gfarm_filesystem_opened_file_list(struct gfarm_filesystem *fs)
 
 /*
  * the fields read without a lock, see their comments above.
- * without the atomic builtins, they are read and written under a mutex,
- * which is a leaf lock.  a value read under the mutex may become old
- * after that as well.  the kernel build does not support failover.
+ *
+ * without the atomic builtins, they are read and written as plain ints.
+ * it is a data race in the C standard then, but an aligned int is not
+ * torn by the CPUs, and the callers in other files read them by
+ * a function call, so a compiler cannot keep them in a register.
+ * a mutex would not change the behavior: a value read under a mutex
+ * may become old right after the unlock as well, and a thread which
+ * uses an old value detects the failover by an error, as with
+ * the atomic builtins.  see also failover_active in gfs_pio.c.
  */
-#if defined(HAVE_ATOMIC_LOAD_STORE)
+#ifdef HAVE_ATOMIC_LOAD_STORE
 #define LOAD_UNLOCKED(p)	GFARM_LOAD_RELAXED(p)
 #define STORE_UNLOCKED(p, v)	GFARM_STORE_RELAXED(p, v)
-#elif defined(__KERNEL__)
+#else
 #define LOAD_UNLOCKED(p)	(*(p))
 #define STORE_UNLOCKED(p, v)	(*(p) = (v))
-#else
-static pthread_mutex_t unlocked_fields_mutex = PTHREAD_MUTEX_INITIALIZER;
-static const char unlocked_fields_what[] =
-	"struct gfarm_filesystem:unlocked fields";
-
-static int
-load_unlocked(int *p)
-{
-	int v;
-
-	gfarm_mutex_lock(&unlocked_fields_mutex, "load_unlocked",
-	    unlocked_fields_what);
-	v = *p;
-	gfarm_mutex_unlock(&unlocked_fields_mutex, "load_unlocked",
-	    unlocked_fields_what);
-	return (v);
-}
-
-static void
-store_unlocked(int *p, int v)
-{
-	gfarm_mutex_lock(&unlocked_fields_mutex, "store_unlocked",
-	    unlocked_fields_what);
-	*p = v;
-	gfarm_mutex_unlock(&unlocked_fields_mutex, "store_unlocked",
-	    unlocked_fields_what);
-}
-#define LOAD_UNLOCKED(p)	load_unlocked(p)
-#define STORE_UNLOCKED(p, v)	store_unlocked(p, v)
 #endif
 
 int

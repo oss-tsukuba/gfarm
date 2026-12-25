@@ -326,10 +326,12 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     GFS_File を使わない。フェイルオーバ中でなければ、open 済みの
     GFS_File の操作 (read、write など) は GFS_File::mutex 以外に、
     ファイル間で共有するロックを獲得しない (コネクションのロックを
-    除く)。open と close は gfs_file_list::mutex を獲得する。また
-    atomic builtin がない環境 (HAVE_ATOMIC_LOAD_STORE が未定義) では、
-    failover count などの読み出しに filesystem.c の
-    unlocked_fields_mutex (葉のロック) を獲得する。
+    除く)。open と close は gfs_file_list::mutex を獲得する。
+    ロックなしで読む failover_detected、failover_count (filesystem.c)
+    と failover_active (gfs_pio.c) は、atomic builtin があれば
+    relaxed な load/store で、なければ (HAVE_ATOMIC_LOAD_STORE が
+    未定義) 通常の int として読み書きする。古い値を読んだスレッドは
+    エラーでフェイルオーバを検出するので、どちらでも動作は同じである。
 
   - gfs_pio_failover_begin() は、gfs_file_list::mutex を保持したまま各
     GFS_File::mutex を trylock で獲得する。gfs_pio_close() は
