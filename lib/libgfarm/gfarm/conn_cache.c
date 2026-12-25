@@ -120,7 +120,10 @@ gfp_is_cached_connection(struct gfp_conn_cache *cache,
 	return (cached);
 }
 
-/* whether the connection is acquired by others than the caller */
+/*
+ * whether the connection is acquired by others than the caller.
+ * the caller must have acquired it once.
+ */
 int
 gfp_cached_connection_is_shared(struct gfp_conn_cache *cache,
 	struct gfp_cached_connection *connection)

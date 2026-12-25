@@ -926,7 +926,7 @@ gfs_client_check_failovercount_or_reset_process(
 		 * the same failover count, and gfsd rejects the descriptors
 		 * of this process.
 		 *
-		 * if the connection is used by others, do not reset
+		 * if the connection is acquired by others, do not reset
 		 * the process here.  they may be files opened with
 		 * the other gfm_connection, which was purged by an error
 		 * and replaced without a failover, because a failover in
@@ -935,16 +935,21 @@ gfs_client_check_failovercount_or_reset_process(
 		 * the process, and the numbers of this process overlap
 		 * theirs, so they would read or write the files of this
 		 * process.  ask the caller to fail over, which reopens
-		 * all the files and resets the process.
+		 * all the files and resets the process.  they may also be
+		 * threads which are just acquiring the connection, and
+		 * the failover is not necessary then, but harmless.
 		 *
 		 * otherwise it is safe to reset the process below, e.g.
 		 * when the other gfm_connection was disposed since
-		 * nothing used it.
+		 * nothing used it.  whoever acquires the connection after
+		 * this examination has no descriptor of gfsd yet, and is
+		 * examined here as well, with the lock of the connection.
 		 */
 		if (gfs_client_connection_is_shared(gfs_server)) {
-			gflog_debug(GFARM_MSG_UNFIXED,
-			    "gfsd connection in use is set to the process "
-			    "of another gfmd connection");
+			gflog_info(GFARM_MSG_UNFIXED,
+			    "%s: gfsd connection in use is set to the process "
+			    "of another gfmd connection, failing over",
+			    gfs_client_hostname(gfs_server));
 			return (GFARM_ERR_GFMD_FAILED_OVER);
 		}
 	}

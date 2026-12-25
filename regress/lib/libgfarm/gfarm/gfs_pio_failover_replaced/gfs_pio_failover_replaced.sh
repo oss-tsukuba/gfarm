@@ -9,13 +9,15 @@ files="1 2 3"
 
 trap 'gfrm -rf $gftmp; rm -f $localtmp; exit $exit_trap' $trap_sigs
 
-# the files must be on the same gfsd, and not on the host of the client.
-# otherwise this does not test the problem.
+# the files must be on the same gfsd, and not on the host of the client,
+# where they are read without gfsd.  otherwise this does not test the problem.
 host=`$regress/bin/get_remote_gfhost` || exit $exit_unsupported
 
-# different contents, so that a read of a wrong file is detected
+# different contents, so that a read of a wrong file is detected.
+# no automatic replication, so that the files stay on that gfsd only
 register_files() {
 	gfmkdir $gftmp || return 1
+	gfncopy -s 1 $gftmp || return 1
 	for i in $files; do
 		echo "file $i" > $localtmp &&
 		gfreg -h $host $localtmp $gftmp/$i || return 1

@@ -17,8 +17,10 @@
  * since the files are reopened by a failover.
  *
  * The files must be on the same gfsd, and not on the host of the client.
- * Otherwise they are accessed without gfsd or with different connections,
+ * Otherwise they are read without gfsd or with different connections,
  * and this does not test the problem.
+ *
+ * An alarm limits the time, so that a hang fails the test.
  */
 
 #include <stdio.h>
@@ -35,6 +37,7 @@
 
 #define	NFILES	3
 #define	BUFSIZE	1024	/* larger than the files */
+#define	TIME_LIMIT	60	/* seconds */
 
 static const char *program_name = "gfs_pio_failover_replaced";
 static int failed;
@@ -114,6 +117,7 @@ main(int argc, char **argv)
 	}
 	for (i = 0; i < NFILES; i++)
 		files[i].path = argv[1 + i];
+	alarm(TIME_LIMIT); /* a hang is a failure */
 
 	/*
 	 * the last file is opened after the replacement.  two files are
@@ -133,7 +137,12 @@ main(int argc, char **argv)
 			f->size = n;
 		}
 	}
-	/* that of the last file is read with a connection of its own */
+	/*
+	 * the expected data of the last file.  this is the first use of
+	 * the connection to gfsd with the new connection to gfmd, which
+	 * the fix makes fail over.  the data is correct even without
+	 * the fix, since the connection to gfsd is set to its process.
+	 */
 	f = &files[NFILES - 1];
 	e = gfs_pio_pread(f->gf, f->data, sizeof(f->data), 0, &n);
 	check(f->path, e);
