@@ -174,17 +174,17 @@ replicate_from_to_once(GFS_File gf, char *srchost, int srcport,
 	gfm_server0 = gfs_pio_metadb(gf);
 	gfm_client_connection_addref(gfm_server0);
 	fd = gfs_pio_fileno(gf);
-	e = gfs_pio_not_reopened_reason(gf);
 	gfs_pio_file_unlock(gf, __func__);
 	if (gfm_server0 != gfm_server) {
 		/* a failover by another thread replaced it just now */
 		*replacedp = 1;
 		e = GFARM_ERR_GFMD_FAILED_OVER;
-	} else if (fd == -1) {
-		/* not reopened by a failover.  do not send it to gfsd */
-		if (e == GFARM_ERR_NO_ERROR)
-			e = GFARM_ERR_BAD_FILE_DESCRIPTOR;
 	} else {
+		/*
+		 * fd is -1, if a failover could not reopen gf.  it is
+		 * sent as it is: the caller fails over again by the error,
+		 * if the failover itself failed.
+		 */
 		*requestedp = 1;
 		e = gfs_client_replica_add_from(gfs_server,
 		    srchost, srcport, fd);

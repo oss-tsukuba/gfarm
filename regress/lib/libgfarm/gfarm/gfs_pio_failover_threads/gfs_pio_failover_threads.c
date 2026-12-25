@@ -28,7 +28,8 @@
  * The first half of the threads decide when the failovers end.  They
  * go on until every other thread has completed an operation during
  * them, since such a thread may not get its turn between the failovers
- * on a slow host.
+ * on a slow host.  They give up after GIVE_UP_TIME, and the test fails
+ * then, telling the threads which did not.
  *
  * While a thread holds a file, the failover count of the filesystem
  * does not change, since the failover thread takes all the files before

@@ -53,12 +53,13 @@ gfarm2fs_remains() {
 	pgrep -u `id -u` -f "$gfarm2fs_pattern" >/dev/null 2>&1
 }
 
+# gfarm2fs of this test
+gfarm2fs_pattern="^gfarm2fs -o direct_io $MNT\$"
+
 cleanup() {
 	# -z: a process which hangs may still use it
 	fusermount -u -z $MNT 2>/dev/null
-	# gfarm2fs of this test, if it remains, e.g. after a hang
-	gfarm2fs_pattern="^gfarm2fs -o direct_io $MNT\$"
-	# it exits by itself after the unmount, unless it hangs
+	# gfarm2fs exits by itself after the unmount, unless it hangs
 	for sig in "" TERM KILL; do
 		[ -z "$sig" ] ||
 		    pkill -$sig -u `id -u` -f "$gfarm2fs_pattern" 2>/dev/null
@@ -242,8 +243,12 @@ watch_master & pids="$pids $!"
 sleep 2
 ${srcdir}/failover-loop-start.sh `expr $DURATION - 2` &
 # a worker which hangs in gfarm2fs is a failure
+# a command which waits for gfarm2fs cannot be killed until gfarm2fs
+# ends, so end gfarm2fs first.
 ( sleep `expr $DURATION + $HANG_TIMEOUT` && touch $LTMP/timeout &&
-  kill_workers ) &
+  { fusermount -u -z $MNT 2>/dev/null
+    pkill -KILL -u `id -u` -f "$gfarm2fs_pattern" 2>/dev/null
+    kill_workers; } ) &
 watchdog=$!
 # wait for the workers, but not for failover-loop-start.sh
 wait $pids
@@ -267,7 +272,8 @@ echo "failovers: ${failovers:-unknown}"
 if [ "${failovers:-0}" -lt 1 ]; then
 	error "gfmd did not fail over"
 fi
-if ! [ -d $DIR ]; then
+# gfarm2fs is killed after the timeout
+if ! [ -f $LTMP/timeout ] && ! [ -d $DIR ]; then
 	error "gfarm2fs is not working"
 fi
 if [ -f $LTMP/errors ]; then

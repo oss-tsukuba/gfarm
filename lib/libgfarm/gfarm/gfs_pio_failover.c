@@ -550,7 +550,7 @@ invalidate_stale_fd(GFS_File gf, void *closure)
  * this is for a thread which released `gf' for a while, see
  * gfs_pio_file_release().  GFARM_ERR_NO_ERROR is returned also when
  * gf->fd is invalid because the failover itself failed, see
- * invalidate_stale_fds().  the thread must not give up `gf' then,
+ * invalidate_stale_fds().  the thread should not give up `gf' then,
  * since the next failover reopens it.
  */
 gfarm_error_t
