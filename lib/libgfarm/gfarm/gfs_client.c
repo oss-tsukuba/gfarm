@@ -279,6 +279,10 @@ gfs_client_connection_set_failover_count(
 	gfp_is_cached_connection(&staticp->server_cache, \
 	    (gfs_server)->cache_entry)
 
+#define gfs_client_connection_is_shared(gfs_server) \
+	gfp_cached_connection_is_shared(&staticp->server_cache, \
+	    (gfs_server)->cache_entry)
+
 #define gfs_client_connection_used(gfs_server) \
 	gfp_cached_connection_used(&staticp->server_cache, \
 	    (gfs_server)->cache_entry)
@@ -920,22 +924,29 @@ gfs_client_check_failovercount_or_reset_process(
 		 * the failover count is not enough.  the connection is
 		 * set to the process of another gfm_connection with
 		 * the same failover count, and gfsd rejects the descriptors
-		 * of this process.  e.g. the gfm_connection was purged
-		 * by an error, and replaced without a failover, because
-		 * the failover in progress then cleared the detection.
+		 * of this process.
 		 *
-		 * do not reset the process here.  files opened with
-		 * the other gfm_connection may be using this gfsd
-		 * connection.  gfsd identifies a file by the descriptor
-		 * number in the process, and the numbers of this process
-		 * overlap theirs, so they would read or write the files
-		 * of this process.  ask the caller to fail over, which
-		 * reopens all the files and resets the process.
+		 * if the connection is used by others, do not reset
+		 * the process here.  they may be files opened with
+		 * the other gfm_connection, which was purged by an error
+		 * and replaced without a failover, because a failover in
+		 * progress at that time cleared the detection.  gfsd
+		 * identifies a file by the descriptor number in
+		 * the process, and the numbers of this process overlap
+		 * theirs, so they would read or write the files of this
+		 * process.  ask the caller to fail over, which reopens
+		 * all the files and resets the process.
+		 *
+		 * otherwise it is safe to reset the process below, e.g.
+		 * when the other gfm_connection was disposed since
+		 * nothing used it.
 		 */
-		gflog_debug(GFARM_MSG_UNFIXED,
-		    "gfsd connection is set to the process of another "
-		    "gfmd connection");
-		return (GFARM_ERR_GFMD_FAILED_OVER);
+		if (gfs_client_connection_is_shared(gfs_server)) {
+			gflog_debug(GFARM_MSG_UNFIXED,
+			    "gfsd connection in use is set to the process "
+			    "of another gfmd connection");
+			return (GFARM_ERR_GFMD_FAILED_OVER);
+		}
 	}
 	gflog_debug(GFARM_MSG_1003900,
 	    "detected gfmd connection failover before acquring "

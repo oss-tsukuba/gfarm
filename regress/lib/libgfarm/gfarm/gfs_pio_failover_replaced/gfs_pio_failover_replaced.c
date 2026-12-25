@@ -16,8 +16,9 @@
  * A read must not return the data of another file, and must succeed,
  * since the files are reopened by a failover.
  *
- * The files should not be on the host of the client.  Otherwise they
- * are accessed without gfsd, and this does not test the problem.
+ * The files must be on the same gfsd, and not on the host of the client.
+ * Otherwise they are accessed without gfsd or with different connections,
+ * and this does not test the problem.
  */
 
 #include <stdio.h>
@@ -29,7 +30,6 @@
 #include <gfarm/gfarm.h>
 
 #include "gfm_client.h"
-#include "gfs_failover.h"
 #include "lookup.h"
 #include "filesystem.h"
 
@@ -76,7 +76,10 @@ read_file(struct file *f, const char *diag)
 	}
 }
 
-/* the detection is lost as a failover in progress clears it at its end */
+/*
+ * emulate it: purge the connection, and clear the detection as a failover
+ * in progress does at its end
+ */
 static void
 replace_connection(const char *path)
 {
