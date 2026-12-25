@@ -16,6 +16,10 @@
  * A read must not return the data of another file, and must succeed,
  * since the files are reopened by a failover.
  *
+ * Then the connection to gfmd is replaced again after the files are
+ * closed.  Nothing uses the connection to gfsd, so it must be set to
+ * the new process without a failover.
+ *
  * The files must be on the same gfsd, and not on the host of the client.
  * Otherwise they are read without gfsd or with different connections,
  * and this does not test the problem.
@@ -83,7 +87,7 @@ read_file(struct file *f, const char *diag)
  * emulate it: purge the connection, and clear the detection as a failover
  * in progress does at its end
  */
-static void
+static struct gfarm_filesystem *
 replace_connection(const char *path)
 {
 	struct gfm_connection *gfm_server;
@@ -100,6 +104,7 @@ replace_connection(const char *path)
 	gfm_client_purge_from_cache(gfm_server);
 	gfarm_filesystem_set_failover_detected(fs, 0);
 	gfm_client_connection_free(gfm_server);
+	return (fs);
 }
 
 int
@@ -107,7 +112,8 @@ main(int argc, char **argv)
 {
 	gfarm_error_t e;
 	struct file *f;
-	int i, n;
+	struct gfarm_filesystem *fs;
+	int i, n, fc;
 
 	alarm(TIME_LIMIT); /* a hang is a failure */
 	check("gfarm_initialize", gfarm_initialize(&argc, &argv));
@@ -166,6 +172,29 @@ main(int argc, char **argv)
 			    files[i].path, gfarm_error_string(e));
 			failed = 1;
 		}
+	}
+
+	/*
+	 * nothing uses the connection to gfsd now.  when the connection
+	 * to gfmd is replaced again, the connection to gfsd must be
+	 * reset to the new process without a failover.
+	 */
+	f = &files[0];
+	fs = replace_connection(f->path);
+	fc = gfarm_filesystem_failover_count(fs);
+	e = gfs_pio_open(f->path, GFARM_FILE_RDONLY, &f->gf);
+	check(f->path, e);
+	read_file(f, "unused");
+	if (gfarm_filesystem_failover_count(fs) != fc) {
+		fprintf(stderr, "%s: failed over although nothing used "
+		    "the connection to gfsd\n", program_name);
+		failed = 1;
+	}
+	e = gfs_pio_close(f->gf);
+	if (e != GFARM_ERR_NO_ERROR) {
+		fprintf(stderr, "%s: close %s: %s\n", program_name,
+		    f->path, gfarm_error_string(e));
+		failed = 1;
 	}
 	check("gfarm_terminate", gfarm_terminate());
 	return (failed);
