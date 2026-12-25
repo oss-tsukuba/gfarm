@@ -52,8 +52,8 @@ struct gfarm_filesystem {
 	/*
 	 * whether the failover processing of gfm_connection of this
 	 * filesystem is in progress, and the failover thread doing it.
-	 * other threads wait until it ends by gfs_pio_failover_begin(),
-	 * instead of regarding it as in progress.
+	 * gfarm_filesystem_in_failover_process() is true only in the
+	 * failover thread.
 	 */
 	int in_failover_process;
 	pthread_t failover_thread;

@@ -1008,9 +1008,20 @@ gfs_client_connection_and_process_acquire(
 		    gfarm_filesystem_get_by_connection(*gfm_serverp)) ||
 		    !gfm_client_is_connection_valid(*gfm_serverp))
 			e = GFARM_ERR_GFMD_FAILED_OVER;
-		else if (gfs_client_pid(gfs_server) == 0) /* new connection */
+		else if (gfs_client_pid(gfs_server) == 0) { /* new connection */
+			/*
+			 * the gfs_connection may have been made before
+			 * a failover which replaced *gfm_serverp below, and
+			 * has the failover count then.  set the current one,
+			 * which *gfm_serverp has, as checked above.
+			 * otherwise the next thread would reset the process,
+			 * which closes the descriptors opened in the meantime.
+			 */
+			gfs_server->failover_count =
+			    gfm_client_connection_failover_count(
+			    *gfm_serverp);
 			e = gfarm_client_process_set(gfs_server, *gfm_serverp);
-		else /* cached connection */
+		} else /* cached connection */
 			e = gfs_client_check_failovercount_or_reset_process(
 			    gfs_server, *gfm_serverp);
 		gfs_client_connection_unlock(gfs_server);

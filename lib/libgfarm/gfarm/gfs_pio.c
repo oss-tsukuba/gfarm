@@ -138,6 +138,18 @@ gfs_pio_mutex_destroy(pthread_mutex_t *mutex, const char *where)
  * without the failover processing does not touch any lock shared by
  * the files.
  *
+ * the states of a file for a thread:
+ * - held: the thread has taken gf->mutex by gfs_pio_mutex_lock()
+ *   (gf->held_count > 0, and listed by held_files()).
+ * - secured: the failover thread has taken gf->mutex to reopen it
+ *   (gf->failover_secured).  gf->held_count is not changed.
+ * - lent: the thread holding it has released it to wait until the
+ *   failover processing ends (gf->failover_lent).
+ * - released: the thread holding it has released it during a long
+ *   operation (gf->released, gfs_pio_file_release()).
+ * other threads do not use a lent or released file, since the operation
+ * of the thread which released it is in progress.
+ *
  * - a thread holds at most one file at a time, except the failover
  *   thread.  gf->mutex is recursive, and gf->held_count counts it.
  *   the files held by a thread are listed by held_files() and
@@ -151,7 +163,7 @@ gfs_pio_mutex_destroy(pthread_mutex_t *mutex, const char *where)
  *   gf->mutex which it holds, and takes it again after that.  the
  *   failover thread reopens the file in the meantime, as the failover
  *   processing in a single thread does in the middle of an operation.
- * - gf->failover_lent tells that a file is released so.  the operation
+ * - gf->failover_lent tells that a file is lent so.  the operation
  *   of the waiting thread is in progress, and only the failover thread
  *   may use the file.  another thread which takes gf->mutex of the file
  *   releases it, and waits until the waiting thread takes the file
@@ -184,8 +196,12 @@ static struct {
 	pthread_mutex_t mutex;
 	pthread_cond_t cond;
 	pthread_t thread;	/* the failover thread */
-	/* the number of the files released during the failover processing */
-	unsigned int nreleases;
+	/*
+	 * changed when a busy file may become available to the failover
+	 * thread, i.e. a thread releases a file during the failover
+	 * processing.  failover_secure_files() waits for a change.
+	 */
+	unsigned int release_gen;
 	/* the number of the ended failover processings, it wraps around */
 	unsigned int nended;
 } failover = {
@@ -334,7 +350,7 @@ failover_wait(const char *where)
 				gfarm_mutex_unlock(&gf->mutex,
 				    where, "GFS_File");
 		}
-		failover.nreleases++;
+		failover.release_gen++;
 		gfarm_cond_broadcast(&failover.cond, where, failover_what);
 	}
 	while (FAILOVER_IS_ACTIVE())
@@ -380,7 +396,7 @@ failover_wait_lent(GFS_File gf, const char *where)
 {
 	gfarm_mutex_lock(&failover.mutex, where, failover_what);
 	/* this thread may have made the failover thread fail to take it */
-	failover.nreleases++;
+	failover.release_gen++;
 	gfarm_cond_broadcast(&failover.cond, where, failover_what);
 	while (file_is_lent(gf))
 		gfarm_cond_wait(&failover.cond, &failover.mutex,
@@ -392,7 +408,7 @@ static void
 failover_notify_release(const char *where)
 {
 	gfarm_mutex_lock(&failover.mutex, where, failover_what);
-	failover.nreleases++;
+	failover.release_gen++;
 	gfarm_cond_broadcast(&failover.cond, where, failover_what);
 	gfarm_mutex_unlock(&failover.mutex, where, failover_what);
 }
@@ -402,14 +418,14 @@ static void
 failover_secure_files(struct gfs_file_list *gfl, const char *where)
 {
 	GFS_File gf;
-	unsigned int nreleases;
+	unsigned int release_gen;
 	int busy;
 	struct timeval now;
 	struct timespec timeout;
 
 	for (;;) {
 		gfarm_mutex_lock(&failover.mutex, where, failover_what);
-		nreleases = failover.nreleases;
+		release_gen = failover.release_gen;
 		gfarm_mutex_unlock(&failover.mutex, where, failover_what);
 
 		busy = 0;
@@ -439,7 +455,7 @@ failover_secure_files(struct gfs_file_list *gfl, const char *where)
 			timeout.tv_nsec -= GFARM_SECOND_BY_NANOSEC;
 		}
 		gfarm_mutex_lock(&failover.mutex, where, failover_what);
-		while (failover.nreleases == nreleases &&
+		while (failover.release_gen == release_gen &&
 		    gfarm_cond_timedwait(&failover.cond, &failover.mutex,
 		    &timeout, where, failover_what))
 			;

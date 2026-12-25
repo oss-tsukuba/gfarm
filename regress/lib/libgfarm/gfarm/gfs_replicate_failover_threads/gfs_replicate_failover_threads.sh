@@ -15,8 +15,9 @@ if [ `sed 2q $localtmp | wc -l` -ne 2 ]; then
 fi
 srchost=`sed -n 1p $localtmp`
 dsthost=`sed -n 2p $localtmp`
-srcport=`gfhost -M $srchost | awk '{print $4}'`
-dstport=`gfhost -M $dsthost | awk '{print $4}'`
+srcport=`gfhost -M $srchost | $awk '{print $4}'`
+dstport=`gfhost -M $dsthost | $awk '{print $4}'`
+NFAILOVERS=30	# one every 100 ms
 
 if
 	# disable automatic replication
@@ -27,10 +28,12 @@ if
 	gfreg -h $srchost $data/65byte $gftmp/1 &&
 	gfreg -h $srchost $data/65byte $gftmp/2 &&
 	gfrep -q -D $dsthost $gftmp/1 $gftmp/2 &&
+	# replicated again and again
+	gfreg -h $srchost $data/65byte $gftmp/3 &&
 
 	$testbin/gfs_replicate_failover_threads \
-	    $gftmp/0 $gftmp/1 $gftmp/2 \
-	    $srchost $srcport $dsthost $dstport 30
+	    $gftmp/0 $gftmp/1 $gftmp/2 $gftmp/3 \
+	    $srchost $srcport $dsthost $dstport $NFAILOVERS
 then
 	exit_code=$exit_pass
 else

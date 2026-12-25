@@ -4,7 +4,11 @@
  *
  * the files have replicas on both hosts, so the replications end
  * with GFARM_ERR_ALREADY_EXISTS quickly, and many of them run
- * during the failovers.
+ * during the failovers.  another thread removes the replica of its file
+ * on the destination host, and replicates it again, which must
+ * succeed.  a replication retried because a failover replaced the
+ * descriptor ends with GFARM_ERR_ALREADY_EXISTS, if the first try made
+ * the replica, and it must be reported as a success.
  *
  * a thread which acquired a gfsd connection with the gfm_connection
  * before a failover set the gfsd connection, which is shared by
@@ -24,8 +28,12 @@
 
 #include "gfs_failover.h"
 
-#define NREPLICATORS	2
-#define FAILOVER_INTERVAL	100000	/* microseconds */
+#define	NREPLICATORS	2	/* + 1 which makes a new replica */
+#define	FAILOVER_INTERVAL	100000	/* microseconds */
+#define	BUSY_RETRY_INTERVAL	10000	/* microseconds */
+#define	TIME_LIMIT	60	/* seconds */
+
+static const char *program_name = "gfs_replicate_failover_threads";
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static int done;
@@ -36,6 +44,7 @@ static int srcport, dstport;
 struct replicator {
 	char *path;
 	int count, failed;
+	int fresh;	/* remove the replica on dsthost before replicating */
 };
 
 static int
@@ -56,15 +65,27 @@ replicator_run(void *arg)
 	gfarm_error_t e;
 
 	while (!is_done()) {
-		e = gfs_replicate_from_to(r->path, srchost, srcport,
-		    dsthost, dstport);
-		if (e != GFARM_ERR_NO_ERROR && e != GFARM_ERR_ALREADY_EXISTS) {
-			fprintf(stderr, "%s: replication #%d: %s\n",
-			    r->path, r->count, gfarm_error_string(e));
+		while ((e = gfs_replicate_from_to(r->path, srchost, srcport,
+		    dsthost, dstport)) == GFARM_ERR_DEVICE_BUSY && r->fresh)
+			usleep(BUSY_RETRY_INTERVAL); /* the removal is busy */
+		if (e != GFARM_ERR_NO_ERROR &&
+		    (r->fresh || e != GFARM_ERR_ALREADY_EXISTS)) {
+			fprintf(stderr, "%s: %s: replication #%d: %s\n",
+			    program_name, r->path, r->count,
+			    gfarm_error_string(e));
 			r->failed = 1;
 			break;
 		}
 		r->count++;
+		if (r->fresh &&
+		    (e = gfs_replica_remove_by_file(r->path, dsthost))
+		    != GFARM_ERR_NO_ERROR) {
+			fprintf(stderr, "%s: %s: remove replica #%d: %s\n",
+			    program_name, r->path, r->count,
+			    gfarm_error_string(e));
+			r->failed = 1;
+			break;
+		}
 	}
 	return (NULL);
 }
@@ -74,24 +95,27 @@ main(int argc, char **argv)
 {
 	gfarm_error_t e;
 	GFS_File gf;
-	struct replicator r[NREPLICATORS];
-	pthread_t threads[NREPLICATORS];
+	struct replicator r[NREPLICATORS + 1];
+	pthread_t threads[NREPLICATORS + 1];
 	int i, j, nfailovers, failed = 0;
 
-	if (argc != 2 + NREPLICATORS + 5) {
-		fprintf(stderr, "usage: %s <file to fail over>", argv[0]);
+	if (argc != 2 + NREPLICATORS + 1 + 5) {
+		fprintf(stderr, "usage: %s <file to fail over>",
+		    program_name);
 		for (i = 0; i < NREPLICATORS; i++)
 			fprintf(stderr, " <file>");
-		fprintf(stderr, " <srchost> <srcport> <dsthost> <dstport>"
+		fprintf(stderr, " <file to replicate again>"
+		    " <srchost> <srcport> <dsthost> <dstport>"
 		    " <number of failovers>\n");
 		return (2);
 	}
-	if ((e = gfarm_initialize(NULL, NULL)) != GFARM_ERR_NO_ERROR) {
-		fprintf(stderr, "gfarm_initialize: %s\n",
+	alarm(TIME_LIMIT); /* a hang is a failure */
+	if ((e = gfarm_initialize(&argc, &argv)) != GFARM_ERR_NO_ERROR) {
+		fprintf(stderr, "%s: gfarm_initialize: %s\n", program_name,
 		    gfarm_error_string(e));
 		return (2);
 	}
-	i = 2 + NREPLICATORS;
+	i = 2 + NREPLICATORS + 1;
 	srchost = argv[i++];
 	srcport = atoi(argv[i++]);
 	dsthost = argv[i++];
@@ -100,15 +124,18 @@ main(int argc, char **argv)
 
 	if ((e = gfs_pio_open(argv[1], GFARM_FILE_RDONLY, &gf))
 	    != GFARM_ERR_NO_ERROR) {
-		fprintf(stderr, "%s: %s\n", argv[1], gfarm_error_string(e));
+		fprintf(stderr, "%s: %s: %s\n", program_name, argv[1],
+		    gfarm_error_string(e));
 		return (2);
 	}
-	for (i = 0; i < NREPLICATORS; i++) {
+	for (i = 0; i < NREPLICATORS + 1; i++) {
 		r[i].path = argv[2 + i];
 		r[i].count = r[i].failed = 0;
+		r[i].fresh = i == NREPLICATORS;
 		if (pthread_create(&threads[i], NULL, replicator_run, &r[i])
 		    != 0) {
-			fprintf(stderr, "pthread_create failed\n");
+			fprintf(stderr, "%s: pthread_create failed\n",
+			    program_name);
 			return (2);
 		}
 	}
@@ -116,8 +143,8 @@ main(int argc, char **argv)
 	for (j = 0; j < nfailovers; j++) {
 		usleep(FAILOVER_INTERVAL);
 		if ((e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR) {
-			fprintf(stderr, "failover #%d: %s\n",
-			    j, gfarm_error_string(e));
+			fprintf(stderr, "%s: failover #%d: %s\n",
+			    program_name, j, gfarm_error_string(e));
 			failed = 1;
 			break;
 		}
@@ -126,23 +153,25 @@ main(int argc, char **argv)
 	pthread_mutex_lock(&mutex);
 	done = 1;
 	pthread_mutex_unlock(&mutex);
-	for (i = 0; i < NREPLICATORS; i++) {
+	for (i = 0; i < NREPLICATORS + 1; i++) {
 		pthread_join(threads[i], NULL);
 		if (r[i].failed)
 			failed = 1;
 		else if (r[i].count == 0) {
-			fprintf(stderr, "%s: no replication\n", r[i].path);
+			fprintf(stderr, "%s: %s: no replication\n",
+			    program_name, r[i].path);
 			failed = 1;
 		}
 	}
 	if ((e = gfs_pio_close(gf)) != GFARM_ERR_NO_ERROR) {
-		fprintf(stderr, "close: %s\n", gfarm_error_string(e));
-		failed = 1;
-	}
-	if ((e = gfarm_terminate()) != GFARM_ERR_NO_ERROR) {
-		fprintf(stderr, "gfarm_terminate: %s\n",
+		fprintf(stderr, "%s: close: %s\n", program_name,
 		    gfarm_error_string(e));
 		failed = 1;
 	}
-	return (failed);
+	if ((e = gfarm_terminate()) != GFARM_ERR_NO_ERROR) {
+		fprintf(stderr, "%s: gfarm_terminate: %s\n", program_name,
+		    gfarm_error_string(e));
+		failed = 1;
+	}
+	return (failed ? 1 : 0);
 }

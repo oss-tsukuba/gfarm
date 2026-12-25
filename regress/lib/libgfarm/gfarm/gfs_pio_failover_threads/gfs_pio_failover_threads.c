@@ -17,14 +17,18 @@
  * while waiting for the failover, and the failover waited forever.
  *
  * Other threads open, read and close a file repeatedly.  A file opened
- * just before a failover by another thread ended was not reopened by it,
- * and the process aborted by an assertion that the files in the list
- * use the same connection.
+ * just before a failover by another thread ended was not reopened by it.
+ * An opened file must use the connection of the latest failover.
  *
  * The files have different contents, so that a read with a descriptor
- * of another file is detected.  Each gfs_pio_failover() must increase
- * the failover count of the filesystem, i.e. fail over by itself, or
- * wait for a failover by another thread.
+ * of another file is detected.  After gfs_pio_failover(), the file must
+ * use a connection made by a failover which ended after the call
+ * started.
+ *
+ * While a thread holds a file, the failover count of the filesystem
+ * does not change, since the failover thread takes all the files before
+ * it changes the count.  The connection of the file is compared with
+ * it then.
  */
 
 #include <pthread.h>
@@ -37,13 +41,14 @@
 
 #include "gfs_failover.h"
 #include "gfs_misc.h"
+#include "gfm_client.h"
 #include "filesystem.h"
 
 #define	NTHREADS	4	/* the first half fail over */
 #define	NSHARERS	3	/* share a GFS_File, and fail over with it */
 #define	NOPENERS	4	/* open and close a file repeatedly */
 #define	NWORKERS	(NTHREADS + NSHARERS + NOPENERS)
-#define	BUFSIZE		1024
+#define	BUFSIZE		1024	/* larger than the files */
 #define	TIME_LIMIT	60	/* seconds */
 
 static const char *program_name = "gfs_pio_failover_threads";
@@ -126,7 +131,36 @@ error(struct worker *w, const char *diag, int i, gfarm_error_t e)
 	w->failed = 1;
 }
 
-/* gfs_pio_failover(), which must increase the failover count */
+/* the failover count of the connection of `gf' */
+static int
+file_failover_count(GFS_File gf)
+{
+	int fc;
+
+	gfs_pio_file_lock(gf, __func__);
+	fc = gfm_client_connection_failover_count(gfs_pio_metadb(gf));
+	gfs_pio_file_unlock(gf, __func__);
+	return (fc);
+}
+
+/* `gf' must not be missed by the failovers which have ended */
+static void
+check_connection(struct worker *w, GFS_File gf, int i)
+{
+	int fc, ffc;
+
+	gfs_pio_file_lock(gf, __func__);
+	fc = gfarm_filesystem_failover_count(fs);
+	ffc = gfm_client_connection_failover_count(gfs_pio_metadb(gf));
+	gfs_pio_file_unlock(gf, __func__);
+	if (ffc != fc) {
+		fprintf(stderr, "%s: [%d] %d: failover count of the file %d, "
+		    "of the filesystem %d\n", program_name, w->id, i, ffc, fc);
+		w->failed = 1;
+	}
+}
+
+/* gfs_pio_failover(), which must reopen `gf' with a new connection */
 static gfarm_error_t
 failover(struct worker *w, GFS_File gf, int i)
 {
@@ -135,9 +169,9 @@ failover(struct worker *w, GFS_File gf, int i)
 
 	if ((e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR)
 		error(w, "failover", i, e);
-	else if (gfarm_filesystem_failover_count(fs) <= fc) {
+	else if (file_failover_count(gf) <= fc) {
 		e = GFARM_ERR_UNKNOWN;
-		error(w, "failover count not increased", i, e);
+		error(w, "not reopened by the failover", i, e);
 	}
 	return (e);
 }
@@ -251,15 +285,21 @@ opener_run(void *arg)
 	wait_for_start();
 
 	for (i = 0; !w->failed && !failover_done(); i++) {
+		int during = failovers_in_progress();
+
 		if ((e = gfs_pio_open(w->path, GFARM_FILE_RDONLY, &gf))
 		    != GFARM_ERR_NO_ERROR) {
 			error(w, "open", i, e);
 			break;
 		}
+		check_connection(w, gf, i);
 		check_file(w, gf, i);
 		if ((e2 = gfs_pio_close(gf)) != GFARM_ERR_NO_ERROR)
 			error(w, "close", i, e2);
 		w->count++;
+		/* the open started and ended while failovers went on */
+		if (during && failovers_in_progress())
+			w->count_during_failovers++;
 	}
 	return (NULL);
 }
@@ -318,11 +358,15 @@ main(int argc, char **argv)
 	}
 	if (!failed) {
 		/*
-		 * the readers must have read during the failovers.
-		 * w->count is not used: a reader which was blocked during
-		 * all the failovers still counts the read after them.
+		 * the readers and the openers must have read during the
+		 * failovers.  w->count is not used: a reader which was
+		 * blocked during all the failovers still counts the read
+		 * after them.
 		 */
-		for (i = NTHREADS / 2; i < NTHREADS; i++) {
+		for (i = NTHREADS / 2; i < NWORKERS; i++) {
+			/* the sharers fail over by themselves */
+			if (i >= NTHREADS && i < NTHREADS + NSHARERS)
+				continue;
 			if (w[i].count_during_failovers == 0) {
 				fprintf(stderr, "%s: [%d] did not read "
 				    "during the failovers (%d reads)\n",

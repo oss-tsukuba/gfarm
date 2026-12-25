@@ -18,6 +18,7 @@
 # - stat_dir: list the directory with the attributes.
 #
 # exits with 6 (unsupported), if gfarm2fs is not installed.
+# needs Linux: fusermount, and dd of GNU coreutils (iflag=fullblock).
 
 : ${srcdir:=.}
 
@@ -177,7 +178,10 @@ watch_master() {
 }
 
 cleanup
-trap '${srcdir}/failover-loop-end.sh; cleanup; exit 1' 1 2 15
+pids=
+watchdog=
+trap 'kill $pids $watchdog 2>/dev/null; ${srcdir}/failover-loop-end.sh;
+	cleanup; exit 1' 1 2 15
 if ! mkdir -p $MNT $LTMP || ! gfmkdir $GFDIR; then
 	echo "cannot create the directories"
 	cleanup
@@ -198,7 +202,6 @@ fi
 
 end=`expr \`date +%s\` + $DURATION`
 
-pids=
 read_opened r1 & pids="$pids $!"
 read_opened r2 & pids="$pids $!"
 read_whole r1 & pids="$pids $!"
@@ -214,12 +217,13 @@ watch_master & pids="$pids $!"
 sleep 2
 ${srcdir}/failover-loop-start.sh `expr $DURATION - 2` &
 # a worker which hangs in gfarm2fs is a failure
-( sleep `expr $DURATION + $HANG_TIMEOUT`; touch $LTMP/timeout;
+( sleep `expr $DURATION + $HANG_TIMEOUT` && touch $LTMP/timeout &&
   kill $pids 2>/dev/null ) &
 watchdog=$!
 # wait for the workers, but not for failover-loop-start.sh
 wait $pids
-kill $watchdog 2>/dev/null
+# the sleep of the watchdog, which ends the watchdog by "&&"
+pkill -P $watchdog 2>/dev/null
 
 ${srcdir}/failover-loop-end.sh
 

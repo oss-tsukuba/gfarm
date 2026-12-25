@@ -7,9 +7,15 @@
  *
  * The threads must not get any error, since the operations are retried
  * after the failover.  The connection is broken again after the
- * failover ends and the other threads retry their operations, since
- * an operation is retried only once.  An alarm limits the time, so that
- * a hang fails the test.
+ * failover ends and every thread completes an operation, since an
+ * operation is retried only once.
+ *
+ * Then the connection is broken also while a failover is in progress.
+ * The threads may get errors then, e.g. a file whose reopen fails keeps
+ * failing (#1444), but the process must not crash or hang, and a new
+ * operation must succeed after that.
+ *
+ * An alarm limits the time, so that a hang fails the test.
  */
 
 #include <pthread.h>
@@ -30,16 +36,17 @@
 #define	NREADERS	2	/* read their own file */
 #define	NSHARERS	2	/* read a shared file */
 #define	NWORKERS	(NREADERS + NSHARERS + 3) /* + opener, dir, stat */
-#define	BUFSIZE		1024
-/* microseconds after a failover ends, for the threads to retry */
-#define	BREAK_INTERVAL	300000
+#define	BUFSIZE		1024	/* larger than the files */
+#define	NFLAPS		6	/* breaks during a failover */
+#define	FLAP_INTERVAL	2000	/* microseconds, * 1..NFLAPS */
 #define	FAILOVER_WAIT	10	/* seconds to wait for a failover */
+#define	POLL_INTERVAL	10000	/* microseconds */
 #define	TIME_LIMIT	60	/* seconds */
 
 static const char *program_name = "gfs_pio_failover_disconnect";
 
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
-static int done;
+static int done, allow_errors;
 static GFS_File shared_gf;
 
 struct worker {
@@ -47,28 +54,70 @@ struct worker {
 	const char *path;
 	int id;
 	int failed;
-	int count;
+	int count;		/* the operations, under the mutex */
+	int nallowed;		/* the errors allowed, it stops then */
 	char data[BUFSIZE];
 	int size;
 };
+static struct worker workers[NWORKERS];
+
+static void
+error(struct worker *w, const char *diag, int i, gfarm_error_t e)
+{
+	int allowed;
+
+	pthread_mutex_lock(&mutex);
+	allowed = allow_errors;
+	if (allowed)
+		w->nallowed++;	/* a file may keep failing, see #1444 */
+	else
+		w->failed = 1;
+	pthread_mutex_unlock(&mutex);
+	if (!allowed)
+		fprintf(stderr, "%s: [%d] %s %d: %s\n", program_name, w->id,
+		    diag, i, gfarm_error_string(e));
+}
 
 static int
-is_done(void)
+has_failed(struct worker *w)
 {
 	int b;
 
 	pthread_mutex_lock(&mutex);
-	b = done;
+	b = w->failed;
+	pthread_mutex_unlock(&mutex);
+	return (b);
+}
+
+/* whether the worker should stop */
+static int
+has_stopped(struct worker *w)
+{
+	int b;
+
+	pthread_mutex_lock(&mutex);
+	b = w->failed || w->nallowed > 0 || done;
 	pthread_mutex_unlock(&mutex);
 	return (b);
 }
 
 static void
-error(struct worker *w, const char *diag, int i, gfarm_error_t e)
+progress(struct worker *w)
 {
-	fprintf(stderr, "%s: [%d] %s %d: %s\n", program_name, w->id,
-	    diag, i, gfarm_error_string(e));
-	w->failed = 1;
+	pthread_mutex_lock(&mutex);
+	w->count++;
+	pthread_mutex_unlock(&mutex);
+}
+
+static int
+count_of(struct worker *w)
+{
+	int n;
+
+	pthread_mutex_lock(&mutex);
+	n = w->count;
+	pthread_mutex_unlock(&mutex);
+	return (n);
 }
 
 /* read the whole file, and compare it with the first read */
@@ -111,7 +160,7 @@ reader_run(void *arg)
 		return (NULL);
 	}
 	if (first_read(w, gf) == GFARM_ERR_NO_ERROR) {
-		for (i = 0; !w->failed && !is_done(); i++, w->count++)
+		for (i = 0; !has_stopped(w); i++, progress(w))
 			check_file(w, gf, i);
 	}
 	if ((e = gfs_pio_close(gf)) != GFARM_ERR_NO_ERROR)
@@ -127,7 +176,7 @@ sharer_run(void *arg)
 
 	if (first_read(w, shared_gf) != GFARM_ERR_NO_ERROR)
 		return (NULL);
-	for (i = 0; !w->failed && !is_done(); i++, w->count++)
+	for (i = 0; !has_stopped(w); i++, progress(w))
 		check_file(w, shared_gf, i);
 	return (NULL);
 }
@@ -140,7 +189,7 @@ opener_run(void *arg)
 	GFS_File gf;
 	int i;
 
-	for (i = 0; !w->failed && !is_done(); i++, w->count++) {
+	for (i = 0; !has_stopped(w); i++, progress(w)) {
 		if ((e = gfs_pio_open(w->path, GFARM_FILE_RDONLY, &gf))
 		    != GFARM_ERR_NO_ERROR) {
 			error(w, "open", i, e);
@@ -174,7 +223,7 @@ dir_run(void *arg)
 		error(w, "opendir", 0, e);
 		return (NULL);
 	}
-	for (i = 0; !w->failed && !is_done(); i++, w->count++) {
+	for (i = 0; !has_stopped(w); i++, progress(w)) {
 		if ((e = gfs_seekdir(dir, 0)) != GFARM_ERR_NO_ERROR) {
 			error(w, "seekdir", i, e);
 			break;
@@ -198,7 +247,7 @@ stat_run(void *arg)
 	struct gfs_stat st;
 	int i;
 
-	for (i = 0; !w->failed && !is_done(); i++, w->count++) {
+	for (i = 0; !has_stopped(w); i++, progress(w)) {
 		if ((e = gfs_stat(w->path, &st)) != GFARM_ERR_NO_ERROR)
 			error(w, "stat", i, e);
 		else
@@ -207,48 +256,128 @@ stat_run(void *arg)
 	return (NULL);
 }
 
-/* wait until a failover by a thread starts and ends */
+/*
+ * wait until a failover by a thread starts and ends.
+ * if fs is NULL, only until a failover in progress ends.
+ */
 static int
 wait_for_failover(struct gfarm_filesystem *fs, int fc)
 {
 	int i;
 
-	for (i = 0; gfarm_filesystem_failover_count(fs) == fc ||
-	    gfs_pio_failover_in_progress(); i++) {
-		if (i >= FAILOVER_WAIT * 100)
+	for (i = 0; (fs != NULL && gfarm_filesystem_failover_count(fs) == fc)
+	    || gfs_pio_failover_in_progress(); i++) {
+		if (i >= FAILOVER_WAIT * 1000000 / POLL_INTERVAL)
 			return (0);
-		usleep(10000);
+		usleep(POLL_INTERVAL);
 	}
 	return (1);
 }
 
-/* break the connection to gfmd, and wait until a thread fails over */
+/* wait until every thread completes an operation, i.e. retries */
 static int
-break_connections(const char *path, int nbreaks)
+wait_for_progress(void)
+{
+	int i, j, counts[NWORKERS];
+
+	for (j = 0; j < NWORKERS; j++)
+		counts[j] = count_of(&workers[j]);
+	for (j = 0; j < NWORKERS; j++) {
+		for (i = 0; count_of(&workers[j]) <= counts[j] + 1; i++) {
+			if (has_failed(&workers[j]))
+				return (0);
+			if (i >= FAILOVER_WAIT * 1000000 / POLL_INTERVAL) {
+				fprintf(stderr, "%s: [%d] no progress\n",
+				    program_name, j);
+				return (0);
+			}
+			usleep(POLL_INTERVAL);
+		}
+	}
+	return (1);
+}
+
+/* break the connection to gfmd */
+static int
+break_connection(const char *path, struct gfarm_filesystem **fsp, int *fcp)
 {
 	gfarm_error_t e;
 	struct gfm_connection *gfm_server;
+
+	if ((e = gfm_client_connection_and_process_acquire_by_path(
+	    path, &gfm_server)) != GFARM_ERR_NO_ERROR) {
+		fprintf(stderr, "%s: break: acquire: %s\n",
+		    program_name, gfarm_error_string(e));
+		return (0);
+	}
+	*fsp = gfarm_filesystem_get_by_connection(gfm_server);
+	*fcp = gfarm_filesystem_failover_count(*fsp);
+	shutdown(gfm_client_connection_fd(gfm_server), SHUT_RDWR);
+	gfm_client_connection_free(gfm_server);
+	return (1);
+}
+
+/*
+ * break the connection, and wait until a thread fails over, and every
+ * thread completes an operation after it.
+ */
+static int
+break_connections(const char *path, int nbreaks)
+{
 	struct gfarm_filesystem *fs;
 	int i, fc;
 
 	for (i = 0; i < nbreaks; i++) {
-		usleep(BREAK_INTERVAL);
-		if ((e = gfm_client_connection_and_process_acquire_by_path(
-		    path, &gfm_server)) != GFARM_ERR_NO_ERROR) {
-			fprintf(stderr, "%s: break %d: acquire: %s\n",
-			    program_name, i, gfarm_error_string(e));
+		if (!break_connection(path, &fs, &fc))
 			return (1);
-		}
-		fs = gfarm_filesystem_get_by_connection(gfm_server);
-		fc = gfarm_filesystem_failover_count(fs);
-		shutdown(gfm_client_connection_fd(gfm_server), SHUT_RDWR);
-		gfm_client_connection_free(gfm_server);
 		if (!wait_for_failover(fs, fc)) {
 			fprintf(stderr, "%s: break %d: no failover\n",
 			    program_name, i);
 			return (1);
 		}
+		if (!wait_for_progress())
+			return (1);
 	}
+	return (0);
+}
+
+/*
+ * break the connection also while a failover is in progress.  errors
+ * are allowed, but a new operation must succeed after that.
+ */
+static int
+break_connections_during_failover(const char *path)
+{
+	gfarm_error_t e;
+	struct gfarm_filesystem *fs;
+	struct gfs_stat st;
+	int i, fc;
+
+	pthread_mutex_lock(&mutex);
+	allow_errors = 1;
+	pthread_mutex_unlock(&mutex);
+	for (i = 1; i <= NFLAPS; i++) {
+		if (!break_connection(path, &fs, &fc))
+			return (1);
+		usleep(FLAP_INTERVAL * i);
+	}
+	/* the last break may be of a connection which is not used */
+	if (!wait_for_failover(NULL, 0)) {
+		fprintf(stderr, "%s: the failover after the breaks during "
+		    "a failover does not end\n", program_name);
+		return (1);
+	}
+	/* an operation which detects the last break fails over again */
+	for (i = 0; (e = gfs_stat(path, &st)) != GFARM_ERR_NO_ERROR; i++) {
+		if (i >= FAILOVER_WAIT * 1000000 / POLL_INTERVAL) {
+			fprintf(stderr, "%s: stat after the breaks during "
+			    "a failover: %s\n", program_name,
+			    gfarm_error_string(e));
+			return (1);
+		}
+		usleep(POLL_INTERVAL);
+	}
+	gfs_stat_free(&st);
 	return (0);
 }
 
@@ -256,9 +385,9 @@ int
 main(int argc, char **argv)
 {
 	gfarm_error_t e;
-	struct worker w[NWORKERS];
+	struct worker *w = workers;
 	pthread_t threads[NWORKERS];
-	int i, failed = 0, nbreaks;
+	int i, failed = 0, nbreaks, nallowed = 0;
 	const char *file1, *file2, *dir;
 
 	if (argc != 5) {
@@ -284,7 +413,6 @@ main(int argc, char **argv)
 		    file2, gfarm_error_string(e));
 		return (2);
 	}
-	memset(w, 0, sizeof(w));
 	for (i = 0; i < NWORKERS; i++) {
 		w[i].id = i;
 		if (i < NREADERS) {
@@ -310,6 +438,8 @@ main(int argc, char **argv)
 	}
 
 	failed = break_connections(dir, nbreaks);
+	if (!failed)
+		failed = break_connections_during_failover(dir);
 
 	pthread_mutex_lock(&mutex);
 	done = 1;
@@ -317,12 +447,12 @@ main(int argc, char **argv)
 	for (i = 0; i < NWORKERS; i++) {
 		pthread_join(threads[i], NULL);
 		failed |= w[i].failed;
+		nallowed += w[i].nallowed;
 	}
-	if ((e = gfs_pio_close(shared_gf)) != GFARM_ERR_NO_ERROR) {
-		fprintf(stderr, "%s: close the shared file: %s\n",
-		    program_name, gfarm_error_string(e));
-		failed = 1;
-	}
+	/* the shared file may fail after the breaks during a failover */
+	(void)gfs_pio_close(shared_gf);
+	printf("errors allowed after the breaks during a failover: %d\n",
+	    nallowed);
 	if (!failed) {
 		for (i = 0; i < NWORKERS; i++) {
 			if (w[i].count == 0) {

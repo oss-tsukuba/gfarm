@@ -301,15 +301,26 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
   以下では、この開き直しを行なう failover0() の処理を「フェイルオーバ
   処理」、それを実行しているスレッドを「フェイルオーバスレッド」と呼ぶ。
   「フェイルオーバ中」は、フェイルオーバスレッドがフェイルオーバ処理を
-  行なっている間を指す。スレッドが GFS_File::mutex を獲得している
-  ことを、その GFS_File を「保持している」と言う。マルチスレッドの
-  クライアント (gfarm2fs など) のため、フェイルオーバ処理は以下の
-  ようにスレッド間で排他する。
+  行なっている間を指す。GFS_File の状態を以下のように呼ぶ。
+
+  - 保持: スレッドが GFS_File::mutex を gfs_pio_mutex_lock() で獲得
+    している (gf->held_count > 0)。
+  - 確保: フェイルオーバスレッドが開き直すために GFS_File::mutex を
+    獲得している (gf->failover_secured)。gf->held_count は変えない。
+  - 貸し出し: 保持していたスレッドが、フェイルオーバの終了を待つために
+    解放している (gf->failover_lent)。
+  - 一時解放: 保持していたスレッドが、時間のかかる操作の間、解放して
+    いる (gf->released、gfs_pio_file_release())。
+
+  貸し出し中と一時解放中の GFS_File は、解放したスレッドの操作の途中で
+  あるため、他のスレッドは使わない。マルチスレッドのクライアント
+  (gfarm2fs など) のため、フェイルオーバ処理は以下のようにスレッド間で
+  排他する。
 
   - フェイルオーバスレッドは、そのファイルシステムの open 中の
-    GFS_File 全ての GFS_File::mutex を保持してから開き直す
-    (failover0() の gfs_pio_failover_begin()/_end())。この GFS_File
-    には gf->failover_secured を立てる。
+    GFS_File 全ての GFS_File::mutex を獲得してから開き直す
+    (failover0() の gfs_pio_failover_begin()/_end())。これを「確保」と
+    呼ぶ。
     これにより、フェイルオーバスレッドが GFS_File の fd、gfm_server、
     gfsd 上のディスクリプタを置き換えている間、他のスレッドはその
     GFS_File を使わない。フェイルオーバ中でなければ、GFS_File の操作は
@@ -332,7 +343,7 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     GFS_File::mutex は再帰的 mutex なので、gf->held_count でその深さを
     数える。
 
-  - このように解放された GFS_File には gf->failover_lent を立てる。
+  - このように貸し出された GFS_File には gf->failover_lent を立てる。
     元のスレッドの操作は途中であり、その GFS_File を使ってよいのは
     フェイルオーバスレッドだけである。他のスレッドがその
     GFS_File::mutex を獲得した場合は、すぐに解放し、元のスレッドが
@@ -365,9 +376,11 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
   - gfarm_filesystem の in_failover_process は、そのファイルシステムの
     フェイルオーバスレッドを記録し、gfarm_filesystem_in_failover_process()
     は呼び出したスレッドがそのフェイルオーバスレッドかどうかを返す。
-    これはフェイルオーバ処理中の再帰的なフェイルオーバ処理を防ぐため
-    だけに使う。他のスレッドは、接続エラーを検知すると failover0() で
-    先のフェイルオーバの終了を待つ。その後、failover count から既に
+    フェイルオーバスレッドは、フェイルオーバ処理中の RPC のエラーで
+    フェイルオーバ処理を始めず (gfm_client_connection_should_failover()
+    などが偽を返す)、エラーを failover0() に返す。他のスレッドでは偽
+    であり、接続エラーを検知すると failover0() で先のフェイルオーバの
+    終了を待つ。その後、failover count から既に
     フェイルオーバ済みであることが分かれば、新しい gfm_connection を
     取得するだけで、操作をリトライする。
 
@@ -399,8 +412,8 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     gfs_replicate_to_local() を呼ぶ。複製の間、GFS_File::mutex を保持
     したままだと、フェイルオーバスレッドと、フェイルオーバの終了を待つ
     全てのスレッドが、ファイル全体の複製の終了を待つことになる。
-    そこで、複製の前に gfs_pio_file_release() で GFS_File を解放し、
-    複製の後に gfs_pio_file_take_back() で獲得し直す。その間、
+    そこで、複製の前に gfs_pio_file_release() で GFS_File を一時解放
+    し、複製の後に gfs_pio_file_take_back() で獲得し直す。その間、
     gf->released を立て、gf->releaser に解放したスレッドを記録する。
     gf->failover_lent と同様に、他のスレッドはその GFS_File を獲得
     せずに待つが、解放したスレッド自身は (複製のために) 獲得してよい。
@@ -429,6 +442,13 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     また gfs_client_check_failovercount_or_reset_process() は、failover
     count が同じでも、gfs_connection が別の gfm_connection のプロセスに
     設定されていれば再設定する。
+    新しく作った gfs_connection は、作った時点のファイルシステムの
+    failover count を持つ。作ってからプロセスを設定するまでに他の
+    スレッドがフェイルオーバ処理を終えると、*gfm_serverp は置き換え
+    られるが、gfs_connection の failover count は古いままになる。
+    そのままでは次に獲得したスレッドがプロセスを再設定し、その間に
+    開いた fd が閉じられてしまうため、プロセスを設定する前に
+    gfs_connection の failover count を *gfm_serverp のものにする。
 
   - gfs_pio_open() などが gfmd に open した後、GFS_File を
     gfs_file_list に加える前に、他のフェイルオーバスレッドが

@@ -600,7 +600,7 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 			e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 			gflog_debug(GFARM_MSG_1003964,
 			    "gfmd connection failover process called "
-			    "recursively");
+			    "during the failover processing");
 			return (e);
 		}
 		/*
@@ -661,7 +661,7 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 			e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 			gflog_debug(GFARM_MSG_1003965,
 			    "gfmd connection failover process called "
-			    "recursively");
+			    "during the failover processing");
 			return (e);
 		}
 		nended_at_arrival = gfs_pio_failover_begin(

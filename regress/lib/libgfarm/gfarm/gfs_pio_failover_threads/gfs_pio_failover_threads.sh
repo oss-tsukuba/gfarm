@@ -14,17 +14,17 @@ trap 'gfrm -f $gftmp1 $gftmp2 $gftmp3 $gftmp4; rm -f $localtmp;
 	exit $exit_trap' $trap_sigs
 
 # different contents and sizes, so that a read of a wrong file is detected
-registered() {
+register_files() {
 	i=1
 	for f in $gftmp1 $gftmp2 $gftmp3 $gftmp4; do
-		awk -v i=$i 'BEGIN { for (j = 0; j < i * 10; j++)
+		$awk -v i=$i 'BEGIN { for (j = 0; j < i * 10; j++)
 			printf "file%d-%d\n", i, j }' > $localtmp &&
 		gfreg $localtmp $f || return 1
 		i=`expr $i + 1`
 	done
 }
 
-if registered; then
+if register_files; then
 	if $testbin/gfs_pio_failover_threads \
 	    $gftmp1 $gftmp2 $gftmp3 $gftmp4 10; then
 		exit_code=$exit_pass

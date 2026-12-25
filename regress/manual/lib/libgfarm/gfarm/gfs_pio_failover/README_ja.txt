@@ -254,5 +254,6 @@
                          失敗とする。
                          gfarm2fs のスレッドは gfmd への接続を共有し、
                          フェイルオーバも共有する (#1441)。
-                         gfarm2fs がインストールされていない場合は何もせずに
-                         成功する。gfarm2fs-failover.sh を参照。
+                         gfarm2fs がインストールされていない場合は実行せず、
+                         test-all.sh は SKIP と表示する。
+                         gfarm2fs-failover.sh を参照。
