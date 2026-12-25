@@ -17,7 +17,7 @@ srchost=`sed -n 1p $localtmp`
 dsthost=`sed -n 2p $localtmp`
 srcport=`gfhost -M $srchost | $awk '{print $4}'`
 dstport=`gfhost -M $dsthost | $awk '{print $4}'`
-NFAILOVERS=30	# one every 100 ms
+NFAILOVERS=30	# at least 100 ms apart
 
 if
 	# disable automatic replication

@@ -41,6 +41,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 
 #include <gfarm/gfarm.h>
 
@@ -56,7 +57,7 @@
 #define	NFILES		(NTHREADS + 1 + NOPENERS) /* + 1: the shared file */
 /* the threads which must work during the failovers, but the first half */
 #define	NBYSTANDERS	(NTHREADS - NTHREADS / 2 + NSHARERS + NOPENERS)
-#define	MAX_LOOPS_FACTOR	100	/* times `loops', then give up */
+#define	GIVE_UP_TIME	20	/* seconds, less than TIME_LIMIT */
 #define	BUFSIZE		1024	/* larger than the files */
 #define	TIME_LIMIT	60	/* seconds */
 
@@ -67,6 +68,7 @@ static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
 static int nready, nfailover_started, nfailover_done;
 static int nworked_during_failovers, nfailed;
+static time_t start_time;
 static GFS_File shared_gf;
 static struct gfarm_filesystem *fs;
 
@@ -169,7 +171,8 @@ more_failovers(int i)
 
 	if (i < loops)
 		return (1);
-	if (i >= loops * MAX_LOOPS_FACTOR)
+	/* give up before the alarm, to tell which thread did not work */
+	if (time(NULL) - start_time >= GIVE_UP_TIME)
 		return (0);
 	pthread_mutex_lock(&mutex);
 	more = nworked_during_failovers < NBYSTANDERS && nfailed == 0;
@@ -373,6 +376,7 @@ main(int argc, char **argv)
 		return (2);
 	}
 	alarm(TIME_LIMIT); /* a hang is a failure */
+	start_time = time(NULL);
 
 	if ((e = gfarm_initialize(&argc, &argv)) != GFARM_ERR_NO_ERROR) {
 		fprintf(stderr, "%s: gfarm_initialize: %s\n",

@@ -443,7 +443,12 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     (schedule_file_loop()) の間も、同様に GFS_File を一時解放する。
     この時点の GFS_File は gfsd に結びついていないので、
     フェイルオーバスレッドが開き直してよい。開き直しに失敗した場合は、
-    sleep の後でその理由 (gfs_pio_not_reopened_error()) を返す。
+    一時解放の後でその理由 (gfs_pio_not_reopened_reason()) を返す。
+    フェイルオーバ処理自体が失敗して gf->fd が無効にされただけの場合は、
+    エラーにせずに続ける。次の RPC がもう一度フェイルオーバ処理を
+    行ない、その GFS_File を開き直すからである。ここで
+    GFARM_ERR_STALE_FILE_HANDLE を返すと gf->error に残り、以後の
+    フェイルオーバ処理でも開き直されなくなる。
 
   - gfs_connection はキャッシュされ、スレッド間で共有される。
     gfs_client_connection_and_process_acquire() は、gfs_connection を
@@ -530,7 +535,7 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     GFARM_ERR_OPERATION_NOT_PERMITTED を返す。例えば、開き直す
     ファイルのパスが (シンボリックリンクで) 他のファイルシステムを
     指すようになり、その gfmd への接続も切れている場合、その
-    ファイルはこのエラーで開き直しに失敗する。2.8.12 までは、その
+    ファイルはこのエラーで開き直しに失敗する。2.8.13 までは、その
     ファイルシステムのフェイルオーバ処理を入れ子で行ない、
     GFARM_ERR_STALE_FILE_HANDLE になっていた。どちらでもその
     ファイルは使えなくなる。

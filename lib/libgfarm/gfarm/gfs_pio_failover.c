@@ -544,6 +544,26 @@ invalidate_stale_fd(GFS_File gf, void *closure)
 }
 
 /*
+ * the reason why a failover could not reopen `gf', which is kept by
+ * gfs_pio_reopen(), or GFARM_ERR_NO_ERROR.
+ *
+ * this is for a thread which released `gf' for a while, see
+ * gfs_pio_file_release().  GFARM_ERR_NO_ERROR is returned also when
+ * gf->fd is invalid because the failover itself failed, see
+ * invalidate_stale_fds().  the thread must not give up `gf' then,
+ * since the next failover reopens it.
+ */
+gfarm_error_t
+gfs_pio_not_reopened_reason(GFS_File gf)
+{
+	gfarm_error_t e = gfs_pio_error_unlocked(gf);
+
+	if (gf->fd != -1 || e == GFARM_ERR_GFMD_FAILED_OVER)
+		return (GFARM_ERR_NO_ERROR);
+	return (e);
+}
+
+/*
  * prevent the stale gf->fd from being used for the current gfmd and gfsd,
  * since the same fd may be used by another file.
  * such file will be reopened by the next failover.

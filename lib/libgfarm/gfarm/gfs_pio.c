@@ -3397,6 +3397,7 @@ gfs_pio_file_list_foreach(struct gfs_file_list *gfl,
 /*
  * call `func1' for all the files, then `func2' for them, without
  * releasing the list in between, i.e. for the same files.
+ * `func2' is called even if `func1' stopped by returning 0.
  */
 void
 gfs_pio_file_list_foreach2(struct gfs_file_list *gfl,

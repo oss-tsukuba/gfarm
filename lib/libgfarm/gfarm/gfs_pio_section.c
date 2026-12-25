@@ -656,7 +656,7 @@ static gfarm_error_t
 gfarm_schedule_file_cache(GFS_File gf, char **hostp, gfarm_int32_t *portp,
 			int *ncachep)
 {
-	gfarm_error_t e;
+	gfarm_error_t e, e2;
 	int nhosts;
 	struct gfarm_host_sched_info *infos;
 	char *host = NULL;
@@ -724,6 +724,13 @@ gfarm_schedule_file_cache(GFS_File gf, char **hostp, gfarm_int32_t *portp,
 		nlocks = gfs_pio_file_release(gf, __func__);
 		e = gfs_replicate_to_local(gf, host, port);
 		gfs_pio_file_take_back(gf, nlocks, __func__);
+		/* a failover meanwhile could not reopen `gf' */
+		if ((e == GFARM_ERR_NO_ERROR ||
+		     e == GFARM_ERR_ALREADY_EXISTS ||
+		     e == GFARM_ERR_UNKNOWN_HOST) &&
+		    (e2 = gfs_pio_not_reopened_reason(gf))
+		    != GFARM_ERR_NO_ERROR)
+			e = e2;
 		if (e == GFARM_ERR_NO_ERROR) {
 			free(host);
 			/*
@@ -803,18 +810,19 @@ connect_and_open_with_reconnection(GFS_File gf, char *host, gfarm_int32_t port)
 static gfarm_error_t
 schedule_file_sleep(GFS_File gf, int interval)
 {
-	int had_fd = gf->fd != -1;
+	gfarm_error_t e, e0 = gfs_pio_error_unlocked(gf);
 	int nlocks = gfs_pio_file_release(gf, __func__);
 
 	sleep(interval);
 	gfs_pio_file_take_back(gf, nlocks, __func__);
 	/*
-	 * a failover meanwhile could not reopen `gf'.  report the reason,
+	 * if a failover meanwhile could not reopen `gf', report the reason,
 	 * instead of the bad file descriptor by the next scheduling.
+	 * if the failover itself failed, go on: the next scheduling
+	 * fails over again, and reopens `gf'.
 	 */
-	if (had_fd && gf->fd == -1)
-		return (gfs_pio_not_reopened_error(gf));
-	return (GFARM_ERR_NO_ERROR);
+	e = gfs_pio_not_reopened_reason(gf);
+	return (e != e0 ? e : GFARM_ERR_NO_ERROR);
 }
 
 static gfarm_error_t

@@ -40,12 +40,17 @@ if ! type gfarm2fs >/dev/null 2>&1; then
 fi
 
 # kill the workers, and their commands which may hang in gfarm2fs.
-# the workers first, so that they do not start another command.
+# the workers first, so that they do not start another command, but
+# their commands are not their children any more then.
 kill_workers() {
+	commands=`for pid in $pids; do pgrep -P $pid; done`
 	kill $pids 2>/dev/null
-	for pid in $pids; do
-		pkill -P $pid 2>/dev/null
-	done
+	[ -z "$commands" ] || kill $commands 2>/dev/null
+}
+
+# whether gfarm2fs of this test remains
+gfarm2fs_remains() {
+	pgrep -u `id -u` -f "$gfarm2fs_pattern" >/dev/null 2>&1
 }
 
 cleanup() {
@@ -53,11 +58,15 @@ cleanup() {
 	fusermount -u -z $MNT 2>/dev/null
 	# gfarm2fs of this test, if it remains, e.g. after a hang
 	gfarm2fs_pattern="^gfarm2fs -o direct_io $MNT\$"
-	if pkill -u `id -u` -f "$gfarm2fs_pattern" 2>/dev/null; then
-		# it does not exit by SIGTERM, if it hangs in libgfarm
-		sleep 3
-		pkill -KILL -u `id -u` -f "$gfarm2fs_pattern" 2>/dev/null
-	fi
+	# it exits by itself after the unmount, unless it hangs
+	for sig in "" TERM KILL; do
+		[ -z "$sig" ] ||
+		    pkill -$sig -u `id -u` -f "$gfarm2fs_pattern" 2>/dev/null
+		for i in 1 2 3; do
+			gfarm2fs_remains || break 2
+			sleep 1
+		done
+	done
 	rmdir $MNT 2>/dev/null
 	rm -rf $LTMP
 	gfrm -rf $GFDIR 2>/dev/null
