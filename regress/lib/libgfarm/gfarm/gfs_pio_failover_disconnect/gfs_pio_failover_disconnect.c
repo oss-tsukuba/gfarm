@@ -315,9 +315,13 @@ wait_for_progress(void)
 	return (1);
 }
 
-/* break the connection to gfmd */
+/*
+ * break the connection to gfmd.
+ * *duringp is set, if a failover was in progress at the break.
+ */
 static int
-break_connection(const char *path, struct gfarm_filesystem **fsp, int *fcp)
+break_connection(const char *path, struct gfarm_filesystem **fsp, int *fcp,
+	int *duringp)
 {
 	gfarm_error_t e;
 	struct gfm_connection *gfm_server;
@@ -330,6 +334,8 @@ break_connection(const char *path, struct gfarm_filesystem **fsp, int *fcp)
 	}
 	*fsp = gfarm_filesystem_get_by_connection(gfm_server);
 	*fcp = gfarm_filesystem_failover_count(*fsp);
+	/* not before the acquirement, which may wait for a failover */
+	*duringp = gfs_pio_failover_in_progress();
 	shutdown(gfm_client_connection_fd(gfm_server), SHUT_RDWR);
 	gfm_client_connection_free(gfm_server);
 	return (1);
@@ -343,10 +349,10 @@ static int
 break_connections(const char *path, int nbreaks)
 {
 	struct gfarm_filesystem *fs;
-	int i, fc;
+	int i, fc, during;
 
 	for (i = 0; i < nbreaks; i++) {
-		if (!break_connection(path, &fs, &fc))
+		if (!break_connection(path, &fs, &fc, &during))
 			return (1);
 		if (!wait_for_failover(fs, fc)) {
 			fprintf(stderr, "%s: break %d: no failover\n",
@@ -369,16 +375,16 @@ break_connections_during_failover(const char *path)
 	gfarm_error_t e;
 	struct gfarm_filesystem *fs;
 	struct gfs_stat st;
-	int i, j, fc, nduring = 0;
+	int i, j, fc, during, nduring = 0;
 
 	pthread_mutex_lock(&mutex);
 	allow_errors = 1;
 	pthread_mutex_unlock(&mutex);
 	for (i = 1; i <= NFLAPS; i++) {
-		if (gfs_pio_failover_in_progress())
-			nduring++;
-		if (!break_connection(path, &fs, &fc))
+		if (!break_connection(path, &fs, &fc, &during))
 			return (1);
+		if (during)
+			nduring++;
 		/* until the threads start a failover, then a little more */
 		for (j = 0; !gfs_pio_failover_in_progress() &&
 		    j < FLAP_WAIT / FLAP_POLL_INTERVAL; j++)

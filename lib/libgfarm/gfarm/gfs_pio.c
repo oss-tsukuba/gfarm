@@ -3394,6 +3394,32 @@ gfs_pio_file_list_foreach(struct gfs_file_list *gfl,
 	    GFS_FILE_LIST_MUTEX);
 }
 
+/*
+ * call `func1' for all the files, then `func2' for them, without
+ * releasing the list in between, i.e. for the same files.
+ */
+void
+gfs_pio_file_list_foreach2(struct gfs_file_list *gfl,
+	int (*func1)(struct gfs_file *, void *),
+	int (*func2)(struct gfs_file *, void *), void *closure)
+{
+	GFS_File gf;
+	static const char diag[] = "gfs_pio_file_list_foreach2";
+
+	gfarm_mutex_lock(&gfl->mutex, diag, GFS_FILE_LIST_MUTEX);
+
+	GFARM_HCIRCLEQ_FOREACH(gf, gfl->files, hcircleq) {
+		if (func1(gf, closure) == 0)
+			break;
+	}
+	GFARM_HCIRCLEQ_FOREACH(gf, gfl->files, hcircleq) {
+		if (func2(gf, closure) == 0)
+			break;
+	}
+
+	gfarm_mutex_unlock(&gfl->mutex, diag, GFS_FILE_LIST_MUTEX);
+}
+
 struct gfs_profile_list profile_items[] = {
 	{ "create_time", "gfs_pio_create time  : %g sec", "%g", 'd',
 	  offsetof(struct gfarm_gfs_pio_static, create_time) },

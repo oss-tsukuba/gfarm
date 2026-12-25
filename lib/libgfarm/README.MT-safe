@@ -155,7 +155,7 @@ README.MT-safe
     - gfs_client.c: GFS_CLIENT_MUTEX (included in staticp)
     - gfs_dircache.c: stat_cache_mutex (static variable)
     - gfs_pio.c: struct gfs_file_list::mutex
-      a leaf lock, except for gfs_pio_file_list_foreach(), which calls
+      a leaf lock, except for gfs_pio_file_list_foreach{,2}(), which call
       the callback with it held, and for the failover thread, which takes
       struct gfs_file::mutex by trylock and unlocks it with it held.
     - gfs_pio.c: failover.mutex (static variable)

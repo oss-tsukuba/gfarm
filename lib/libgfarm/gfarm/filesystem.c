@@ -24,9 +24,11 @@ struct gfarm_filesystem {
 	/*
 	 * opened file list
 	 *
-	 * all gfm_connection related to GFS_File in file_list MUST be
-	 * the same instance to execute failover process against all opened
-	 * files at the same time in gfs_pio_failover().
+	 * the files in file_list are failed over at the same time in
+	 * gfs_pio_failover().  their gfm_connection is the same instance
+	 * usually, but a file opened while a failover is in progress may
+	 * have an older or a newer one, see gfs_pio_failover_if_missed()
+	 * and reset_and_reopen().
 	 */
 	struct gfs_file_list *file_list;
 

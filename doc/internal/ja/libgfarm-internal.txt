@@ -400,20 +400,26 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     gfm_client_compound_file_op_*() を使う API は、GFS_File::mutex を
     保持せずに呼ばれる。compound_file_op() が GFS_File::mutex を獲得する。
     gfs_pio_failover() も、フェイルオーバ処理と、その後に gf->fd などを
-    調べる間、GFS_File::mutex を獲得する。replicate_from_to_once() が
-    保持せずに呼ぶからである。その GFS_File はフェイルオーバスレッド
+    調べる間、GFS_File::mutex を獲得する。
+    gfs_replicate_from_to_internal() が保持せずに呼ぶからである。その GFS_File はフェイルオーバスレッド
     自身が保持しているので、確保し直さずに開き直される。
     GFS_File::mutex は再帰的 mutex なので、保持して呼んでもよい。
     同様に、gfarm_schedule_file() と gfs_replicate_to_local() は
     GFS_File::mutex を獲得する。replicate_from_to_once() は、
     gf->gfm_server (の参照) と gf->fd を GFS_File::mutex を保持して
     読み出すが、gfsd による複製の間は保持しない。複製の間フェイル
-    オーバスレッドを待たせないためである。gfsd コネクションを獲得する
-    間のフェイルオーバで gfm_connection が置き換えられた場合や、複製中
-    に gf->gfm_server と gf->fd が置き換えられた場合は、新しい gf->fd で
+    オーバスレッドを待たせないためである。gf->fd は、gfsd コネクションを
+    獲得した後に読む。獲得の中でフェイルオーバが起きると gf->fd が
+    置き換わるからである。獲得した gfsd コネクションは獲得時の
+    gfm_connection のプロセスに設定されているので、その時点の
+    gf->gfm_server がそれと異なる場合 (他のスレッドのフェイルオーバが
+    直後に置き換えた場合) は、要求を送らずにやり直す。複製中に
+    gf->gfm_server と gf->fd が置き換えられた場合も、新しい gf->fd で
     複製をやり直す。古い fd は、フェイルオーバ後は別のファイルのもの
     かもしれないからである。複製が成功していれば、やり直しは
-    GFARM_ERR_ALREADY_EXISTS になるので、成功として返す。
+    GFARM_ERR_ALREADY_EXISTS になるので、成功として返す。やり直しが
+    他のエラーで終わった場合は、そのエラーを返す。最初の成功が
+    別のファイルのものかもしれないからである。
 
   - オンデマンド複製 (GFARM_FLAGS=r) では、gfs_pio_read() などが
     GFS_File::mutex を保持したまま、スケジューリングの中で
@@ -436,7 +442,8 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     スケジューリングで利用可能な gfsd がない場合の再試行の sleep
     (schedule_file_loop()) の間も、同様に GFS_File を一時解放する。
     この時点の GFS_File は gfsd に結びついていないので、
-    フェイルオーバスレッドが開き直してよい。
+    フェイルオーバスレッドが開き直してよい。開き直しに失敗した場合は、
+    sleep の後でその理由 (gfs_pio_not_reopened_error()) を返す。
 
   - gfs_connection はキャッシュされ、スレッド間で共有される。
     gfs_client_connection_and_process_acquire() は、gfs_connection を
@@ -472,7 +479,10 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     リセットは gfsd 上の fd を全て閉じるからである。同じ gfsd を使う
     最初のファイルの処理でリセットすると、その後のファイルからは
     リセット済みに見えるため、開き直すかどうかは試行の最初に全ファイル
-    について決める (mark_reopened()、gf->failover_reopened)。
+    について決める (mark_reopened()、gf->failover_reopened)。決めて
+    から開き直すまで、ファイルリストのロックを外さない
+    (gfs_pio_file_list_foreach2())。その間に他のスレッドが新しい
+    gfm_connection で open したファイルを、開き直さないためである。
 
   - gfs_pio_reopen() で、パスから開き直した結果の gfm_connection が
     フェイルオーバ処理の gfm_connection と異なる場合、同じファイル
@@ -517,7 +527,13 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     始めることはできない (gfs_pio_failover_by_self())。自分の
     フェイルオーバ処理の終了を待つことになるからである。failover0() は、
     同じファイルシステムの再帰的なフェイルオーバ処理と同様に
-    GFARM_ERR_OPERATION_NOT_PERMITTED を返す。
+    GFARM_ERR_OPERATION_NOT_PERMITTED を返す。例えば、開き直す
+    ファイルのパスが (シンボリックリンクで) 他のファイルシステムを
+    指すようになり、その gfmd への接続も切れている場合、その
+    ファイルはこのエラーで開き直しに失敗する。2.8.12 までは、その
+    ファイルシステムのフェイルオーバ処理を入れ子で行ない、
+    GFARM_ERR_STALE_FILE_HANDLE になっていた。どちらでもその
+    ファイルは使えなくなる。
 
   - GFS_File::mutex を保持している間に、他のスレッドを待ってはいけない。
     そのスレッドがフェイルオーバの終了を待ち、フェイルオーバスレッドが

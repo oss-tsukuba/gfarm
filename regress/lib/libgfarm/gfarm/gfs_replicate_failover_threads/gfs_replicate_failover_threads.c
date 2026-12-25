@@ -29,8 +29,10 @@
 #include "gfs_failover.h"
 
 #define	NREPLICATORS	2	/* + 1 which makes a new replica */
-#define	FAILOVER_INTERVAL	100000	/* microseconds */
+#define	FAILOVER_INTERVAL	100000	/* microseconds, at least */
+#define	POLL_INTERVAL		1000	/* microseconds */
 #define	BUSY_RETRY_INTERVAL	10000	/* microseconds */
+#define	BUSY_RETRY_MAX		1000	/* times, 10 seconds */
 #define	TIME_LIMIT	60	/* seconds */
 
 static const char *program_name = "gfs_replicate_failover_threads";
@@ -58,36 +60,83 @@ is_done(void)
 	return (d);
 }
 
+static void
+set_failed(struct replicator *r)
+{
+	pthread_mutex_lock(&mutex);
+	r->failed = 1;
+	pthread_mutex_unlock(&mutex);
+}
+
 static void *
 replicator_run(void *arg)
 {
 	struct replicator *r = arg;
 	gfarm_error_t e;
+	int nbusy;
 
 	while (!is_done()) {
-		while ((e = gfs_replicate_from_to(r->path, srchost, srcport,
-		    dsthost, dstport)) == GFARM_ERR_DEVICE_BUSY && r->fresh)
-			usleep(BUSY_RETRY_INTERVAL); /* the removal is busy */
+		/* the removal is busy */
+		for (nbusy = 0; (e = gfs_replicate_from_to(r->path,
+		    srchost, srcport, dsthost, dstport)) ==
+		    GFARM_ERR_DEVICE_BUSY && r->fresh &&
+		    nbusy < BUSY_RETRY_MAX; nbusy++)
+			usleep(BUSY_RETRY_INTERVAL);
 		if (e != GFARM_ERR_NO_ERROR &&
 		    (r->fresh || e != GFARM_ERR_ALREADY_EXISTS)) {
 			fprintf(stderr, "%s: %s: replication #%d: %s\n",
 			    program_name, r->path, r->count,
 			    gfarm_error_string(e));
-			r->failed = 1;
+			set_failed(r);
 			break;
 		}
+		pthread_mutex_lock(&mutex);
 		r->count++;
+		pthread_mutex_unlock(&mutex);
 		if (r->fresh &&
 		    (e = gfs_replica_remove_by_file(r->path, dsthost))
 		    != GFARM_ERR_NO_ERROR) {
 			fprintf(stderr, "%s: %s: remove replica #%d: %s\n",
 			    program_name, r->path, r->count,
 			    gfarm_error_string(e));
-			r->failed = 1;
+			set_failed(r);
 			break;
 		}
 	}
 	return (NULL);
+}
+
+/*
+ * wait until every replicator completes a replication after `last',
+ * and update `last'.  a replication which a failover interrupts is
+ * retried by the library only a few times, and a slow host would use
+ * them up, if the next failover did not wait.
+ */
+static int
+wait_for_replications(struct replicator *r, int *last)
+{
+	int i, n, failed;
+
+	for (;;) {
+		n = failed = 0;
+		pthread_mutex_lock(&mutex);
+		for (i = 0; i < NREPLICATORS + 1; i++) {
+			if (r[i].failed)
+				failed = 1;
+			else if (r[i].count > last[i])
+				n++;
+		}
+		if (n == NREPLICATORS + 1) {
+			for (i = 0; i < NREPLICATORS + 1; i++)
+				last[i] = r[i].count;
+		}
+		pthread_mutex_unlock(&mutex);
+		if (failed)
+			return (0);
+		if (n == NREPLICATORS + 1)
+			return (1);
+		usleep(POLL_INTERVAL);
+	}
 }
 
 int
@@ -96,6 +145,7 @@ main(int argc, char **argv)
 	gfarm_error_t e;
 	GFS_File gf;
 	struct replicator r[NREPLICATORS + 1];
+	int last[NREPLICATORS + 1];
 	pthread_t threads[NREPLICATORS + 1];
 	int i, j, nfailovers, failed = 0;
 
@@ -132,6 +182,7 @@ main(int argc, char **argv)
 		r[i].path = argv[2 + i];
 		r[i].count = r[i].failed = 0;
 		r[i].fresh = i == NREPLICATORS;
+		last[i] = 0;
 		if (pthread_create(&threads[i], NULL, replicator_run, &r[i])
 		    != 0) {
 			fprintf(stderr, "%s: pthread_create failed\n",
@@ -142,6 +193,10 @@ main(int argc, char **argv)
 
 	for (j = 0; j < nfailovers; j++) {
 		usleep(FAILOVER_INTERVAL);
+		if (!wait_for_replications(r, last)) {
+			failed = 1;
+			break;
+		}
 		if ((e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR) {
 			fprintf(stderr, "%s: failover #%d: %s\n",
 			    program_name, j, gfarm_error_string(e));

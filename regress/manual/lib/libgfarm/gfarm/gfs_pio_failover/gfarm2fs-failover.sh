@@ -39,19 +39,25 @@ if ! type gfarm2fs >/dev/null 2>&1; then
 	exit $EXIT_UNSUPPORTED
 fi
 
-# kill the workers, and their commands which may hang in gfarm2fs
+# kill the workers, and their commands which may hang in gfarm2fs.
+# the workers first, so that they do not start another command.
 kill_workers() {
+	kill $pids 2>/dev/null
 	for pid in $pids; do
 		pkill -P $pid 2>/dev/null
 	done
-	kill $pids 2>/dev/null
 }
 
 cleanup() {
 	# -z: a process which hangs may still use it
 	fusermount -u -z $MNT 2>/dev/null
 	# gfarm2fs of this test, if it remains, e.g. after a hang
-	pkill -u `id -u` -f "^gfarm2fs -o direct_io $MNT\$" 2>/dev/null
+	gfarm2fs_pattern="^gfarm2fs -o direct_io $MNT\$"
+	if pkill -u `id -u` -f "$gfarm2fs_pattern" 2>/dev/null; then
+		# it does not exit by SIGTERM, if it hangs in libgfarm
+		sleep 3
+		pkill -KILL -u `id -u` -f "$gfarm2fs_pattern" 2>/dev/null
+	fi
 	rmdir $MNT 2>/dev/null
 	rm -rf $LTMP
 	gfrm -rf $GFDIR 2>/dev/null

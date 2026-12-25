@@ -464,8 +464,12 @@ reset_and_reopen_all(struct gfm_connection *gfm_server,
 	ri.gfm_server = gfm_server;
 	ri.must_retry = 0;
 
-	gfs_pio_file_list_foreach(gfl, mark_reopened, &ri);
-	gfs_pio_file_list_foreach(gfl, reset_and_reopen, &ri);
+	/*
+	 * do not release the list between them.  a file opened meanwhile
+	 * by another thread with the new connection would not be marked,
+	 * and would be reopened although its descriptor is valid.
+	 */
+	gfs_pio_file_list_foreach2(gfl, mark_reopened, reset_and_reopen, &ri);
 
 	return (ri.must_retry == 0);
 }

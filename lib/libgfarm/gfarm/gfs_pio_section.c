@@ -800,13 +800,21 @@ connect_and_open_with_reconnection(GFS_File gf, char *host, gfarm_int32_t port)
  * it, would wait until this thread gives up.  the failover thread may
  * reopen `gf', which is not related to a gfsd now.
  */
-static void
+static gfarm_error_t
 schedule_file_sleep(GFS_File gf, int interval)
 {
+	int had_fd = gf->fd != -1;
 	int nlocks = gfs_pio_file_release(gf, __func__);
 
 	sleep(interval);
 	gfs_pio_file_take_back(gf, nlocks, __func__);
+	/*
+	 * a failover meanwhile could not reopen `gf'.  report the reason,
+	 * instead of the bad file descriptor by the next scheduling.
+	 */
+	if (had_fd && gf->fd == -1)
+		return (gfs_pio_not_reopened_error(gf));
+	return (GFARM_ERR_NO_ERROR);
 }
 
 static gfarm_error_t
@@ -831,7 +839,9 @@ schedule_file_loop(GFS_File gf, char *host, gfarm_int32_t port)
 				    gfarm_error_string(e));
 				gfs_client_connection_cache_change(-nc);
 				nc = 0;
-				schedule_file_sleep(gf, sleep_interval);
+				e = schedule_file_sleep(gf, sleep_interval);
+				if (e != GFARM_ERR_NO_ERROR)
+					break;
 				if (sleep_interval < sleep_max_interval)
 					sleep_interval *= 2;
 				continue;
@@ -879,7 +889,9 @@ schedule_file_loop(GFS_File gf, char *host, gfarm_int32_t port)
 				gflog_info(GFARM_MSG_1001360,
 				    "sleep %d sec: %s", sleep_interval,
 				    gfarm_error_string(e));
-				schedule_file_sleep(gf, sleep_interval);
+				e = schedule_file_sleep(gf, sleep_interval);
+				if (e != GFARM_ERR_NO_ERROR)
+					break;
 				if (sleep_interval < sleep_max_interval)
 					sleep_interval *= 2;
 				continue;

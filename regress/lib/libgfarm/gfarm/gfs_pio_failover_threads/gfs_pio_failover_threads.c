@@ -25,9 +25,10 @@
  * gfs_pio_failover(), the file must use a connection made by a failover
  * which ended after the call started.
  *
- * The failovers go on until every thread which does not fail over has
- * completed an operation during them, since such a thread may not get
- * its turn between the failovers on a slow host.
+ * The first half of the threads decide when the failovers end.  They
+ * go on until every other thread has completed an operation during
+ * them, since such a thread may not get its turn between the failovers
+ * on a slow host.
  *
  * While a thread holds a file, the failover count of the filesystem
  * does not change, since the failover thread takes all the files before
@@ -53,8 +54,8 @@
 #define	NOPENERS	4	/* open and close a file repeatedly */
 #define	NWORKERS	(NTHREADS + NSHARERS + NOPENERS)
 #define	NFILES		(NTHREADS + 1 + NOPENERS) /* + 1: the shared file */
-/* the threads which must work during the failovers */
-#define	NBYSTANDERS	(NTHREADS - NTHREADS / 2 + NOPENERS)
+/* the threads which must work during the failovers, but the first half */
+#define	NBYSTANDERS	(NTHREADS - NTHREADS / 2 + NSHARERS + NOPENERS)
 #define	MAX_LOOPS_FACTOR	100	/* times `loops', then give up */
 #define	BUFSIZE		1024	/* larger than the files */
 #define	TIME_LIMIT	60	/* seconds */
@@ -274,8 +275,12 @@ worker_run(void *arg)
 		during = failovers_in_progress();
 		check_file(w, gf, i);
 		w->count++;
-		/* the read started and ended while failovers went on */
-		if (during && failovers_in_progress())
+		/*
+		 * the read started and ended while failovers went on.
+		 * the threads which fail over are not counted: they
+		 * decide when the failovers end, see more_failovers().
+		 */
+		if (!does_failover && during && failovers_in_progress())
 			worked_during_failovers(w);
 	}
 	if (does_failover)
@@ -300,9 +305,14 @@ sharer_run(void *arg)
 	wait_for_start();
 
 	for (i = 0; !w->failed && !failover_done(); i++) {
+		int during = failovers_in_progress();
+
 		if (failover(w, shared_gf, i) == GFARM_ERR_NO_ERROR)
 			check_file(w, shared_gf, i);
 		w->count++;
+		/* failed over and read while the other failovers went on */
+		if (during && failovers_in_progress())
+			worked_during_failovers(w);
 	}
 	return (NULL);
 }
@@ -405,15 +415,12 @@ main(int argc, char **argv)
 	}
 	if (!failed) {
 		/*
-		 * the readers and the openers must have read during the
-		 * failovers.  w->count is not used: a reader which was
-		 * blocked during all the failovers still counts the read
-		 * after them.
+		 * the readers, the sharers and the openers must have
+		 * read during the failovers.  w->count is not used:
+		 * a reader which was blocked during all the failovers
+		 * still counts the read after them.
 		 */
 		for (i = NTHREADS / 2; i < NWORKERS; i++) {
-			/* the sharers fail over by themselves */
-			if (i >= NTHREADS && i < NTHREADS + NSHARERS)
-				continue;
 			if (w[i].count_during_failovers == 0) {
 				fprintf(stderr, "%s: [%d] did not read "
 				    "during the failovers (%d reads)\n",
