@@ -141,15 +141,23 @@ README.MT-safe
   When the failover processing fails, the threads which waited for it
   return its error, instead of trying the failover processing one after
   another (failover_failed_while_waiting() in gfs_pio_failover.c).
-  An operation without the failover processing does not take any lock
-  shared by the files, except for the connection locks.  A thread-local
-  list of the files held by the thread and a hint of the failover
-  processing in progress are used instead.
+  An operation on an opened file, e.g. a read or a write, without
+  the failover processing does not take any lock shared by the files,
+  except for the connection locks.  A thread-local list of the files
+  held by the thread and a hint of the failover processing in progress
+  are used instead.  An open and a close take struct gfs_file_list::mutex.
+  Without the atomic builtins (HAVE_ATOMIC_LOAD_STORE), reading the
+  failover count takes unlocked_fields_mutex in filesystem.c, e.g. at
+  an open and at acquiring a gfsd connection.
 
   - gfarm/
     - conn_cache.c: GFSP_CONN_MUTEX (included in staticp)
     - filesystem.c: struct gfarm_filesystem::mutex
-      a leaf lock.  it protects in_failover_process and failover_thread.
+      a leaf lock.  it also protects in_failover_process and
+      failover_thread.
+    - filesystem.c: unlocked_fields_mutex (static variable)
+      a leaf lock.  used only without the atomic builtins, for
+      failover_detected and failover_count.
     - gfs_client.c: GFS_CLIENT_MUTEX (included in staticp)
     - gfs_dircache.c: stat_cache_mutex (static variable)
     - gfs_pio.c: struct gfs_file_list::mutex

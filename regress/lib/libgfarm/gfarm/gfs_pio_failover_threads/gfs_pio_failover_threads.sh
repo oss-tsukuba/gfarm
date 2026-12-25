@@ -5,34 +5,30 @@
 
 . ./regress.conf
 
-gftmp1=$gftmp.1
-gftmp2=$gftmp.2
-gftmp3=$gftmp.3
-gftmp4=$gftmp.4
+# 4 readers, a shared file and 4 openers, see NFILES
+files="1 2 3 4 5 6 7 8 9"
 
-trap 'gfrm -f $gftmp1 $gftmp2 $gftmp3 $gftmp4; rm -f $localtmp;
-	exit $exit_trap' $trap_sigs
+trap 'gfrm -rf $gftmp; rm -f $localtmp; exit $exit_trap' $trap_sigs
 
 # different contents and sizes, so that a read of a wrong file is detected
 register_files() {
-	i=1
-	for f in $gftmp1 $gftmp2 $gftmp3 $gftmp4; do
+	gfmkdir $gftmp || return 1
+	for i in $files; do
 		$awk -v i=$i 'BEGIN { for (j = 0; j < i * 10; j++)
 			printf "file%d-%d\n", i, j }' > $localtmp &&
-		gfreg $localtmp $f || return 1
-		i=`expr $i + 1`
+		gfreg $localtmp $gftmp/$i || return 1
 	done
 }
 
 if register_files; then
 	if $testbin/gfs_pio_failover_threads \
-	    $gftmp1 $gftmp2 $gftmp3 $gftmp4 10; then
+	    `for i in $files; do echo $gftmp/$i; done` 10; then
 		exit_code=$exit_pass
 	fi
 else
 	echo >&2 "gfreg failed"
 fi
 
-gfrm -f $gftmp1 $gftmp2 $gftmp3 $gftmp4
+gfrm -rf $gftmp
 rm -f $localtmp
 exit $exit_code

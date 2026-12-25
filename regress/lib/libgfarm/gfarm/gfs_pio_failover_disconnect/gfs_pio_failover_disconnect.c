@@ -12,8 +12,10 @@
  *
  * Then the connection is broken also while a failover is in progress.
  * The threads may get errors then, e.g. a file whose reopen fails keeps
- * failing (#1444), but the process must not crash or hang, and a new
- * operation must succeed after that.
+ * failing (#1444), but the process must not crash or hang, a read must
+ * not return the data of another file, and a new operation must succeed
+ * after that.  Every GFS_File is of a different file with different
+ * contents for this.
  *
  * An alarm limits the time, so that a hang fails the test.
  */
@@ -36,9 +38,12 @@
 #define	NREADERS	2	/* read their own file */
 #define	NSHARERS	2	/* read a shared file */
 #define	NWORKERS	(NREADERS + NSHARERS + 3) /* + opener, dir, stat */
+#define	NFILES		(NREADERS + 2)	/* + the shared one, of the opener */
 #define	BUFSIZE		1024	/* larger than the files */
 #define	NFLAPS		6	/* breaks during a failover */
 #define	FLAP_INTERVAL	2000	/* microseconds, * 1..NFLAPS */
+#define	FLAP_WAIT	50000	/* microseconds to wait for a failover */
+#define	FLAP_POLL_INTERVAL	500	/* microseconds */
 #define	FAILOVER_WAIT	10	/* seconds to wait for a failover */
 #define	POLL_INTERVAL	10000	/* microseconds */
 #define	TIME_LIMIT	60	/* seconds */
@@ -73,9 +78,22 @@ error(struct worker *w, const char *diag, int i, gfarm_error_t e)
 	else
 		w->failed = 1;
 	pthread_mutex_unlock(&mutex);
-	if (!allowed)
+	if (allowed)
+		printf("allowed: [%d] %s %d: %s\n", w->id, diag, i,
+		    gfarm_error_string(e));
+	else
 		fprintf(stderr, "%s: [%d] %s %d: %s\n", program_name, w->id,
 		    diag, i, gfarm_error_string(e));
+}
+
+/* never allowed, e.g. the data of another file */
+static void
+wrong(struct worker *w, const char *diag, int i)
+{
+	pthread_mutex_lock(&mutex);
+	w->failed = 1;
+	pthread_mutex_unlock(&mutex);
+	fprintf(stderr, "%s: [%d] %s %d\n", program_name, w->id, diag, i);
 }
 
 static int
@@ -132,7 +150,7 @@ check_file(struct worker *w, GFS_File gf, int i)
 	    != GFARM_ERR_NO_ERROR)
 		error(w, "pread", i, e);
 	else if (n != w->size || memcmp(buf, w->data, n) != 0)
-		error(w, "pread data mismatch", i, GFARM_ERR_UNKNOWN);
+		wrong(w, "pread data mismatch", i);
 }
 
 static gfarm_error_t
@@ -351,16 +369,24 @@ break_connections_during_failover(const char *path)
 	gfarm_error_t e;
 	struct gfarm_filesystem *fs;
 	struct gfs_stat st;
-	int i, fc;
+	int i, j, fc, nduring = 0;
 
 	pthread_mutex_lock(&mutex);
 	allow_errors = 1;
 	pthread_mutex_unlock(&mutex);
 	for (i = 1; i <= NFLAPS; i++) {
+		if (gfs_pio_failover_in_progress())
+			nduring++;
 		if (!break_connection(path, &fs, &fc))
 			return (1);
+		/* until the threads start a failover, then a little more */
+		for (j = 0; !gfs_pio_failover_in_progress() &&
+		    j < FLAP_WAIT / FLAP_POLL_INTERVAL; j++)
+			usleep(FLAP_POLL_INTERVAL);
 		usleep(FLAP_INTERVAL * i);
 	}
+	/* this depends on the timing, and is not required */
+	printf("breaks during a failover: %d\n", nduring);
 	/* the last break may be of a connection which is not used */
 	if (!wait_for_failover(NULL, 0)) {
 		fprintf(stderr, "%s: the failover after the breaks during "
@@ -388,11 +414,11 @@ main(int argc, char **argv)
 	struct worker *w = workers;
 	pthread_t threads[NWORKERS];
 	int i, failed = 0, nbreaks, nallowed = 0;
-	const char *file1, *file2, *dir;
+	const char *dir;
 
-	if (argc != 5) {
-		fprintf(stderr, "usage: %s file1 file2 dir nbreaks\n",
-		    program_name);
+	if (argc != NFILES + 3) {
+		fprintf(stderr, "usage: %s <%d files> <dir> <nbreaks>\n",
+		    program_name, NFILES);
 		return (2);
 	}
 	alarm(TIME_LIMIT); /* a hang is a failure */
@@ -403,32 +429,31 @@ main(int argc, char **argv)
 		    program_name, gfarm_error_string(e));
 		return (2);
 	}
-	file1 = argv[1];
-	file2 = argv[2];
-	dir = argv[3];
-	nbreaks = atoi(argv[4]);
-	if ((e = gfs_pio_open(file2, GFARM_FILE_RDONLY, &shared_gf))
-	    != GFARM_ERR_NO_ERROR) {
+	dir = argv[NFILES + 1];
+	nbreaks = atoi(argv[NFILES + 2]);
+	/* the files of the readers, the shared one, of the opener */
+	if ((e = gfs_pio_open(argv[NREADERS + 1], GFARM_FILE_RDONLY,
+	    &shared_gf)) != GFARM_ERR_NO_ERROR) {
 		fprintf(stderr, "%s: open %s: %s\n", program_name,
-		    file2, gfarm_error_string(e));
+		    argv[NREADERS + 1], gfarm_error_string(e));
 		return (2);
 	}
 	for (i = 0; i < NWORKERS; i++) {
 		w[i].id = i;
 		if (i < NREADERS) {
 			w[i].run = reader_run;
-			w[i].path = i == 0 ? file1 : file2;
+			w[i].path = argv[1 + i];
 		} else if (i < NREADERS + NSHARERS) {
 			w[i].run = sharer_run;
 		} else if (i == NREADERS + NSHARERS) {
 			w[i].run = opener_run;
-			w[i].path = file1;
+			w[i].path = argv[NREADERS + 2];
 		} else if (i == NREADERS + NSHARERS + 1) {
 			w[i].run = dir_run;
 			w[i].path = dir;
 		} else {
 			w[i].run = stat_run;
-			w[i].path = file1;
+			w[i].path = argv[1];
 		}
 		if (pthread_create(&threads[i], NULL, w[i].run, &w[i]) != 0) {
 			fprintf(stderr, "%s: pthread_create failed\n",

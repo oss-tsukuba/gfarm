@@ -28,6 +28,9 @@ if
 	gfreg -h $srchost $data/65byte $gftmp/1 &&
 	gfreg -h $srchost $data/65byte $gftmp/2 &&
 	gfrep -q -D $dsthost $gftmp/1 $gftmp/2 &&
+	# they have two replicas, which the replica check must not remove
+	gfncopy -s 2 $gftmp/1 &&
+	gfncopy -s 2 $gftmp/2 &&
 	# replicated again and again
 	gfreg -h $srchost $data/65byte $gftmp/3 &&
 

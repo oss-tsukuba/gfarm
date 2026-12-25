@@ -39,9 +39,19 @@ if ! type gfarm2fs >/dev/null 2>&1; then
 	exit $EXIT_UNSUPPORTED
 fi
 
+# kill the workers, and their commands which may hang in gfarm2fs
+kill_workers() {
+	for pid in $pids; do
+		pkill -P $pid 2>/dev/null
+	done
+	kill $pids 2>/dev/null
+}
+
 cleanup() {
 	# -z: a process which hangs may still use it
 	fusermount -u -z $MNT 2>/dev/null
+	# gfarm2fs of this test, if it remains, e.g. after a hang
+	pkill -u `id -u` -f "^gfarm2fs -o direct_io $MNT\$" 2>/dev/null
 	rmdir $MNT 2>/dev/null
 	rm -rf $LTMP
 	gfrm -rf $GFDIR 2>/dev/null
@@ -180,8 +190,8 @@ watch_master() {
 cleanup
 pids=
 watchdog=
-trap 'kill $pids $watchdog 2>/dev/null; ${srcdir}/failover-loop-end.sh;
-	cleanup; exit 1' 1 2 15
+trap 'kill_workers; pkill -P $watchdog 2>/dev/null;
+	${srcdir}/failover-loop-end.sh; cleanup; exit 1' 1 2 15
 if ! mkdir -p $MNT $LTMP || ! gfmkdir $GFDIR; then
 	echo "cannot create the directories"
 	cleanup
@@ -218,7 +228,7 @@ sleep 2
 ${srcdir}/failover-loop-start.sh `expr $DURATION - 2` &
 # a worker which hangs in gfarm2fs is a failure
 ( sleep `expr $DURATION + $HANG_TIMEOUT` && touch $LTMP/timeout &&
-  kill $pids 2>/dev/null ) &
+  kill_workers ) &
 watchdog=$!
 # wait for the workers, but not for failover-loop-start.sh
 wait $pids

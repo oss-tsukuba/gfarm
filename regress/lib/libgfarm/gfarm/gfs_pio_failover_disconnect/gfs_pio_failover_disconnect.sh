@@ -5,16 +5,23 @@
 
 . ./regress.conf
 
-gftmp1=$gftmp/1
-gftmp2=$gftmp/2
+# 2 readers, a shared file and an opener, see NFILES
+files="1 2 3 4"
 
 trap 'gfrm -rf $gftmp; rm -f $localtmp; exit $exit_trap' $trap_sigs
 
 # different contents, so that a read of a wrong file is detected
-if gfmkdir $gftmp &&
-   echo first file > $localtmp && gfreg $localtmp $gftmp1 &&
-   echo the second file > $localtmp && gfreg $localtmp $gftmp2; then
-	if $testbin/gfs_pio_failover_disconnect $gftmp1 $gftmp2 $gftmp 20
+register_files() {
+	gfmkdir $gftmp || return 1
+	for i in $files; do
+		echo "file $i" > $localtmp &&
+		gfreg $localtmp $gftmp/$i || return 1
+	done
+}
+
+if register_files; then
+	if $testbin/gfs_pio_failover_disconnect \
+	    `for i in $files; do echo $gftmp/$i; done` $gftmp 20
 	then
 		exit_code=$exit_pass
 	fi

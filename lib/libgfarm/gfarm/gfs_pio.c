@@ -135,8 +135,8 @@ gfs_pio_mutex_destroy(pthread_mutex_t *mutex, const char *where)
  * processing, and "the failover thread" means the thread running it.
  * the failover thread holds gf->mutex of all the files, so that no other
  * thread uses a file while the failover thread reopens it.  an operation
- * without the failover processing does not touch any lock shared by
- * the files.
+ * on an opened file without the failover processing, e.g. a read, does
+ * not touch any lock shared by the files.
  *
  * the states of a file for a thread:
  * - held: the thread has taken gf->mutex by gfs_pio_mutex_lock()

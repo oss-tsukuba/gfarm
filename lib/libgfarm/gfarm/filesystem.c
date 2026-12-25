@@ -505,11 +505,14 @@ gfarm_filesystem_opened_file_list(struct gfarm_filesystem *fs)
  * the fields read without a lock, see their comments above.
  * without the atomic builtins, they are read and written under a mutex,
  * which is a leaf lock.  a value read under the mutex may become old
- * after that as well.
+ * after that as well.  the kernel build does not support failover.
  */
-#ifdef HAVE_ATOMIC_LOAD_STORE
+#if defined(HAVE_ATOMIC_LOAD_STORE)
 #define LOAD_UNLOCKED(p)	GFARM_LOAD_RELAXED(p)
 #define STORE_UNLOCKED(p, v)	GFARM_STORE_RELAXED(p, v)
+#elif defined(__KERNEL__)
+#define LOAD_UNLOCKED(p)	(*(p))
+#define STORE_UNLOCKED(p, v)	(*(p) = (v))
 #else
 static pthread_mutex_t unlocked_fields_mutex = PTHREAD_MUTEX_INITIALIZER;
 static const char unlocked_fields_what[] =

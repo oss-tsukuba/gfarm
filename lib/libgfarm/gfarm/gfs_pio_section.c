@@ -794,6 +794,21 @@ connect_and_open_with_reconnection(GFS_File gf, char *host, gfarm_int32_t port)
 	return (e);
 }
 
+/*
+ * sleep before scheduling `gf' again.  `gf' is released meanwhile,
+ * otherwise a failover by another thread, and every thread waiting for
+ * it, would wait until this thread gives up.  the failover thread may
+ * reopen `gf', which is not related to a gfsd now.
+ */
+static void
+schedule_file_sleep(GFS_File gf, int interval)
+{
+	int nlocks = gfs_pio_file_release(gf, __func__);
+
+	sleep(interval);
+	gfs_pio_file_take_back(gf, nlocks, __func__);
+}
+
 static gfarm_error_t
 schedule_file_loop(GFS_File gf, char *host, gfarm_int32_t port)
 {
@@ -816,7 +831,7 @@ schedule_file_loop(GFS_File gf, char *host, gfarm_int32_t port)
 				    gfarm_error_string(e));
 				gfs_client_connection_cache_change(-nc);
 				nc = 0;
-				sleep(sleep_interval);
+				schedule_file_sleep(gf, sleep_interval);
 				if (sleep_interval < sleep_max_interval)
 					sleep_interval *= 2;
 				continue;
@@ -864,7 +879,7 @@ schedule_file_loop(GFS_File gf, char *host, gfarm_int32_t port)
 				gflog_info(GFARM_MSG_1001360,
 				    "sleep %d sec: %s", sleep_interval,
 				    gfarm_error_string(e));
-				sleep(sleep_interval);
+				schedule_file_sleep(gf, sleep_interval);
 				if (sleep_interval < sleep_max_interval)
 					sleep_interval *= 2;
 				continue;

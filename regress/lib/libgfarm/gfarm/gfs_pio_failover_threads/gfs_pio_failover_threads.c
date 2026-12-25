@@ -20,10 +20,14 @@
  * just before a failover by another thread ended was not reopened by it.
  * An opened file must use the connection of the latest failover.
  *
- * The files have different contents, so that a read with a descriptor
- * of another file is detected.  After gfs_pio_failover(), the file must
- * use a connection made by a failover which ended after the call
- * started.
+ * Every GFS_File is of a different file with different contents, so
+ * that a read with a descriptor of another file is detected.  After
+ * gfs_pio_failover(), the file must use a connection made by a failover
+ * which ended after the call started.
+ *
+ * The failovers go on until every thread which does not fail over has
+ * completed an operation during them, since such a thread may not get
+ * its turn between the failovers on a slow host.
  *
  * While a thread holds a file, the failover count of the filesystem
  * does not change, since the failover thread takes all the files before
@@ -48,6 +52,10 @@
 #define	NSHARERS	3	/* share a GFS_File, and fail over with it */
 #define	NOPENERS	4	/* open and close a file repeatedly */
 #define	NWORKERS	(NTHREADS + NSHARERS + NOPENERS)
+#define	NFILES		(NTHREADS + 1 + NOPENERS) /* + 1: the shared file */
+/* the threads which must work during the failovers */
+#define	NBYSTANDERS	(NTHREADS - NTHREADS / 2 + NOPENERS)
+#define	MAX_LOOPS_FACTOR	100	/* times `loops', then give up */
 #define	BUFSIZE		1024	/* larger than the files */
 #define	TIME_LIMIT	60	/* seconds */
 
@@ -57,6 +65,7 @@ static int loops;
 static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cond = PTHREAD_COND_INITIALIZER;
 static int nready, nfailover_started, nfailover_done;
+static int nworked_during_failovers, nfailed;
 static GFS_File shared_gf;
 static struct gfarm_filesystem *fs;
 
@@ -124,11 +133,47 @@ failovers_in_progress(void)
 }
 
 static void
+set_failed(struct worker *w)
+{
+	w->failed = 1;
+	pthread_mutex_lock(&mutex);
+	nfailed++;
+	pthread_mutex_unlock(&mutex);
+}
+
+static void
 error(struct worker *w, const char *diag, int i, gfarm_error_t e)
 {
 	fprintf(stderr, "%s: [%d] %s %d: %s\n", program_name, w->id,
 	    diag, i, gfarm_error_string(e));
-	w->failed = 1;
+	set_failed(w);
+}
+
+/* an operation of `w' started and ended while failovers went on */
+static void
+worked_during_failovers(struct worker *w)
+{
+	if (w->count_during_failovers++ == 0) {
+		pthread_mutex_lock(&mutex);
+		nworked_during_failovers++;
+		pthread_mutex_unlock(&mutex);
+	}
+}
+
+/* whether the failovers should go on after `loops' */
+static int
+more_failovers(int i)
+{
+	int more;
+
+	if (i < loops)
+		return (1);
+	if (i >= loops * MAX_LOOPS_FACTOR)
+		return (0);
+	pthread_mutex_lock(&mutex);
+	more = nworked_during_failovers < NBYSTANDERS && nfailed == 0;
+	pthread_mutex_unlock(&mutex);
+	return (more);
 }
 
 /* the failover count of the connection of `gf' */
@@ -156,7 +201,7 @@ check_connection(struct worker *w, GFS_File gf, int i)
 	if (ffc != fc) {
 		fprintf(stderr, "%s: [%d] %d: failover count of the file %d, "
 		    "of the filesystem %d\n", program_name, w->id, i, ffc, fc);
-		w->failed = 1;
+		set_failed(w);
 	}
 }
 
@@ -218,7 +263,7 @@ worker_run(void *arg)
 	wait_for_start();
 
 	for (i = 0; !w->failed &&
-	    (does_failover ? i < loops : !failover_done()); i++) {
+	    (does_failover ? more_failovers(i) : !failover_done()); i++) {
 		int during;
 
 		if (does_failover) {
@@ -231,7 +276,7 @@ worker_run(void *arg)
 		w->count++;
 		/* the read started and ended while failovers went on */
 		if (during && failovers_in_progress())
-			w->count_during_failovers++;
+			worked_during_failovers(w);
 	}
 	if (does_failover)
 		set_failover_done();
@@ -299,7 +344,7 @@ opener_run(void *arg)
 		w->count++;
 		/* the open started and ended while failovers went on */
 		if (during && failovers_in_progress())
-			w->count_during_failovers++;
+			worked_during_failovers(w);
 	}
 	return (NULL);
 }
@@ -312,9 +357,9 @@ main(int argc, char **argv)
 	pthread_t threads[NWORKERS];
 	int i, failed = 0;
 
-	if (argc != NTHREADS + 2) {
-		fprintf(stderr, "usage: %s file1 file2 file3 file4 loops\n",
-		    program_name);
+	if (argc != NFILES + 2) {
+		fprintf(stderr, "usage: %s <%d files> <loops>\n",
+		    program_name, NFILES);
 		return (2);
 	}
 	alarm(TIME_LIMIT); /* a hang is a failure */
@@ -324,12 +369,11 @@ main(int argc, char **argv)
 		    program_name, gfarm_error_string(e));
 		return (2);
 	}
-	loops = atoi(argv[NTHREADS + 1]);
-	/* the file of the last reader is shared */
-	if ((e = gfs_pio_open(argv[NTHREADS], GFARM_FILE_RDONLY, &shared_gf))
-	    != GFARM_ERR_NO_ERROR) {
+	loops = atoi(argv[NFILES + 1]);
+	if ((e = gfs_pio_open(argv[NTHREADS + 1], GFARM_FILE_RDONLY,
+	    &shared_gf)) != GFARM_ERR_NO_ERROR) {
 		fprintf(stderr, "%s: open %s: %s\n", program_name,
-		    argv[NTHREADS], gfarm_error_string(e));
+		    argv[NTHREADS + 1], gfarm_error_string(e));
 		return (2);
 	}
 	/* no other thread uses it yet */
@@ -337,7 +381,10 @@ main(int argc, char **argv)
 	for (i = 0; i < NWORKERS; i++) {
 		memset(&w[i], 0, sizeof(w[i]));
 		w[i].id = i;
-		w[i].path = argv[i < NTHREADS ? 1 + i : NTHREADS];
+		/* the files of the readers, the shared one, of the openers */
+		w[i].path = argv[i < NTHREADS ? 1 + i :
+		    i < NTHREADS + NSHARERS ? NTHREADS + 1 :
+		    NTHREADS + 2 + (i - NTHREADS - NSHARERS)];
 		if (pthread_create(&threads[i], NULL,
 		    i < NTHREADS ? worker_run :
 		    i < NTHREADS + NSHARERS ? sharer_run : opener_run,

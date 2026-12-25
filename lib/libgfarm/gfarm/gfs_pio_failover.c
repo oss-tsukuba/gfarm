@@ -183,19 +183,29 @@ gfs_pio_reopen(struct gfarm_filesystem *fs, GFS_File gf)
 		if (e != GFARM_ERR_GFMD_FAILED_OVER)
 			gf->error = e;
 		return (e);
-	} else if (gfm_server != gf->gfm_server) {
+	} else if (gfm_server != gf->gfm_server &&
+	    gfarm_filesystem_get_by_connection(gfm_server) == fs &&
+	    !gfm_client_is_connection_valid(gf->gfm_server)) {
 		/*
 		 * the connection to gfmd which this failover made is lost
 		 * again, e.g. by another thread which uses a path, and
 		 * gfm_open_fd() made another connection.  the file is not
 		 * stale.  retry the failover with the new connection.
+		 *
+		 * if the connection of this failover is still valid, or
+		 * the new one is of another filesystem, the path of
+		 * the file leads to another gfmd now, e.g. by a symbolic
+		 * link.  the file is stale then, see below.  a retry
+		 * would get the same connection again, and the failover
+		 * would fail for all the files.
 		 */
 		gflog_debug(GFARM_MSG_UNFIXED,
 		    "gfs_pio_reopen(%s): reconnected to gfmd during the "
 		    "failover", gfs_pio_url(gf));
 		(void)gfm_close_fd(gfm_server, fd, NULL, NULL);
 		e = GFARM_ERR_GFMD_FAILED_OVER;
-	} else if (type != GFS_DT_REG || ino != gf->ino) {
+	} else if (gfm_server != gf->gfm_server ||
+	    type != GFS_DT_REG || ino != gf->ino) {
 		e = GFARM_ERR_STALE_FILE_HANDLE;
 	} else {
 		gf->fd = fd;
@@ -253,6 +263,55 @@ struct reset_and_reopen_info {
 	int must_retry;
 };
 
+static int
+gfsd_must_be_reset(struct gfs_connection *sc,
+	struct gfm_connection *gfm_server, int fc)
+{
+	/*
+	 * the failover count is not enough to tell whether the reset is
+	 * necessary.  if the connection to gfmd is replaced at a retry of
+	 * this failover, the count is the same, but the gfsd is still set
+	 * to the process of the previous connection, and it rejects
+	 * the descriptors of the new process.
+	 */
+	return (fc > gfs_client_connection_failover_count(sc) ||
+	    !gfarm_client_process_is_set(sc, gfm_server));
+}
+
+/*
+ * decide whether `gf' must be reopened at this try of the failover,
+ * before any gfsd is reset at this try.
+ *
+ * a file reopened by a previous try of this failover, i.e.
+ * reset_and_reopen_all() is retried because reopening another file
+ * failed, is not reopened again.  otherwise the descriptor which gfsd
+ * opened at the previous try remains opened, because
+ * gfarm_client_process_reset() is not called again for
+ * the gfs_connection, and gfsd keeps the replica opened even after
+ * this file is closed and removed.
+ *
+ * but if the gfsd is going to be reset at this try, e.g. because
+ * reopening another file on the same gfsd failed, the file must be
+ * reopened again, since the reset closes all the descriptors of
+ * the gfsd.  this must be decided for all the files before the reset:
+ * after the reset by the first file on the gfsd, the gfs_connection
+ * looks fine for the other files on it.
+ */
+static int
+mark_reopened(GFS_File gf, void *closure)
+{
+	struct reset_and_reopen_info *ri = closure;
+	struct gfm_connection *gfm_server = ri->gfm_server;
+	struct gfs_connection *sc = get_storage_context(gf->view_context);
+	int fc = gfarm_filesystem_failover_count(
+	    gfarm_filesystem_get_by_connection(gfm_server));
+
+	gf->failover_reopened = gf->gfm_server == gfm_server &&
+	    gf->fd != -1 &&
+	    (sc == NULL || !gfsd_must_be_reset(sc, gfm_server, fc));
+	return (1);
+}
+
 /*
  * invalidate the local fd of a file which is not reopened by this
  * failover, although the failover itself may succeed.
@@ -301,26 +360,8 @@ reset_and_reopen(GFS_File gf, void *closure)
 		return (0);
 	}
 
-	sc = get_storage_context(gf->view_context);
-	if (gf->gfm_server == gfm_server && gf->fd != -1 &&
-	    (sc == NULL ||
-	    (fc <= gfs_client_connection_failover_count(sc) &&
-	    gfarm_client_process_is_set(sc, gfm_server)))) {
-		/*
-		 * this file has already been reopened by a previous try of
-		 * this failover, i.e. reset_and_reopen_all() is retried
-		 * because reopening another file failed.
-		 * do not reopen it again.  otherwise the descriptor which
-		 * gfsd opened at the previous try remains opened, because
-		 * gfarm_client_process_reset() is not called again for
-		 * the gfs_connection, and gfsd keeps the replica opened
-		 * even after this file is closed and removed.
-		 *
-		 * but if the gfsd is going to be reset, e.g. because
-		 * reopening another file on the same gfsd failed, this file
-		 * must be reopened again, since the reset closes all the
-		 * descriptors of the gfsd.
-		 */
+	if (gf->failover_reopened) {
+		/* reopened by a previous try, see mark_reopened() */
 		gfm_client_connection_free(gfm_server1);
 		gflog_debug(GFARM_MSG_1005898,
 		    "%s: fd %d is already reopened",
@@ -350,18 +391,8 @@ reset_and_reopen(GFS_File gf, void *closure)
 			return (1);
 		}
 
-		/*
-		 * reset pid
-		 *
-		 * the failover count is not enough to tell whether
-		 * the reset is necessary.  if the connection to gfmd is
-		 * replaced at a retry of this failover, the count is
-		 * the same, but the gfsd is still set to the process of
-		 * the previous connection, and it rejects the descriptors
-		 * of the new process.
-		 */
-		if (fc > gfs_client_connection_failover_count(sc) ||
-		    !gfarm_client_process_is_set(sc, gfm_server)) {
+		/* reset pid */
+		if (gfsd_must_be_reset(sc, gfm_server, fc)) {
 			gfs_client_connection_set_failover_count(sc, fc);
 			/*
 			 * gfs_file just in scheduling is not related to
@@ -433,6 +464,7 @@ reset_and_reopen_all(struct gfm_connection *gfm_server,
 	ri.gfm_server = gfm_server;
 	ri.must_retry = 0;
 
+	gfs_pio_file_list_foreach(gfl, mark_reopened, &ri);
 	gfs_pio_file_list_foreach(gfl, reset_and_reopen, &ri);
 
 	return (ri.must_retry == 0);
