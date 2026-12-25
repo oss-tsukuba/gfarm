@@ -1008,6 +1008,16 @@ gfs_client_connection_and_process_acquire(
 		    gfarm_filesystem_get_by_connection(*gfm_serverp)) ||
 		    !gfm_client_is_connection_valid(*gfm_serverp))
 			e = GFARM_ERR_GFMD_FAILED_OVER;
+		else if (!gfs_client_connection_is_cached(gfs_server))
+			/*
+			 * another thread purged the connection while this
+			 * thread was waiting for its lock, since an RPC or
+			 * the process reset failed.  do not use it, since
+			 * its pid may be 0 although a process is set in
+			 * gfsd, see gfs_client_process_reset().  it is
+			 * retried with a new connection below.
+			 */
+			e = GFARM_ERR_CONNECTION_ABORTED;
 		else if (gfs_client_pid(gfs_server) == 0) { /* new connection */
 			/*
 			 * the gfs_connection may have been made before
