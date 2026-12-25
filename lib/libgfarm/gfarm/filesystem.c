@@ -501,9 +501,45 @@ gfarm_filesystem_opened_file_list(struct gfarm_filesystem *fs)
 	return (fs->file_list);
 }
 
-/* the fields read without a lock, see their comments above */
+/*
+ * the fields read without a lock, see their comments above.
+ * without the atomic builtins, they are read and written under a mutex,
+ * which is a leaf lock.  a value read under the mutex may become old
+ * after that as well.
+ */
+#ifdef HAVE_ATOMIC_LOAD_STORE
 #define LOAD_UNLOCKED(p)	GFARM_LOAD_RELAXED(p)
 #define STORE_UNLOCKED(p, v)	GFARM_STORE_RELAXED(p, v)
+#else
+static pthread_mutex_t unlocked_fields_mutex = PTHREAD_MUTEX_INITIALIZER;
+static const char unlocked_fields_what[] =
+	"struct gfarm_filesystem:unlocked fields";
+
+static int
+load_unlocked(int *p)
+{
+	int v;
+
+	gfarm_mutex_lock(&unlocked_fields_mutex, "load_unlocked",
+	    unlocked_fields_what);
+	v = *p;
+	gfarm_mutex_unlock(&unlocked_fields_mutex, "load_unlocked",
+	    unlocked_fields_what);
+	return (v);
+}
+
+static void
+store_unlocked(int *p, int v)
+{
+	gfarm_mutex_lock(&unlocked_fields_mutex, "store_unlocked",
+	    unlocked_fields_what);
+	*p = v;
+	gfarm_mutex_unlock(&unlocked_fields_mutex, "store_unlocked",
+	    unlocked_fields_what);
+}
+#define LOAD_UNLOCKED(p)	load_unlocked(p)
+#define STORE_UNLOCKED(p, v)	store_unlocked(p, v)
+#endif
 
 int
 gfarm_filesystem_failover_detected(struct gfarm_filesystem *fs)

@@ -209,14 +209,31 @@ static struct {
 };
 static const char failover_what[] = "gfs_pio failover";
 
-/* written under failover.mutex, read without it as a hint */
+/*
+ * written under failover.mutex, read without it as a hint.
+ * every lock and unlock of a GFS_File reads it, so it is not read under
+ * failover.mutex even without the atomic builtins: the mutex would be
+ * taken by every thread at every operation, which serializes them.
+ * it is a data race in the C standard then, but it is written only
+ * under the mutex, an aligned int is not torn by the CPUs, and every
+ * read is followed by a call of an external function, e.g. to take
+ * a mutex, so a compiler cannot keep it in a register in a loop.
+ * an old value only delays the failover processing, as with the atomic
+ * builtins: the failover thread retries to secure the files at
+ * FAILOVER_RETRY_INTERVAL_NSEC.
+ */
 static int failover_active;
+#ifdef HAVE_ATOMIC_LOAD_STORE
 #define FAILOVER_IS_ACTIVE()	GFARM_LOAD_RELAXED(&failover_active)
 #define FAILOVER_SET_ACTIVE(b)	GFARM_STORE_RELAXED(&failover_active, (b))
+#else
+#define FAILOVER_IS_ACTIVE()	(failover_active)
+#define FAILOVER_SET_ACTIVE(b)	(failover_active = (b))
+#endif
 
 #define FAILOVER_RETRY_INTERVAL_NSEC	100000000 /* 100 msec */
 
-#ifdef __GNUC__
+#ifdef HAVE___THREAD
 /* much faster than pthread_getspecific() and pthread_setspecific() */
 static __thread GFS_File held_files_head;
 

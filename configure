@@ -12439,6 +12439,88 @@ esac
 
 
 ###
+### atomic builtins and thread-local storage, used by libgfarm if available
+###
+{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for __atomic_load_n and __atomic_store_n" >&5
+printf %s "checking for __atomic_load_n and __atomic_store_n... " >&6; }
+if test ${gfarm_cv_have_atomic_load_store+y}
+then :
+  printf %s "(cached) " >&6
+else case e in #(
+  e) cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+static int x;
+int
+main (void)
+{
+
+__atomic_store_n(&x, __atomic_load_n(&x, __ATOMIC_RELAXED) + 1,
+    __ATOMIC_RELAXED);
+return (x);
+
+  ;
+  return 0;
+}
+_ACEOF
+if ac_fn_c_try_link "$LINENO"
+then :
+  gfarm_cv_have_atomic_load_store=yes
+else case e in #(
+  e) gfarm_cv_have_atomic_load_store=no ;;
+esac
+fi
+rm -f core conftest.err conftest.$ac_objext conftest.beam \
+    conftest$ac_exeext conftest.$ac_ext ;;
+esac
+fi
+{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $gfarm_cv_have_atomic_load_store" >&5
+printf "%s\n" "$gfarm_cv_have_atomic_load_store" >&6; }
+if test x"${gfarm_cv_have_atomic_load_store}" = x"yes"; then
+
+printf "%s\n" "#define HAVE_ATOMIC_LOAD_STORE 1" >>confdefs.h
+
+fi
+
+{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for __thread" >&5
+printf %s "checking for __thread... " >&6; }
+if test ${gfarm_cv_have___thread+y}
+then :
+  printf %s "(cached) " >&6
+else case e in #(
+  e) cat confdefs.h - <<_ACEOF >conftest.$ac_ext
+/* end confdefs.h.  */
+static __thread int x;
+int
+main (void)
+{
+
+x++;
+return (x);
+
+  ;
+  return 0;
+}
+_ACEOF
+if ac_fn_c_try_link "$LINENO"
+then :
+  gfarm_cv_have___thread=yes
+else case e in #(
+  e) gfarm_cv_have___thread=no ;;
+esac
+fi
+rm -f core conftest.err conftest.$ac_objext conftest.beam \
+    conftest$ac_exeext conftest.$ac_ext ;;
+esac
+fi
+{ printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $gfarm_cv_have___thread" >&5
+printf "%s\n" "$gfarm_cv_have___thread" >&6; }
+if test x"${gfarm_cv_have___thread}" = x"yes"; then
+
+printf "%s\n" "#define HAVE___THREAD 1" >>confdefs.h
+
+fi
+
+###
 ### --with-openssl=OpenSSL_PKG
 ###
 
