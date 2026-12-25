@@ -936,8 +936,10 @@ gfs_client_check_failovercount_or_reset_process(
 		 * theirs, so they would read or write the files of this
 		 * process.  ask the caller to fail over, which reopens
 		 * all the files and resets the process.  they may also be
-		 * threads which are just acquiring the connection, and
-		 * the failover is not necessary then, but harmless.
+		 * threads which do not use descriptors of the other
+		 * process, e.g. ones just acquiring the connection or
+		 * replicating a file.  the failover is not necessary then.
+		 * it costs as much as a real one, but no file is mistaken.
 		 *
 		 * otherwise it is safe to reset the process below, e.g.
 		 * when the other gfm_connection was disposed since
