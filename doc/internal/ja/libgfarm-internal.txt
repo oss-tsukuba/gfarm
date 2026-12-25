@@ -494,6 +494,20 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     (gfs_pio_file_list_foreach2())。その間に他のスレッドが新しい
     gfm_connection で open したファイルを、開き直さないためである。
 
+  - gfs_connection のプロセスの再設定 (gfs_client_process_reset()) が
+    失敗すると、その gfs_connection はキャッシュから外す (#1451)。
+    フェイルオーバで作った gfmd への接続が再び切れた場合などに起きる。
+    失敗すると pid は 0 になるが、gfsd 側ではプロセスが設定された
+    ままのことがある。pid が 0 の gfs_connection は
+    gfs_client_connection_and_process_acquire() で新しい接続として
+    扱われ、GFS_PROTO_PROCESS_SET を送るが、gfsd はプロセスが設定済み
+    なので GFARM_ERR_INVALID_ARGUMENT で拒否する。キャッシュに残すと、
+    その gfsd 上のファイルの open が以後すべて失敗するためである。
+    ロック待ちの間に他のスレッドが外した gfs_connection も使わず、
+    獲得をやり直して新しい接続を作る。外した gfs_connection を使って
+    いた open 中の GFS_File はエラーになり、次のフェイルオーバ処理で
+    放棄される (#1444)。
+
   - gfs_pio_reopen() で、パスから開き直した結果の gfm_connection が
     フェイルオーバ処理の gfm_connection と異なる場合、同じファイル
     システムのもので、かつフェイルオーバ処理の gfm_connection が

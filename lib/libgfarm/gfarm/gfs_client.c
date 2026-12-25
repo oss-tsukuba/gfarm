@@ -1008,17 +1008,22 @@ gfs_client_connection_and_process_acquire(
 		    gfarm_filesystem_get_by_connection(*gfm_serverp)) ||
 		    !gfm_client_is_connection_valid(*gfm_serverp))
 			e = GFARM_ERR_GFMD_FAILED_OVER;
-		else if (!gfs_client_connection_is_cached(gfs_server))
+		else if (!gfs_client_connection_is_cached(gfs_server)) {
 			/*
 			 * another thread purged the connection while this
 			 * thread was waiting for its lock, since an RPC or
 			 * the process reset failed.  do not use it, since
 			 * its pid may be 0 although a process is set in
-			 * gfsd, see gfs_client_process_reset().  it is
-			 * retried with a new connection below.
+			 * gfsd, see gfs_client_process_reset().
+			 * the acquirement is retried below, which makes
+			 * a new connection.
 			 */
+			gflog_debug(GFARM_MSG_UNFIXED,
+			    "%s: gfsd connection was purged while waiting "
+			    "for its lock", gfs_client_hostname(gfs_server));
 			e = GFARM_ERR_CONNECTION_ABORTED;
-		else if (gfs_client_pid(gfs_server) == 0) { /* new connection */
+		} else if (gfs_client_pid(gfs_server) == 0) {
+			/* new connection */
 			/*
 			 * the gfs_connection may have been made before
 			 * a failover which replaced *gfm_serverp below, and
@@ -1775,18 +1780,20 @@ gfs_client_process_reset(struct gfs_connection *gfs_server,
 	else {
 		gfs_server->pid = 0;
 		/*
-		 * do not use this connection any more.  gfsd closed all
-		 * the descriptors, and its process is not set to that of
-		 * the current gfm_connection, but a process may remain
-		 * set in gfsd, which refuses GFS_PROTO_PROCESS_SET then.
+		 * do not use this connection any more.  if the request
+		 * reached gfsd, gfsd closed all the descriptors, and its
+		 * process is not set to that of the current gfm_connection.
+		 * but gfsd may still regard a process as set, and refuses
+		 * GFS_PROTO_PROCESS_SET then.
 		 * a connection whose pid is 0 is taken as a new one by
 		 * gfs_client_connection_and_process_acquire(), so every
 		 * later use of the cached connection would fail with
 		 * GFARM_ERR_INVALID_ARGUMENT.  the next acquirement
 		 * makes a new connection instead.
 		 *
-		 * the files opened on this connection keep it, and are
-		 * given up by reset_and_reopen(), which examines the pid.
+		 * the files opened on this connection keep it, and get
+		 * errors.  the next failover gives them up in
+		 * reset_and_reopen(), which examines the pid (#1444).
 		 */
 		gfs_client_purge_from_cache(gfs_server);
 		gflog_debug(GFARM_MSG_1003377,
