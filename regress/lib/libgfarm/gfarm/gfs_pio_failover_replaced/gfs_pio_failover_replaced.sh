@@ -1,0 +1,33 @@
+#!/bin/sh
+
+# the connection to gfmd is replaced without a failover, while files are
+# opened.  see also the comment in gfs_pio_failover_replaced.c
+
+. ./regress.conf
+
+files="1 2 3"
+
+trap 'gfrm -rf $gftmp; rm -f $localtmp; exit $exit_trap' $trap_sigs
+
+# different contents, so that a read of a wrong file is detected
+register_files() {
+	gfmkdir $gftmp || return 1
+	for i in $files; do
+		echo "file $i" > $localtmp &&
+		gfreg $localtmp $gftmp/$i || return 1
+	done
+}
+
+if register_files; then
+	if $testbin/gfs_pio_failover_replaced \
+	    `for i in $files; do echo $gftmp/$i; done`
+	then
+		exit_code=$exit_pass
+	fi
+else
+	echo >&2 "cannot create the files"
+fi
+
+gfrm -rf $gftmp
+rm -f $localtmp
+exit $exit_code

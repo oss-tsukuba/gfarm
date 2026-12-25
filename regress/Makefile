@@ -28,6 +28,7 @@ SUBDIRS=	\
 	lib/libgfarm/gfarm/gfs_pio_failover_threads \
 	lib/libgfarm/gfarm/gfs_replicate_failover_threads \
 	lib/libgfarm/gfarm/gfs_pio_failover_disconnect \
+	lib/libgfarm/gfarm/gfs_pio_failover_replaced \
 	lib/libgfarm/gfarm/gfs_pio_reconnect_threads \
 	server/gfmd/db_journal \
 	server/gfmd/truncated_request \

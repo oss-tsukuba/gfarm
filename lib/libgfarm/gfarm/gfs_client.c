@@ -913,14 +913,30 @@ gfs_client_check_failovercount_or_reset_process(
 	int fc = gfarm_filesystem_failover_count(fs);
 	int old_fc = gfs_server->failover_count;
 
-	/*
-	 * the failover count is not enough.  the connection may have been
-	 * set to the process of another gfm_connection, e.g. by a thread
-	 * which used the connection before a failover.  gfsd rejects
-	 * the descriptors of this process then.
-	 */
-	if (old_fc == fc && gfarm_client_process_is_set(gfs_server, gfm_server))
-		return (GFARM_ERR_NO_ERROR);
+	if (old_fc == fc) {
+		if (gfarm_client_process_is_set(gfs_server, gfm_server))
+			return (GFARM_ERR_NO_ERROR);
+		/*
+		 * the failover count is not enough.  the connection is
+		 * set to the process of another gfm_connection with
+		 * the same failover count, and gfsd rejects the descriptors
+		 * of this process.  e.g. the gfm_connection was purged
+		 * by an error, and replaced without a failover, because
+		 * the failover in progress then cleared the detection.
+		 *
+		 * do not reset the process here.  files opened with
+		 * the other gfm_connection may be using this gfsd
+		 * connection.  gfsd identifies a file by the descriptor
+		 * number in the process, and the numbers of this process
+		 * overlap theirs, so they would read or write the files
+		 * of this process.  ask the caller to fail over, which
+		 * reopens all the files and resets the process.
+		 */
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "gfsd connection is set to the process of another "
+		    "gfmd connection");
+		return (GFARM_ERR_GFMD_FAILED_OVER);
+	}
 	gflog_debug(GFARM_MSG_1003900,
 	    "detected gfmd connection failover before acquring "
 	    "gfsd connection");
