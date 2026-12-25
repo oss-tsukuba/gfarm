@@ -1764,6 +1764,21 @@ gfs_client_process_reset(struct gfs_connection *gfs_server,
 		gfs_client_pid_set(gfs_server, pid, key, size);
 	else {
 		gfs_server->pid = 0;
+		/*
+		 * do not use this connection any more.  gfsd closed all
+		 * the descriptors, and its process is not set to that of
+		 * the current gfm_connection, but a process may remain
+		 * set in gfsd, which refuses GFS_PROTO_PROCESS_SET then.
+		 * a connection whose pid is 0 is taken as a new one by
+		 * gfs_client_connection_and_process_acquire(), so every
+		 * later use of the cached connection would fail with
+		 * GFARM_ERR_INVALID_ARGUMENT.  the next acquirement
+		 * makes a new connection instead.
+		 *
+		 * the files opened on this connection keep it, and are
+		 * given up by reset_and_reopen(), which examines the pid.
+		 */
+		gfs_client_purge_from_cache(gfs_server);
 		gflog_debug(GFARM_MSG_1003377,
 			"gfs_client_rpc() failed: %s",
 			gfarm_error_string(e));
