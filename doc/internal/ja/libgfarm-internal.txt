@@ -473,7 +473,26 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     GFS_File が使えなくなる。
     また gfs_client_check_failovercount_or_reset_process() は、failover
     count が同じでも、gfs_connection が別の gfm_connection のプロセスに
-    設定されていれば再設定する。
+    設定されていれば、そのままでは使わない。フェイルオーバ処理の最中に
+    接続が切れると、処理が作ったばかりの gfm_connection がエラーで
+    キャッシュから外され、処理の終わりにフェイルオーバの検出が取り
+    消されて、次の操作がフェイルオーバなしで新しい gfm_connection を
+    作ることがある (#1458)。このとき GFS_File は外された
+    gfm_connection で開いたまま残る。gfsd はプロセス内のディスクリプタ
+    番号でファイルを識別するので、ここでプロセスを再設定すると、残った
+    GFS_File が同じ番号の別のファイルを読み書きしてしまう。そこで、
+    その gfs_connection を他にも獲得しているもの (参照数が 2 以上、
+    gfp_cached_connection_is_shared()) があれば再設定せず、
+    GFARM_ERR_GFMD_FAILED_OVER を返して呼び出し側
+    (gfs_client_connection_and_process_acquire()) にフェイルオーバ
+    させ、全ファイルを開き直す (info レベルのログを出す)。獲得して
+    いるのが、獲得途中や複製中のスレッドなど、別の gfm_connection の
+    プロセスのディスクリプタを使わないものだけの場合は、余分な
+    フェイルオーバになる。通常のフェイルオーバと同じく全ファイルを
+    開き直すが、誤ったファイルを読み書きすることはない。他に獲得して
+    いるものがなければ、gfsd 上のディスクリプタを使うものはないので
+    再設定する。使われていない gfm_connection がキャッシュから破棄
+    された後などがこれにあたる。
     新しく作った gfs_connection は、作った時点のファイルシステムの
     failover count を持つ。作ってからプロセスを設定するまでに他の
     スレッドがフェイルオーバ処理を終えると、*gfm_serverp は置き換え

@@ -279,6 +279,10 @@ gfs_client_connection_set_failover_count(
 	gfp_is_cached_connection(&staticp->server_cache, \
 	    (gfs_server)->cache_entry)
 
+#define gfs_client_connection_is_shared(gfs_server) \
+	gfp_cached_connection_is_shared(&staticp->server_cache, \
+	    (gfs_server)->cache_entry)
+
 #define gfs_client_connection_used(gfs_server) \
 	gfp_cached_connection_used(&staticp->server_cache, \
 	    (gfs_server)->cache_entry)
@@ -913,17 +917,47 @@ gfs_client_check_failovercount_or_reset_process(
 	int fc = gfarm_filesystem_failover_count(fs);
 	int old_fc = gfs_server->failover_count;
 
-	/*
-	 * the failover count is not enough.  the connection may have been
-	 * set to the process of another gfm_connection, e.g. by a thread
-	 * which used the connection before a failover.  gfsd rejects
-	 * the descriptors of this process then.
-	 */
-	if (old_fc == fc && gfarm_client_process_is_set(gfs_server, gfm_server))
-		return (GFARM_ERR_NO_ERROR);
+	if (old_fc == fc) {
+		if (gfarm_client_process_is_set(gfs_server, gfm_server))
+			return (GFARM_ERR_NO_ERROR);
+		/*
+		 * the failover count is not enough.  the connection is
+		 * set to the process of another gfm_connection with
+		 * the same failover count, and gfsd rejects the descriptors
+		 * of this process.
+		 *
+		 * if the connection is acquired by others, do not reset
+		 * the process here.  they may be files opened with
+		 * the other gfm_connection, which was purged by an error
+		 * and replaced without a failover, because a failover in
+		 * progress at that time cleared the detection.  gfsd
+		 * identifies a file by the descriptor number in
+		 * the process, and the numbers of this process overlap
+		 * theirs, so they would read or write the files of this
+		 * process.  ask the caller to fail over, which reopens
+		 * all the files and resets the process.  they may also be
+		 * threads which do not use descriptors of the other
+		 * process, e.g. ones just acquiring the connection or
+		 * replicating a file.  the failover is not necessary then.
+		 * it costs as much as a real one, but no file is mistaken.
+		 *
+		 * otherwise it is safe to reset the process below, e.g.
+		 * when the other gfm_connection was disposed since
+		 * nothing used it.  whoever acquires the connection after
+		 * this examination has no descriptor of gfsd yet, and is
+		 * examined here as well, with the lock of the connection.
+		 */
+		if (gfs_client_connection_is_shared(gfs_server)) {
+			gflog_info(GFARM_MSG_UNFIXED,
+			    "%s: gfsd connection in use is set to the process "
+			    "of another gfmd connection, failing over",
+			    gfs_client_hostname(gfs_server));
+			return (GFARM_ERR_GFMD_FAILED_OVER);
+		}
+	}
 	gflog_debug(GFARM_MSG_1003900,
-	    "detected gfmd connection failover before acquring "
-	    "gfsd connection");
+	    "gfsd connection is not set to the process of the current "
+	    "gfmd connection, resetting");
 	/*
 	 * if cached gfs_connection is not related to GFS_File when failover
 	 * occurred, gfs_connection is not failed over.

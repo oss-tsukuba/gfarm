@@ -120,6 +120,23 @@ gfp_is_cached_connection(struct gfp_conn_cache *cache,
 	return (cached);
 }
 
+/*
+ * whether the connection is acquired by others than the caller.
+ * the caller must have acquired it once.
+ */
+int
+gfp_cached_connection_is_shared(struct gfp_conn_cache *cache,
+	struct gfp_cached_connection *connection)
+{
+	int shared;
+	static const char diag[] = "gfp_cached_connection_is_shared";
+
+	gfarm_mutex_lock(&cache->mutex, diag, diag_what);
+	shared = connection->lru_entry.acquired > 1;
+	gfarm_mutex_unlock(&cache->mutex, diag, diag_what);
+	return (shared);
+}
+
 void *
 gfp_cached_connection_get_data(struct gfp_cached_connection *connection)
 {
