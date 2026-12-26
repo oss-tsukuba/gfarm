@@ -71,9 +71,9 @@ Bug fix
   the gfmd which becomes the master takes over the writers.  gfsd
   tells the new master which files it is still writing, so that the
   writers are released if the gfsd process exits without closing them.
-  If a writer is given up and the file is updated on another host, the
-  late close of the writer is refused instead of updating the
-  generation in vain, and what it wrote is saved in /lost+found
+  If a writer is given up and the file is updated on another host,
+  what the writer wrote is saved in /lost+found at its late close, and
+  the file keeps the update
   [#1422]
 * gfsd - the close of a file opened for reading waits until the
   read_only mode of gfmd is disabled, and the client may time out, when

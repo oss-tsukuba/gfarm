@@ -3772,9 +3772,8 @@ fhclose_write(struct peer *peer, struct host *spool_host,
 	 * the writer which this gfmd recovered at the failover closes the
 	 * file.  do not use `inode' after this, since it may be removed.
 	 */
-	if (e != GFARM_ERR_STALE_FILE_HANDLE)
-		(void)inode_recovered_writer_release(inode, spool_host, peer,
-		    1, diag);
+	(void)inode_recovered_writer_release(inode, spool_host, peer, 1,
+	    diag);
 	if (transaction)
 		db_end(diag);
 

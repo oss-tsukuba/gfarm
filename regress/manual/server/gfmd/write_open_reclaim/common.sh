@@ -69,7 +69,6 @@ inum=
 
 clean_all() {
 	[ -n "$read_only" ] && gfstatus -Mm 'read_only disable'
-	[ -n "$gfsd_pid" ] && $SUDO kill -CONT $gfsd_pid 2>/dev/null
 	[ -n "$writer_pid" ] && kill -KILL $writer_pid 2>/dev/null
 	exec 3>&-
 	rm -f $old $other $fifo $localtmp.tmp $localtmp.expected

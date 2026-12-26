@@ -2831,31 +2831,25 @@ file_table_claim_write_open(const char *diag)
 			continue;
 		e = gfm_client_write_open_claim(gfm_server, fe->ino, fe->gen,
 		    (gfarm_int32_t)getpid());
-		if (e == GFARM_ERR_NO_ERROR) {
+		if (e == GFARM_ERR_NO_ERROR)
 			gflog_info(GFARM_MSG_UNFIXED,
 			    "%s: inode %lld:%lld: claimed as write-opened",
 			    diag, (long long)fe->ino, (long long)fe->gen);
-		} else if (IS_CONNECTION_ERROR(e)) {
-			gflog_notice(GFARM_MSG_UNFIXED,
-			    "%s: inode %lld:%lld: cannot claim: %s",
-			    diag, (long long)fe->ino, (long long)fe->gen,
-			    gfarm_error_string(e));
-			return; /* will be claimed after the next reconnect */
-		} else if (e == GFARM_ERR_NO_SUCH_OBJECT) {
+		else
 			/*
-			 * the normal case: the gfmd did not fail over,
-			 * or the file was opened after the failover
+			 * GFARM_ERR_NO_SUCH_OBJECT is the normal case: the
+			 * gfmd did not fail over, or the file was opened
+			 * after the failover
 			 */
-			gflog_debug(GFARM_MSG_UNFIXED,
+			gflog_message(GFARM_MSG_UNFIXED,
+			    e == GFARM_ERR_NO_SUCH_OBJECT ?
+			    LOG_DEBUG : LOG_NOTICE,
+			    __FILE__, __LINE__, __func__,
 			    "%s: inode %lld:%lld: not claimed: %s",
 			    diag, (long long)fe->ino, (long long)fe->gen,
 			    gfarm_error_string(e));
-		} else {
-			gflog_notice(GFARM_MSG_UNFIXED,
-			    "%s: inode %lld:%lld: not claimed: %s",
-			    diag, (long long)fe->ino, (long long)fe->gen,
-			    gfarm_error_string(e));
-		}
+		if (IS_CONNECTION_ERROR(e))
+			return; /* will be claimed after the next reconnect */
 	}
 }
 
@@ -7703,7 +7697,7 @@ claim_requested(void)
 	}
 	if (net_fd >= file_table_size || gfm_server_is_alive())
 		return;
-	reconnect_gfm_server_for_failover("claim request");
+	reconnect_gfm_server_for_failover("claim signal");
 }
 
 /* failover_notify_recv_fd is readable */
@@ -8831,7 +8825,7 @@ back_channel_server(void)
 		 * claim the files which they are writing, see
 		 * claim_requested().
 		 */
-		if (kill(0, CLAIM_SIGNAL) == -1)
+		if (kill(-master_gfsd_pid, CLAIM_SIGNAL) == -1)
 			gflog_warning_errno(GFARM_MSG_UNFIXED,
 			    "kill(CLAIM_SIGNAL)");
 		for (;;) {
