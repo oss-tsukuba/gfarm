@@ -101,7 +101,7 @@
 #define COMPAT_OLD_GFS_PROTOCOL
 
 #define FAILOVER_SIGNAL	SIGUSR1
-/* GFS_PROTO_WRITE_OPEN_CLAIM_REQUEST, only for type_client */
+/* sent by the back channel process, only for type_client */
 #define CLAIM_SIGNAL	SIGUSR2
 
 #define LOCAL_SOCKDIR_MODE	0755
@@ -6187,31 +6187,6 @@ gfs_async_server_fhremove(struct gfp_xdr *conn, gfp_xdr_xid_t xid, size_t size)
 	    "fhremove", save_errno, ""));
 }
 
-/*
- * the master gfmd has recovered the writers on this host, but some of
- * them are not claimed yet: the processes for the clients may not know
- * the failover of gfmd, if this back channel connected to the master
- * before it sent the notification.  ask them to claim the files, see
- * claim_requested().
- */
-static gfarm_error_t
-gfs_async_server_write_open_claim_request(struct gfp_xdr *conn,
-	gfp_xdr_xid_t xid, size_t size)
-{
-	gfarm_error_t e;
-	static const char diag[] = "write_open_claim_request";
-
-	e = gfs_async_server_get_request(conn, size, diag, "");
-	if (e != GFARM_ERR_NO_ERROR)
-		return (e);
-	gflog_info(GFARM_MSG_UNFIXED,
-	    "back channel: gfmd asks to claim the files being written");
-	if (kill(0, CLAIM_SIGNAL) == -1)
-		gflog_warning_errno(GFARM_MSG_UNFIXED, "kill(CLAIM_SIGNAL)");
-	return (gfs_async_server_put_reply(conn, xid, diag,
-	    GFARM_ERR_NO_ERROR, ""));
-}
-
 /* a * b / 1024 */
 static gfarm_off_t
 multiply_and_divide_by_1024(gfarm_off_t a, gfarm_off_t b)
@@ -7709,8 +7684,9 @@ gfm_server_is_alive(void)
 }
 
 /*
- * the master gfmd asks to claim the files which this process is writing,
- * since it may not have told this process the failover.
+ * the back channel process connected to the master gfmd, which may not
+ * have told this process a failover.  claim the files which this process
+ * is writing.
  * reconnecting makes the client recover from a failover, so this does not
  * reconnect, unless that is needed.
  */
@@ -8848,6 +8824,16 @@ back_channel_server(void)
 			    "back channel supplement", gfarm_error_string(e));
 
 		gflog_debug(GFARM_MSG_1000563, "back channel mode");
+		/*
+		 * the processes for the clients may not know a failover of
+		 * gfmd: gfmd does not send the notification to a host
+		 * whose back channel is already connected.  ask them to
+		 * claim the files which they are writing, see
+		 * claim_requested().
+		 */
+		if (kill(0, CLAIM_SIGNAL) == -1)
+			gflog_warning_errno(GFARM_MSG_UNFIXED,
+			    "kill(CLAIM_SIGNAL)");
 		for (;;) {
 			if (!gfp_xdr_recv_is_ready(bc_conn)) {
 				if (!watch_fds(bc_conn, async))
@@ -8926,10 +8912,6 @@ back_channel_server(void)
 			case GFS_PROTO_STATUS2:
 				e = gfs_async_server_status(
 				    bc_conn, xid, size, 1 /* use flags */);
-				break;
-			case GFS_PROTO_WRITE_OPEN_CLAIM_REQUEST:
-				e = gfs_async_server_write_open_claim_request(
-				    bc_conn, xid, size);
 				break;
 			case GFS_PROTO_REPLICATION_REQUEST:
 				e = gfs_async_server_replication_request(

@@ -32,21 +32,10 @@ read_only.sh	a client keeps a file open for writing on this host without
 		file:
 		the close succeeds, gfmd keeps running, and the file can be
 		written on another host after read_only mode is disabled
-late_close.sh	(takes a long time, 6 minutes or more by default)
-		the same as restart.sh, but the gfsd process for the client
-		is stopped (SIGSTOP) and cannot claim the file.  the new
-		master abandons the writer, the file is updated on another
-		host and is replicated to this host, and then the gfsd
-		process closes the file:
-		the close is refused, the file keeps the update on the other
-		host, and what the first client wrote is in /lost+found
 
 restart.sh takes about 10 seconds, read_only.sh about 40 seconds,
 gfsd_kill.sh and notify_skipped.sh about 50 seconds, reconnect.sh and
 two_fds.sh about 60 seconds.
-late_close.sh waits until gfmd abandons the writer, which takes
-metadb_server_heartbeat_interval * 2 (360 seconds by default) after gfmd
-becomes the master, and gives up after 480 seconds (ABANDON_WAIT_MAX).
 
 Requirements:
 - two or more file system nodes
@@ -56,8 +45,8 @@ Requirements:
 - a command which restarts the master gfmd, or fails it over to a slave
   gfmd, and returns after that
 - no other client should access the file system node during the tests,
-  since gfsd_kill.sh, reconnect.sh, two_fds.sh, notify_skipped.sh and
-  late_close.sh send a signal to the newest gfsd process for a client
+  since gfsd_kill.sh, reconnect.sh, two_fds.sh and notify_skipped.sh
+  send a signal to the newest gfsd process for a client
 
 How to run:
 1. copy example-config.sh to config.sh in this directory, and edit it
@@ -72,5 +61,4 @@ How to run:
 	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/two_fds.sh
 	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/notify_skipped.sh
 	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/read_only.sh
-	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/late_close.sh
    the exit status is 0 if the test passes

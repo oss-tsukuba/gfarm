@@ -291,10 +291,9 @@ Gfarm 2.8.14 以降の gfsd は、新しいマスターに接続し直したと�
 gfsd <info> DIAG: inode I:G: claimed as write-opened
 ```
 
-gfmd は、フェイルオーバーの通知を送る時点（マスターになってから `failover_notify_delay` 秒後）でバックチャネルがすでに接続しているホストには、通知を送りません。そのホストの gfsd のプロセスは、通知を受けないので、gfmd に要求を送るまで接続し直しません。そこで gfmd は、Gfarm 2.8.14 以降の gfsd のバックチャネルが接続したとき、そのホストに知らせのない引き継いだ書き込みがあれば、知らせるよう gfsd に頼みます。gfsd は、書き込みで開いているファイルがあって、gfmd との接続が切れているプロセスだけを接続し直させ、知らせさせます（DIAG は `claim request`）。接続し直すと、そのプロセスのクライアントはフェイルオーバーからの回復の処理を行うので、それが必要なプロセスに限っています。
+gfmd は、フェイルオーバーの通知を送る時点（マスターになってから `failover_notify_delay` 秒後）でバックチャネルがすでに接続しているホストには、通知を送りません。そのホストの gfsd のプロセスは、通知を受けないので、gfmd に要求を送るまで接続し直しません。そこで gfsd は、バックチャネルが gfmd に接続するたびに、書き込みで開いているファイルがあって、gfmd との接続が切れているプロセスだけを接続し直させ、知らせさせます（DIAG は `claim request`）。接続し直すと、そのプロセスのクライアントはフェイルオーバーからの回復の処理を行うので、それが必要なプロセスに限っています。
 
 ```
-gfsd <info> back channel: gfmd asks to claim the files being written
 gfsd <notice> [1003348] claim request: gfmd may be failed over, trying to reconnect
 ```
 
@@ -327,14 +326,14 @@ gfmd <warning> DIAG: inode I:G: the replica on HOST which may be modified is aba
 
 それまでの間、そのファイルの書き込みは記録されたホストに限られます。放棄のあとに gfsd のプロセスがクローズしてきた場合、ファイルがその間に変更されていなければ、複製は有効に戻ります。
 
-放棄のあとにファイルが別のホストで更新されていた場合は、遅れて届いたクローズを拒否します。受け付けると、古い内容に書き足したものが新しい更新を置き換えてしまうためです。書き込んだ内容は反映されず、gfsd が `/lost+found` に登録します。
+放棄のあとにファイルが別のホストで更新され、その世代がこのホストに複製されていた場合、遅れて届いたクローズを gfmd は受け付けますが、gfsd が複製の入れ替わりを検出します。書き込んだ内容は反映されず、gfsd が `/lost+found` に登録します。ファイルの内容は別のホストでの更新のまま残りますが、世代が 1 つ進み、ほかのホストの複製は作り直しになります。
 
 ```
-gfmd <err> inode_file_handle_update: inode I:G modification on HOST is obsolete, the file was updated on another host at generation G1, current generation G2
+gfsd <err> [1004133] inode I:G: new generation G1 -> G2: st_ino old:... differs from new:... - an update conflict is caused by gfmd failover
 gfsd <warning> inode I:G: what was written is not reflected to the file, it is saved as /lost+found/X-HOST
 ```
 
-同じホストの別のプロセスが更新していた場合は拒否しません（同じ複製に書き込んでいるので、内容は失われません）。放棄したことは gfmd のメモリにだけあるので、そのあとに gfmd がもう一度再起動またはフェイルオーバーすると、この確認は行われません。
+別のホストでの更新がこのホストに複製されていなければ、クローズは `[1004023]` で拒否されます。
 
 注意点:
 
@@ -415,10 +414,8 @@ gfsd <warning> inode I:G: what was written is not reflected to the file, it is s
 | gfsd info | `DIAG: inode I:G: claimed as write-opened` | gfsd が、書き込みで開いているファイルを新しいマスターに知らせた（ケース 10） |
 | gfsd notice | `DIAG: inode I:G: cannot claim: ERROR` | 知らせる途中で gfmd との接続が切れた。次に接続し直したときに知らせる。それまでにマスターになってから 360 秒（既定）たつと `the gfsd does not claim them` の理由で解除される |
 | gfsd notice | `DIAG: inode I:G: not claimed: ERROR` | gfmd が知らせを受け付けなかった（メモリ不足など）。引き継いだ書き込みが残っていれば、あとで放棄される |
-| gfsd info | `back channel: gfmd asks to claim the files being written` | バックチャネルが接続したとき、そのホストにまだ知らせのない引き継いだ書き込みがあったので、gfmd が知らせを頼んだ（通知が送られなかった場合を含む。ケース 10） |
 | gfmd err | `inode I:G: cannot record the writing host: ERROR` | 書き込みホストの記録を追加、更新、削除できなかった（メモリ不足、DB のエラーなど）。次のフェイルオーバーで、この書き込みが引き継がれないか、古い記録が引き継がれる（古い記録は `the gfsd does not claim them` などの理由で解除される） |
 | gfmd err [1004023] | `inode I:G modification on HOST is obsolete, the host does not have a replica of the file any more, current generation G2` | gfmd との再接続後に届いた書き込みのクローズを拒否した。そのホストの複製は、すでに無効にされ、ファイルから外されている。その書き込みは反映されず、gfsd が `/lost+found` に登録する |
-| gfmd err | `inode I:G modification on HOST is obsolete, the file was updated on another host at generation G1, current generation G2` | 同上。引き継いだ書き込みを放棄したあと、ファイルが別のホストで更新されていた（ケース 10） |
 | gfsd warning | `inode I:G: what was written is not reflected to the file, it is saved as /lost+found/X-HOST` | 再接続後のクローズが拒否された、または世代の更新で衝突した。書き込んだ内容を `/lost+found` に登録した。内容を確認し、必要なら利用者に渡す |
 | gfmd err [1003624] | `replica_check: I:G:USER: lost all replicas` | 有効な複製が 1 つもない。解決するまで繰り返し出る |
 | gfmd warning [1003485] | `inode I:G on HOST: invalid metadata deleted` | gfsd が「複製の実体がない」と報告し、gfmd が複製の登録を外した |

@@ -436,9 +436,9 @@ failover_notify_thread(void *arg)
 
 	for (i = 0; i < nfsnodes; i++) {
 		/*
-		 * already connected, skip.  the processes of the gfsd are
-		 * asked to claim the files being written instead, see
-		 * gfm_server_switch_back_channel_common()
+		 * already connected, skip.  the back channel process of
+		 * the gfsd asks its processes to claim the files being
+		 * written instead, see back_channel_server() of gfsd
 		 */
 		if (host_is_up(fsnodes[i]))
 			continue;
