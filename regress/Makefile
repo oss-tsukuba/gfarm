@@ -33,6 +33,7 @@ SUBDIRS=	\
 	server/gfmd/db_journal \
 	server/gfmd/truncated_request \
 	manual/lib/libgfarm/gfarm/gfs_pio_failover \
+	manual/server/gfmd/write_open_reclaim/write_twice \
 	manual/server/gfsd/fo_notify_test
 
 production_test: all

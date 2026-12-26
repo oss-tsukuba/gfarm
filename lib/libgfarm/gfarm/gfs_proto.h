@@ -19,7 +19,8 @@
 #define GFS_PROTOCOL_VERSION_V2_4	2
 #define GFS_PROTOCOL_VERSION_V2_6	3
 #define GFS_PROTOCOL_VERSION_V2_7_13	4
-#define GFS_PROTOCOL_VERSION		GFS_PROTOCOL_VERSION_V2_7_13
+#define GFS_PROTOCOL_VERSION_V2_8_14	5
+#define GFS_PROTOCOL_VERSION		GFS_PROTOCOL_VERSION_V2_8_14
 
 enum gfs_proto_command {
 	/* from client */
@@ -82,6 +83,7 @@ enum gfs_proto_command {
 
 	/* from gfmd (i.e. back channel) */
 	GFS_PROTO_STATUS2,			/* since gfarm-2.7.13 */
+	GFS_PROTO_WRITE_OPEN_CLAIM_REQUEST,	/* since gfarm-2.8.14 */
 
 };
 

@@ -581,6 +581,12 @@ protocol_switch(struct peer *peer, int from_client, int skip, int level,
 	case GFM_PROTO_REPLICA_OPEN_STATUS:
 		e = gfm_server_replica_open_status(peer, from_client, skip);
 		break;
+	case GFM_PROTO_WRITE_OPEN_CLAIM:
+		e = gfm_server_write_open_claim(peer, from_client, skip);
+		break;
+	case GFM_PROTO_WRITE_OPEN_RELEASE:
+		e = gfm_server_write_open_release(peer, from_client, skip);
+		break;
 	case GFM_PROTO_REPLICA_GET_CKSUM:
 		e = gfm_server_replica_get_cksum(peer, from_client, skip);
 		break;
@@ -1456,6 +1462,7 @@ transform_to_master(void)
 
 	/* the grace of the hosts which are down starts now */
 	host_transformed_to_master();
+	inode_recovered_writers_activate();
 
 	/* this must be after db_journal_wait_for_apply_thread() */
 	dead_file_copy_init_load();
@@ -2192,6 +2199,7 @@ main(int argc, char **argv)
 
 			inode_check_and_repair();
 		}
+		inode_recovered_writers_activate();
 	}
 	inode_free_orphan();
 	gflog_info(GFARM_MSG_1004204, "end bootstrap");

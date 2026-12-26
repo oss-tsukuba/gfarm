@@ -1,0 +1,76 @@
+Tests of a file which is being written at a restart or a failover of
+the master gfmd (#1422)
+
+restart.sh	a client keeps a file open for writing on this host, and
+		the master gfmd is restarted or failed over:
+		the file cannot be written on another host until the close,
+		the close succeeds, and nothing is moved to /lost+found
+gfsd_kill.sh	the same, and the gfsd process for the client is killed
+		after it claimed the file to the new master:
+		the file can be written on another host, after gfmd waited
+		30 seconds for the gfsd process to claim the file again
+reconnect.sh	the same as restart.sh, and the gfsd process for the client
+		connects to the new master once more after it claimed the
+		file:
+		the file cannot be written on another host until the close,
+		and the close succeeds
+two_fds.sh	the same as reconnect.sh, but the client opens the file
+		twice, i.e. the gfsd process has two writers of the file
+		(write_twice/write_twice, which is built with the regress):
+		both closes succeed, and the file has what both wrote
+notify_skipped.sh
+		the same as gfsd_kill.sh, but gfmd does not send the
+		notification of the failover to this host, since the back
+		channel connects before that: gfmd asks the gfsd to claim
+		the file, and the file can be written on another host 30
+		seconds after the kill.  this needs
+		"failover_notify_delay 5" in gfmd.conf of the gfmd which
+		becomes the master
+read_only.sh	a client keeps a file open for writing on this host without
+		writing it, the master gfmd is restarted or failed over and
+		is set to read_only mode, and then the client closes the
+		file:
+		the close succeeds, gfmd keeps running, and the file can be
+		written on another host after read_only mode is disabled
+late_close.sh	(takes a long time, 6 minutes or more by default)
+		the same as restart.sh, but the gfsd process for the client
+		is stopped (SIGSTOP) and cannot claim the file.  the new
+		master abandons the writer, the file is updated on another
+		host and is replicated to this host, and then the gfsd
+		process closes the file:
+		the close is refused, the file keeps the update on the other
+		host, and what the first client wrote is in /lost+found
+
+restart.sh takes about 10 seconds, read_only.sh about 40 seconds,
+gfsd_kill.sh and notify_skipped.sh about 50 seconds, reconnect.sh and
+two_fds.sh about 60 seconds.
+late_close.sh waits until gfmd abandons the writer, which takes
+metadb_server_heartbeat_interval * 2 (360 seconds by default) after gfmd
+becomes the master, and gives up after 480 seconds (ABANDON_WAIT_MAX).
+
+Requirements:
+- two or more file system nodes
+- run on a file system node, by a user who is a member of the gfarmroot
+  group, and can use sudo to send a signal to a gfsd process on that node
+  (USE_SUDO=false, if the user can do that without sudo)
+- a command which restarts the master gfmd, or fails it over to a slave
+  gfmd, and returns after that
+- no other client should access the file system node during the tests,
+  since gfsd_kill.sh, reconnect.sh, two_fds.sh, notify_skipped.sh and
+  late_close.sh send a signal to the newest gfsd process for a client
+
+How to run:
+1. copy example-config.sh to config.sh in this directory, and edit it
+	GFSD_HOST_NAME		the name of this file system node in gfhost
+	GFMD_RESTART_COMMAND	the command to restart or to fail over
+				the master gfmd
+	USE_SUDO		true or false
+2. change the directory to regress of the build directory, and
+	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/restart.sh
+	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/gfsd_kill.sh
+	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/reconnect.sh
+	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/two_fds.sh
+	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/notify_skipped.sh
+	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/read_only.sh
+	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/late_close.sh
+   the exit status is 0 if the test passes

@@ -58,8 +58,9 @@ enum gfsd_type {
 	type_write_verify_controller, type_write_verify,
 };
 
-void fd_event_notified(int, int, const char *, const char *);
+int fd_event_notified(int, int, const char *, const char *);
 void fd_event_notify(int);
+void fd_event_notify_value(int, char);
 gfarm_error_t connect_gfm_server(const char *);
 void free_gfm_server(void);
 void gfm_server_reconnected(void);
