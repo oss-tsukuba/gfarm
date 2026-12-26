@@ -3264,10 +3264,15 @@ inode_recovered_writers_release_n(struct inode *inode, struct host *host,
 	} else if (how == RECOVERED_WRITERS_UNMODIFIED &&
 	    !inode_new_generation_is_pending(inode)) {
 		/*
-		 * no generation update follows.  a replication which was
-		 * postponed at the close of another writer is left to
-		 * replica_check.
+		 * no generation update follows.  start replica_check for
+		 * the replication which was postponed at the close of
+		 * another writer, see inode_check_pending_replication().
 		 */
+		if (ia->u.f.spool_writers == 0 &&
+		    ia->u.f.replication_pending) {
+			ia->u.f.replication_pending = 0;
+			replica_check_start_rep_request_failed();
+		}
 		ia->u.f.recovered_desired_number = 0;
 	}
 	if (ia->u.f.writers == 0) {
