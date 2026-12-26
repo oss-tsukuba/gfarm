@@ -114,7 +114,6 @@ struct host {
 	struct callout *status_callout;
 	gfarm_time_t last_report;
 	gfarm_time_t disconnect_time;
-	gfarm_uint64_t disconnect_count; /* in-memory only */
 };
 
 static struct gfarm_hash_table *host_hashtab = NULL;
@@ -876,22 +875,6 @@ host_is_up_with_grace(struct host *h, gfarm_time_t grace)
 }
 
 /*
- * how many times the host was disconnected from this gfmd.
- * a caller which remembers this knows a disconnection after that.
- */
-gfarm_uint64_t
-host_get_disconnect_count(struct host *h)
-{
-	static const char diag[] = "host_get_disconnect_count";
-	gfarm_uint64_t n;
-
-	abstract_host_mutex_lock(&h->ah, diag);
-	n = h->disconnect_count;
-	abstract_host_mutex_unlock(&h->ah, diag);
-	return (n);
-}
-
-/*
  * this gfmd becomes the master.
  *
  * a slave gfmd does not know when the hosts were disconnected from
@@ -1495,7 +1478,6 @@ host_disable(struct abstract_host *ah)
 
 	h->report_flags = 0;
 	h->disconnect_time = time(NULL);
-	h->disconnect_count++;
 	h->disk_used_change_in_byte = 0;
 	/*
 	 * do not clear h->network here.  it's protected by giant_lock,
@@ -1607,7 +1589,6 @@ host_new(struct gfarm_host_info *hi, struct callout *callout)
 	h->status_callout = callout;
 	h->last_report = 0;
 	h->disconnect_time = time(NULL);
-	h->disconnect_count = 0;
 	h->removed_host_next = NULL;
 	return (h);
 }

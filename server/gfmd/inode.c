@@ -3088,18 +3088,13 @@ inode_writing_record_fix_pending(void)
  * the writers themselves are in struct inode_activity.
  */
 struct inode_recovered_writers {
-	int unreleasable_logged;
 	/*
-	 * the claims whose peers were disconnected, and when the last one
-	 * was, see inode_recovered_writers_peer_free()
+	 * the writers which are not claimed until this are abandoned,
+	 * see inode_recovered_writers_watcher()
 	 */
-	int orphan_claims;
-	time_t orphan_time;
-	/* host_get_disconnect_count() of the host at the recovery */
-	gfarm_uint64_t host_disconnect_count;
+	time_t deadline;
 };
 static struct gfarm_hash_table *recovered_writers_set = NULL;
-static time_t recovered_writers_activated;
 static int recovered_writers_watching = 0;
 static int recovered_records_invalid = 0;
 
@@ -3162,10 +3157,7 @@ inode_recovered_writers_activate_one(struct inode *inode, int *countp)
 		return;
 	}
 	r = gfarm_hash_entry_data(entry);
-	r->unreleasable_logged = 0;
-	r->orphan_claims = 0;
-	r->orphan_time = 0;
-	r->host_disconnect_count = host_get_disconnect_count(host);
+	r->deadline = time(NULL) + gfarm_metadb_heartbeat_interval * 2;
 	ia->u.f.recovered_host = host;
 	ia->u.f.recovered_writers = n;
 	ia->u.f.recovered_claimed = 0;
@@ -3424,7 +3416,6 @@ inode_recovered_writer_claim(struct inode *inode, struct host *host,
 {
 	gfarm_error_t e;
 	struct inode_activity *ia = inode->u.c.activity;
-	struct inode_recovered_writers *r;
 	struct peer *old_peer;
 
 	if (!inode_is_file(inode) || ia == NULL ||
@@ -3445,10 +3436,6 @@ inode_recovered_writer_claim(struct inode *inode, struct host *host,
 	if (e != GFARM_ERR_NO_ERROR)
 		return (e);
 	++ia->u.f.recovered_claimed;
-	/* the gfsd process which was disconnected may be connected again */
-	if ((r = inode_recovered_writers_lookup(inode->i_number)) != NULL &&
-	    r->orphan_claims > 0)
-		--r->orphan_claims;
 	return (GFARM_ERR_NO_ERROR);
 }
 
@@ -3545,8 +3532,7 @@ inode_recovered_writers_peer_free(struct peer *peer)
 		if (n > ia->u.f.recovered_claimed)
 			n = ia->u.f.recovered_claimed;
 		ia->u.f.recovered_claimed -= n;
-		r->orphan_claims += n;
-		r->orphan_time = time(NULL);
+		r->deadline = time(NULL) + RECOVERED_WRITERS_RECLAIM_WAIT;
 		found = 1;
 		gflog_info(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
 		    "gfsd on %s was disconnected without closing the file "
@@ -3562,20 +3548,15 @@ inode_recovered_writers_peer_free(struct peer *peer)
 
 /*
  * the recovered writers which are not claimed are not bound to a connection
- * from the gfsd, unlike the writers of the file_openings.  watch the hosts
- * instead:
- * - if the host is disconnected, or is not connected for a while after
- *   this gfmd became the master, the recovered writers on the host are gone,
- *   or will close the files by GFM_PROTO_FHCLOSE_WRITE after the host is
- *   connected again.
- * - if the gfsd supports GFM_PROTO_WRITE_OPEN_CLAIM and the writers are
- *   not claimed for a while, the gfsd processes exited without closing
- *   the file, or the record was stale.
+ * from the gfsd, unlike the writers of the file_openings.
+ * if they are not claimed until the deadline of the file, i.e. for a while
+ * after this gfmd became the master or after the gfsd process which claimed
+ * them was disconnected, the gfsd processes are gone (or the host is down,
+ * the gfsd is Gfarm 2.8.13 or older, or the record was stale).
  * release them as the writers of the file_openings are aborted,
  * see inode_replica_abandon_modified() and
- * inode_replica_unabandon_modified().
- *
- * a disconnection is known by host_get_disconnect_count().
+ * inode_replica_unabandon_modified().  a gfsd process which is still
+ * alive closes the file by GFM_PROTO_FHCLOSE_WRITE after that.
  */
 #define RECOVERED_WRITERS_WATCH_INTERVAL	10 /* seconds */
 
@@ -3598,8 +3579,8 @@ inode_recovered_writers_watcher(void *arg)
 	struct host *host;
 	gfarm_ino_t *inums;
 	size_t i, n;
-	int done, expired, disconnected, unclaimed, abandon, transaction;
-	const char *reason;
+	int done, unclaimed, transaction;
+	time_t now;
 	static const char diag[] = "inode_recovered_writers_watcher";
 
 	for (;;) {
@@ -3619,8 +3600,7 @@ inode_recovered_writers_watcher(void *arg)
 				db_end(diag);
 			}
 		}
-		expired = time(NULL) - recovered_writers_activated >=
-		    gfarm_metadb_heartbeat_interval * 2;
+		now = time(NULL);
 		done = 1;
 		/* the members are removed by the release below */
 		inums = inum_set_to_array(recovered_writers_set, &n);
@@ -3638,80 +3618,21 @@ inode_recovered_writers_watcher(void *arg)
 			}
 			unclaimed = ia->u.f.recovered_writers -
 			    ia->u.f.recovered_claimed;
-			/* e.g. closed by GFM_PROTO_FHCLOSE_WRITE */
-			if (r->orphan_claims > unclaimed)
-				r->orphan_claims = unclaimed > 0 ?
-				    unclaimed : 0;
 			if (unclaimed <= 0)
 				continue; /* see recovered_claim_set */
-			/*
-			 * see inode_recovered_writers_peer_free().  wait also
-			 * after a disconnection of the host, since the gfsd
-			 * process may still claim them again.
-			 */
-			if (r->orphan_claims > 0 &&
-			    time(NULL) - r->orphan_time <
-			    RECOVERED_WRITERS_RECLAIM_WAIT) {
+			if (now < r->deadline) {
 				done = 0;
-				continue;
-			}
-			abandon = unclaimed;
-			disconnected = host_get_disconnect_count(host) !=
-			    r->host_disconnect_count;
-			/*
-			 * the orphans first, since `disconnected' remains
-			 * true after a disconnection, even if the other
-			 * writers are claimed again after that
-			 */
-			if (r->orphan_claims > 0) {
-				reason = "the gfsd process was disconnected "
-				    "without closing the file";
-				abandon = r->orphan_claims;
-				if (abandon < unclaimed)
-					done = 0; /* the others are next */
-			} else if (disconnected)
-				reason = "the host is disconnected";
-			else if (!expired)
-				reason = NULL;
-			else if (!host_is_up(host))
-				reason = "the host is not connected";
-			else if (host_supports_write_open_claim(host))
-				reason = "the gfsd does not claim them";
-			else
-				reason = NULL;
-			if (reason == NULL) {
-				done = 0;
-				if (expired && !r->unreleasable_logged) {
-					/*
-					 * the gfsd does not support the
-					 * claim, and does not tell a close
-					 * without a write.
-					 */
-					r->unreleasable_logged = 1;
-					gflog_warning(GFARM_MSG_UNFIXED,
-					    "inode %lld:%lld: "
-					    "%d recovered writer(s) on %s "
-					    "remain, they are not released "
-					    "if the file was closed without "
-					    "a write, since the gfsd is "
-					    "Gfarm 2.8.13 or older. "
-					    "restart the gfsd to release "
-					    "them, if the file is not "
-					    "being written",
-					    (long long)inode->i_number,
-					    (long long)inode->i_gen,
-					    unclaimed, host_name(host));
-				}
 				continue;
 			}
 			inode_recovered_writers_log_abandoned(inode, host,
-			    abandon, reason);
-			r->orphan_claims = 0; /* `r' may be freed below */
+			    unclaimed, host_is_up(host) ?
+			    "the gfsd does not claim them" :
+			    "the host is not connected");
 			/* db_begin() is not allowed in read_only mode */
 			transaction = !gfarm_read_only_mode() &&
 			    db_begin(diag) == GFARM_ERR_NO_ERROR;
 			(void)inode_recovered_writers_release_n(inode, host,
-			    abandon, RECOVERED_WRITERS_ABANDONED, diag);
+			    unclaimed, RECOVERED_WRITERS_ABANDONED, diag);
 			if (transaction)
 				db_end(diag);
 		}
@@ -3803,11 +3724,9 @@ inode_recovered_writers_activate(void)
 			inum_set_remove(writing_record_set, inums[i]);
 	}
 	free(inums);
-	if (count > 0) {
+	if (count > 0)
 		gflog_notice(GFARM_MSG_UNFIXED,
 		    "the writers of %d file(s) are recovered", count);
-		recovered_writers_activated = time(NULL);
-	}
 	if (count > 0 || recovered_records_invalid)
 		inode_recovered_writers_watch_start();
 }
