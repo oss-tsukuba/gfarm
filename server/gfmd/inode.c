@@ -3628,6 +3628,42 @@ inode_recovered_writers_watcher(void *arg)
 }
 
 /*
+ * the gfsd on `host' reported that it does not have the replica, i.e. no
+ * process of it is writing the file: release the recovered writers which
+ * are not claimed.  e.g. gfmd failed over after it handled an open which
+ * creates the replica, and the gfsd did not receive the reply.  otherwise
+ * the file cannot be opened on the host until the deadline.
+ *
+ * PREREQUISITE: giant_lock
+ * LOCKS: the locks of inode_recovered_writers_release_n()
+ * SLEEPS: yes (dbq.mutex)
+ */
+void
+inode_recovered_writers_replica_lost(struct inode *inode, struct host *host,
+	const char *diag)
+{
+	struct inode_activity *ia = inode->u.c.activity;
+	int unclaimed, transaction;
+
+	if (!inode_is_file(inode) || ia == NULL ||
+	    ia->u.f.recovered_host != host || gfarm_read_only_mode())
+		return;
+	unclaimed = ia->u.f.recovered_writers - ia->u.f.recovered_claimed;
+	if (unclaimed <= 0)
+		return;
+	gflog_notice(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
+	    "%d recovered writer(s) on %s are released, since the gfsd "
+	    "reports that it does not have the replica",
+	    (long long)inode->i_number, (long long)inode->i_gen,
+	    unclaimed, host_name(host));
+	transaction = db_begin(diag) == GFARM_ERR_NO_ERROR;
+	(void)inode_recovered_writers_release_n(inode, host, unclaimed, 0,
+	    diag);
+	if (transaction)
+		db_end(diag);
+}
+
+/*
  * the host is removed: the recovered writers on the host are gone,
  * even if they are claimed, since the file cannot be written on the host
  * any more.

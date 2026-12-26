@@ -5455,7 +5455,8 @@ gfm_server_replica_lost(struct peer *peer, int from_client, int skip)
 	} else if (!inode_is_file(inode)) {
 		gflog_debug(GFARM_MSG_1005960, "%s: not a file", diag);
 		e = GFARM_ERR_OPERATION_NOT_SUPPORTED;
-	} else if (inode_is_opened_on(inode, spool_host)) {
+	} else if (inode_recovered_writers_replica_lost(inode, spool_host,
+	    diag), inode_is_opened_on(inode, spool_host)) {
 		/*
 		 * http://sourceforge.net/apps/trac/gfarm/ticket/455
 		 * http://sourceforge.net/apps/trac/gfarm/ticket/666
