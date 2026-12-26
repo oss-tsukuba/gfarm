@@ -327,7 +327,8 @@ gfmd <warning> DIAG: inode I:G: the replica on HOST which may be modified is aba
 放棄のあとにファイルが別のホストで更新され、その世代がこのホストに複製されていた場合、遅れて届いたクローズを gfmd は受け付けますが、gfsd が複製の入れ替わりを検出します。書き込んだ内容は反映されず、gfsd が `/lost+found` に登録します。ファイルの内容は別のホストでの更新のまま残りますが、世代が 1 つ進み、ほかのホストの複製は作り直しになります。
 
 ```
-gfsd <err> [1004133] inode I:G: new generation G1 -> G2: st_ino old:... differs from new:... - an update conflict is caused by gfmd failover
+gfmd <warning> [1003702] GFM_PROTO_GENERATION_UPDATED_BY_COOKIE_V2_8: inode I:G2 on host HOST, cookie N: new generation rename: conflict detected
+gfsd <err> [1004133] inode I:G: new generation G1 -> G2: st_ino old:... differs from new:... - an update conflict, the file was updated while the connection to gfmd was lost
 gfsd <warning> inode I:G: what was written is not reflected to the file, it is saved as /lost+found/X-HOST
 ```
 
