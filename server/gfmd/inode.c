@@ -3600,7 +3600,7 @@ inode_recovered_writers_watcher(void *arg)
 				    "on %s are released, since the gfsd is "
 				    "Gfarm 2.8.13 or older and does not "
 				    "claim them. the replica on the host is "
-				    "valid again, if the gfsd closes the file",
+				    "not used until the gfsd closes the file",
 				    (long long)inode->i_number,
 				    (long long)inode->i_gen,
 				    unclaimed, host_name(host));
@@ -3634,11 +3634,14 @@ inode_recovered_writers_watcher(void *arg)
  * creates the replica, and the gfsd did not receive the reply.  otherwise
  * the file cannot be opened on the host until the deadline.
  *
+ * returns TRUE, if they are released.  do not use `inode' then, since it
+ * is removed if the file has no link.
+ *
  * PREREQUISITE: giant_lock
  * LOCKS: the locks of inode_recovered_writers_release_n()
  * SLEEPS: yes (dbq.mutex)
  */
-void
+int
 inode_recovered_writers_replica_lost(struct inode *inode, struct host *host,
 	const char *diag)
 {
@@ -3647,10 +3650,10 @@ inode_recovered_writers_replica_lost(struct inode *inode, struct host *host,
 
 	if (!inode_is_file(inode) || ia == NULL ||
 	    ia->u.f.recovered_host != host || gfarm_read_only_mode())
-		return;
+		return (0);
 	unclaimed = ia->u.f.recovered_writers - ia->u.f.recovered_claimed;
 	if (unclaimed <= 0)
-		return;
+		return (0);
 	gflog_notice(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
 	    "%d recovered writer(s) on %s are released, since the gfsd "
 	    "reports that it does not have the replica",
@@ -3661,6 +3664,7 @@ inode_recovered_writers_replica_lost(struct inode *inode, struct host *host,
 	    diag);
 	if (transaction)
 		db_end(diag);
+	return (1);
 }
 
 /*

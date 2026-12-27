@@ -188,7 +188,7 @@ gfarm_error_t inode_recovered_writer_claim(struct inode *, struct host *,
 int inode_recovered_writer_release(struct inode *, struct host *,
 	struct peer *, int, const char *);
 void inode_recovered_writers_peer_free(struct peer *);
-void inode_recovered_writers_replica_lost(struct inode *, struct host *,
+int inode_recovered_writers_replica_lost(struct inode *, struct host *,
 	const char *);
 void inode_recovered_writers_host_removed(struct host *);
 void inode_del_ref_spool_writers(struct inode *);

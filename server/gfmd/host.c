@@ -551,10 +551,13 @@ host_remove_internal(const char *hostname, int update_deadfilecopy)
 	h->removed_host_next = removed_host_list;
 	removed_host_list = h;
 
+	/*
+	 * this may add the host to the generation uncertain hosts, and
+	 * may make dead file copies on the host
+	 */
+	inode_recovered_writers_host_removed(h);
 	if (update_deadfilecopy)
 		dead_file_copy_host_removed(h);
-	/* this may add the host to the generation uncertain hosts */
-	inode_recovered_writers_host_removed(h);
 	inode_generation_uncertain_host_removed(h);
 
 	return (GFARM_ERR_NO_ERROR);

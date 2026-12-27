@@ -4,8 +4,7 @@
 # the master gfmd is restarted or failed over, and is set to read_only
 # mode before the client closes the file:
 # - the close succeeds, and gfmd keeps running in read_only mode
-#   (an earlier version of the change aborted gfmd at
-#   GFM_PROTO_WRITE_OPEN_RELEASE in read_only mode)
+#   (gfmd must not start a transaction in read_only mode)
 # - the file can be written on another host after read_only mode is
 #   disabled
 #

@@ -4,8 +4,8 @@
 # i.e. one gfsd process has two writers of the file, the master gfmd is
 # restarted or failed over, and the gfsd process connects to the new
 # master once more after it claimed the file:
-# - the gfsd process claims the file for each descriptor, and the claims
-#   are moved to the new connection
+# - the gfsd process claims the file for each descriptor again by the
+#   new connection
 # - the file cannot be written on another host until the closes
 # - both closes succeed, and the file has what both descriptors wrote
 # - nothing is moved to /lost+found

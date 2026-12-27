@@ -21,6 +21,17 @@ Update note
   channel".
   Update all gfmd before gfsd.  gfsd of Gfarm 2.8.13 or older can be
   used with gfmd of this version [#1422]
+* gfmd - after a failover or a restart of gfmd, a file which was
+  being written cannot be written on another host until it is closed.
+  If the gfsd process which was writing it is gone, this ends 600
+  seconds after gfmd became the master, or 30 to 40 seconds after the
+  process is disconnected if it had told gfmd that it is writing.
+  gfsd of Gfarm 2.8.13 or older does not tell it: a file which it is
+  writing can be written on another host 600 seconds after gfmd
+  became the master, as before this version.
+  If gfmd of Gfarm 2.8.13 or older becomes the master, the internal
+  extended attribute gfarm.writing_host of such files is listed by
+  gfxattr -l until gfmd of this version becomes the master [#1422]
 * gfmd - opening an existing file for writing costs one more
   transaction of the metadata, since the host which writes the file
   is recorded, and an open of an existing file for both reading and
