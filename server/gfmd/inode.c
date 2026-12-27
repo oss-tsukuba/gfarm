@@ -4451,7 +4451,8 @@ inode_replica_unabandon_modified(struct inode *inode, struct host *spool_host,
 	struct file_copy *copy =
 	    inode_replica_abandoned_modified(inode, spool_host);
 
-	if (copy == NULL)
+	/* see inode_add_replica() about a removed host */
+	if (copy == NULL || !host_is_valid(spool_host))
 		return;
 	inode_replica_revalidate(inode, copy, inode_get_tdirset(inode), diag);
 	dead_file_copy_release_held(inode->i_number, inode->i_gen,
@@ -9490,9 +9491,23 @@ inode_dead_file_copy_added(gfarm_ino_t inum, gfarm_int64_t igen,
 gfarm_error_t
 inode_add_replica(struct inode *inode, struct host *spool_host, int valid)
 {
-	gfarm_error_t e = inode_add_replica_internal(
-		inode, spool_host, valid ? FILE_COPY_VALID : 0, 1, 0);
+	gfarm_error_t e;
 
+	/*
+	 * a gfsd process of a removed host may be still connected.
+	 * a slave gfmd aborts at FILECOPY_ADD of a host which it does not
+	 * know.
+	 */
+	if (!host_is_valid(spool_host)) {
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "inode %lld:%lld: a replica on %s is not added, "
+		    "since the host is removed",
+		    (long long)inode->i_number, (long long)inode->i_gen,
+		    host_name(spool_host));
+		return (GFARM_ERR_UNKNOWN_HOST);
+	}
+	e = inode_add_replica_internal(
+		inode, spool_host, valid ? FILE_COPY_VALID : 0, 1, 0);
 	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1001769,
 			"inode_add_replica_internal() failed: %s",
