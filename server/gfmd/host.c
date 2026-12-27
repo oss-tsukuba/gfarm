@@ -709,8 +709,9 @@ host_supports_status2_protocols(struct host *h)
 		>= GFS_PROTOCOL_VERSION_V2_7_13);
 }
 
-/* the gfsd sends GFM_PROTO_WRITE_OPEN_CLAIM after a failover of gfmd */
 /*
+ * the gfsd sends GFM_PROTO_WRITE_OPEN_CLAIM after a failover of gfmd
+ *
  * PREREQUISITE: nothing
  * LOCKS: abstract_host::mutex
  * SLEEPS: no

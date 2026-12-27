@@ -19,7 +19,6 @@ fi
 [ X"`get_stat Gen`" = X"$gen" ] || fail "the generation is changed"
 
 close_writer || fail "the close failed (gfs_pio_test: $writer_status)"
-gfsd_pid=
 [ X"`get_stat Gen`" != X"$gen" ] || fail "the generation is not updated"
 same_content_on $GFSD_HOST_NAME $new ||
 	fail "the file does not have what was written"

@@ -19,7 +19,7 @@ Update note
   changed.  gfmd of Gfarm 2.8.13 or older logs "unsupported protocol
   version 5", and gfsd exits with "cannot switch to async back
   channel".
-  Update all gfmd before gfsd.  gfsd of Gfarm 2.8.13 or older can be
+  Update all gfmd including the slaves before gfsd.  gfsd of Gfarm 2.8.13 or older can be
   used with gfmd of this version [#1422]
 * gfmd - after a failover or a restart of gfmd, a file which was
   being written cannot be written on another host until it is closed.
@@ -28,7 +28,8 @@ Update note
   process is disconnected if it had told gfmd that it is writing.
   gfsd of Gfarm 2.8.13 or older does not tell it: a file which it is
   writing can be written on another host 600 seconds after gfmd
-  became the master, as before this version.
+  became the master, even if it is still being written, and the
+  conflict is handled as in the earlier versions.
   If gfmd of Gfarm 2.8.13 or older becomes the master, the internal
   extended attribute gfarm.writing_host of such files is listed by
   gfxattr -l until gfmd of this version becomes the master [#1422]
@@ -81,8 +82,8 @@ Bug fix
   removed the replica.  The host is recorded in the metadata now, and
   the gfmd which becomes the master takes over the writers.  gfsd
   tells the new master which files it is still writing, so that the
-  writers are released if the gfsd process exits without closing them.
-  If a writer is given up and the file is updated on another host,
+  writers are abandoned if the gfsd process exits without closing them.
+  If a writer is abandoned and the file is updated on another host,
   what the writer wrote is saved in /lost+found at its late close, and
   the file keeps the update
   [#1422]

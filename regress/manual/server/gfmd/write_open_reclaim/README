@@ -53,7 +53,9 @@ How to run:
 1. copy example-config.sh to config.sh in this directory, and edit it
 	GFSD_HOST_NAME		the name of this file system node in gfhost
 	GFMD_RESTART_COMMAND	the command to restart or to fail over
-				the master gfmd
+				the master gfmd.  restart.sh, reconnect.sh
+				and two_fds.sh pass in vain, if this does
+				not restart it.
 	USE_SUDO		true or false
 2. change the directory to regress of the build directory, and
 	$ sh $srcdir/regress/manual/server/gfmd/write_open_reclaim/restart.sh

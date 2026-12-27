@@ -20,7 +20,6 @@ if write_on_other; then
 fi
 
 $SUDO kill -KILL $gfsd_pid || fail "cannot kill the gfsd process"
-gfsd_pid=
 # gfmd waits for another claim
 if write_on_other; then
 	fail "the file can be written on $OTHER_HOST right after the kill"

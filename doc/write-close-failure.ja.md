@@ -300,7 +300,7 @@ gfsd <notice> [1003348] claim signal: gfmd may be failed over, trying to reconne
 知らせた gfsd のプロセスの接続が切れると、gfmd は 30 秒待ちます。フェイルオーバーの直後は、生きている gfsd のプロセスが接続し直すことがあるためです（接続エラーで接続し直したあとに、フェイルオーバーの通知でもう一度接続し直す場合）。そのプロセスがもう一度知らせてくれば、書き込みはそのまま続きます。gfsd は知らせにプロセス ID を付けるので、古い接続の後始末より先に新しい接続の知らせが届いた場合も、同じプロセスのものとして引き継がれます。知らせてこなければ、プロセスがクローズせずに終了したものとして、ケース 5 と同じ処理（放棄、または複製が 1 つなら問い合わせ）になります。期限はファイルごとに 1 つです。同じファイルを同じホストの別のプロセスも書き込んでいて、一度も知らせていないものがある場合は、30 秒ではなく、マスターになってから 600 秒の期限まで待ちます（ログの秒数は、その期限までの秒数です）。
 
 ```
-gfmd <info> inode I:G: gfsd on HOST was disconnected without closing the file which it claimed, the writers of the file which are not claimed in 30 seconds will be abandoned
+gfmd <info> inode I:G: gfsd on HOST was disconnected without closing the file which it claimed, the writers of the file which are not claimed within 30 seconds will be abandoned
 gfmd <notice> inode I:G: N recovered writer(s) on HOST are abandoned, since the gfsd does not claim them
 ```
 
@@ -408,15 +408,18 @@ gfsd <warning> inode I:G: what was written is not reflected to the file, it is s
 | gfmd warning [1004354] | `gfsd on USER@HOST was disconnected without closing write-opened file ... might be modified, run gfspooldigest` | gfsd のプロセスの接続がクローズせずに切れた（プロセスの終了、または接続断）が、複製を無効にできず、gfsd にも問い合わせない（別の書き込みがある、など） |
 | gfmd notice | `the writers of N file(s) are recovered` | マスターになった gfmd が、書き込み中の状態を引き継いだ（ケース 10） |
 | gfmd notice | `inode I:G: N recovered writer(s) on HOST are abandoned, since REASON` | 引き継いだ書き込みを、クローズされないまま放棄した（ケース 10） |
-| gfmd info | `inode I:G: gfsd on HOST was disconnected without closing the file which it claimed, the writers of the file which are not claimed in T seconds will be abandoned` | 書き込みを知らせた gfsd のプロセスの接続が切れた。接続し直して知らせてくれば続く。知らせてこなければ、T 秒（通常 30 秒）から 10 秒以内に上の `are abandoned` が出る |
+| gfmd info | `inode I:G: gfsd on HOST was disconnected without closing the file which it claimed, the writers of the file which are not claimed within T seconds will be abandoned` | 書き込みを知らせた gfsd のプロセスの接続が切れた。接続し直して知らせてくれば続く。知らせてこなければ、T 秒（通常 30 秒）から 10 秒以内に上の `are abandoned` が出る |
 | gfmd info | `inode I:G: N recovered writer(s) on HOST are released, since the gfsd is Gfarm 2.8.13 or older and does not claim them. the replica on the host is not used until the gfsd closes the file` | 2.8.13 以前の gfsd のホストの引き継いだ書き込みを、期限で解除した。ほかに複製があれば、そのホストの複製は無効になり、gfsd がクローズすれば有効に戻る。対応は不要 |
 | gfmd notice | `inode I:G: N recovered writer(s) on HOST are released, since the gfsd reports that it does not have the replica` | 書き込みホストの gfsd が、複製がないと知らせてきたので、知らせのない引き継いだ書き込みを解除した。gfmd がファイルを開く要求を処理したあと、応答が gfsd に届く前にフェイルオーバーした場合に起こる（gfsd はファイルを作っていない）。read_only モードの間は解除しない。続けて `replica lost, replica metadata removed` が出て、クライアントは開き直す。対応は不要 |
 | gfmd notice | `inode I:G: a replica on HOST is not added, since the host is removed` | `gfhost -d` で削除したホストの gfsd のプロセスがまだ接続していて、複製を登録しようとした（クローズなど）ので断った。スレーブの gfmd は、知らないホストの複製の追加を適用できずに異常終了するため。対応は不要 |
 | gfmd notice | `inode I:G on HOST: not registered to /lost+found, since the host is removed` | 同じく、削除したホストの gfsd のプロセスが、書いた内容を `/lost+found` に登録しようとしたので断った。内容はそのホストのスプールに残る。ホストを登録し直して gfsd を起動すれば、起動時の確認で `/lost+found` に登録される |
 | gfmd notice | `inode I:G: the record of the writing host is stale or invalid, ignored` | 記録が古い（記録のあとにファイルが更新された、ホストや複製がない）ので引き継がなかった。記録はあとで削除される（ケース 10） |
-| gfsd info | `DIAG: inode I:G: claimed as write-opened` | gfsd が、書き込みで開いているファイルを新しいマスターに知らせた（ケース 10） |
+| gfsd info | `DIAG: inode I:G: claimed as write-opened` | gfsd が、書き込みで開いているファイルを新しいマスターに知らせた（ケース 10）。DIAG は知らせたきっかけで、`failover signal`（フェイルオーバーの通知）、`claim signal`（バックチャネルの接続）、`gfmd connection` など（gfmd との接続エラー）がある |
 | gfsd notice | `DIAG: inode I:G: not claimed: ERROR` | 知らせる途中で gfmd との接続が切れた（次に接続し直したときに知らせる）、または gfmd が知らせを受け付けなかった（メモリ不足など）。マスターになってから 600 秒たっても知らせがなければ、`the gfsd does not claim them` の理由で放棄される。gfmd がフェイルオーバーしていない、またはフェイルオーバーのあとに開いたファイルの場合（`no such object`）は debug で出る |
-| gfmd err | `no memory to ...`（`remember the file which is being written`、`handle N files which are being written`、`recover the writers on HOST`）、`create_detached_thread(recovered_writers_watcher): ERROR` | メモリ不足などで、書き込みを引き継げない、または期限での解除ができない |
+| gfmd err | `no memory to ...`（`remember the file which is being written`、`handle N files which are being written`、`recover the writers on HOST`）、`create_detached_thread(recovered_writers_watcher): ERROR` | メモリ不足などで、書き込みを引き継げない、または期限での放棄ができない。監視スレッドを起動できなかった場合（`create_detached_thread`）は、引き継いだ書き込みが期限を過ぎても放棄されず、クローズされるまで記録のホストでしか書けない。解消しなければ gfmd を再起動する |
+| gfsd warning | `kill(CLAIM_SIGNAL): ERROR` | バックチャネルが接続したあと、同じホストの gfsd のプロセスに知らせを促せなかった。フェイルオーバーの通知か gfmd への次の要求で知らせるので、通常は対応不要。どちらもなければ、600 秒後に `the gfsd does not claim them` の理由で放棄される |
+| gfsd（接続エラーは notice、ほかは err） | `DIAG: write open release: ERROR` | 引き継がれた書き込みを、書かずにクローズしたことを gfmd に知らせられなかった。接続し直して 1 回やり直す。それでも失敗した場合は、マスターになってから 600 秒後に放棄される |
+| gfsd（同上）[1003509] [1003510] | `inode I generation G: error occurred during close operation for writing after reconnecting to gfmd: ERROR` | gfmd に接続し直したあとの、書き込んだファイルのクローズが失敗した（文言を変更。番号は同じ） |
 | gfmd err | `inode I:G: cannot record the writing host: ERROR` | 書き込みホストの記録を追加、更新、削除できなかった（メモリ不足、DB のエラーなど）。次のフェイルオーバーで、この書き込みが引き継がれないか、古い記録が引き継がれる（古い記録は `the gfsd does not claim them` などの理由で放棄される） |
 | gfmd err [1004023] | `inode I:G modification on HOST is obsolete, the host does not have a replica of the file any more, current generation G2` | gfmd との再接続後に届いた書き込みのクローズを拒否した。そのホストの複製は、すでに無効にされ、ファイルから外されている。その書き込みは反映されず、gfsd が `/lost+found` に登録する |
 | gfsd warning | `inode I:G: what was written is not reflected to the file, it is saved as /lost+found/X-HOST` | 再接続後のクローズが拒否された、または世代の更新で衝突した。書き込んだ内容を `/lost+found` に登録した。内容を確認し、必要なら利用者に渡す |

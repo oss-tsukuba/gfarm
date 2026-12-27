@@ -5878,7 +5878,7 @@ gfm_server_replica_create_file_in_lost_found(struct peer *peer,
 /*
  * GFM_PROTO_WRITE_OPEN_CLAIM (release == 0):
  * a gfsd process reconnected to this gfmd after a failover, and
- * it is still opening the file for writing.
+ * it still has the file open for writing.
  * the generation is that at the open, the file may have been changed
  * by another descriptor on the same host since then.
  * the process ID of the gfsd process is also sent,

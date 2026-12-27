@@ -51,7 +51,7 @@ else
 	echo >&2 "$GFSD_HOST_NAME: not available"
 	exit $exit_unsupported
 fi
-OTHER_HOST=`gfsched -w | grep -v "^$GFSD_HOST_NAME\$" | head -1`
+OTHER_HOST=`gfsched -w | grep -v "^$GFSD_HOST_NAME\$" | head -n 1`
 if [ -z "$OTHER_HOST" ]; then
 	echo >&2 "need two or more file system nodes"
 	exit $exit_unsupported
@@ -154,7 +154,7 @@ restart_gfmd() {
 	$GFMD_RESTART_COMMAND || fail "GFMD_RESTART_COMMAND failed"
 	i=0
 	until [ `gfsched -w 2>/dev/null |
-	    egrep -c "^($GFSD_HOST_NAME|$OTHER_HOST)\$"` -eq 2 ]; do
+	    grep -E -c "^($GFSD_HOST_NAME|$OTHER_HOST)\$"` -eq 2 ]; do
 		i=`expr $i + 1`
 		[ $i -gt $WAIT_MAX ] &&
 			fail "the file system nodes do not come back"

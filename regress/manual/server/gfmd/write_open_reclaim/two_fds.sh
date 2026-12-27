@@ -17,7 +17,8 @@
 write_twice=manual/server/gfmd/write_open_reclaim/write_twice/write_twice
 if [ ! -x $write_twice ]; then
 	echo >&2 "need $write_twice"
-	exit $exit_unsupported
+	exit_code=$exit_unsupported
+	exit
 fi
 expected=$localtmp.expected
 printf '1111\n2222\n\n' >$expected	# the last byte is that of $old
@@ -44,7 +45,6 @@ fi
 [ X"`get_stat Gen`" = X"$gen" ] || fail "the generation is changed"
 
 close_writer || fail "the close failed (write_twice: $writer_status)"
-gfsd_pid=
 [ X"`get_stat Gen`" != X"$gen" ] || fail "the generation is not updated"
 same_content_on $GFSD_HOST_NAME $expected ||
 	fail "the file does not have what was written"

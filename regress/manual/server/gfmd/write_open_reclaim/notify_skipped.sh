@@ -21,7 +21,6 @@ fi
 
 # if the file is not claimed, gfmd waits 600 seconds
 $SUDO kill -KILL $gfsd_pid || fail "cannot kill the gfsd process"
-gfsd_pid=
 wait_write_on_other 60 ||
 	fail "cannot write the file on $OTHER_HOST: `cat $localtmp.tmp`"
 same_content_on $OTHER_HOST $other ||

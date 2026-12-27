@@ -651,6 +651,9 @@ fd_event_notify_value(int event_fd, char value)
 		abort();
 	dummy[0] = value;
 	rv = write(event_fd, dummy, sizeof dummy);
+	/* the pipe for a failover is full, i.e. it is already notified */
+	if (rv == -1 && (errno == EAGAIN || errno == EWOULDBLOCK))
+		return;
 	if (rv != sizeof dummy)
 		abort(); /* cannot call assert() from a signal handler */
 }
@@ -1101,6 +1104,16 @@ do_fork(enum gfsd_type new_type)
 				    strerror(errno));
 			failover_notify_recv_fd = pipefds[0];
 			failover_notify_send_fd = pipefds[1];
+			/*
+			 * not to block in the signal handlers, when this
+			 * process does not read the pipe for a long time
+			 */
+			if (fcntl(failover_notify_send_fd, F_SETFL,
+			    fcntl(failover_notify_send_fd, F_GETFL, NULL) |
+			    O_NONBLOCK) == -1)
+				fatal(GFARM_MSG_UNFIXED,
+				    "failover pipe O_NONBLOCK: %s",
+				    strerror(errno));
 		} else {
 			if (failover_notify_recv_fd != -1)
 				close(failover_notify_recv_fd);
@@ -2807,14 +2820,6 @@ file_entry_is_write_open(struct file_entry *fe)
 	    (fe->flags & FILE_FLAG_CLOSE_DONE) == 0);
 }
 
-/*
- * tell the new gfmd the files which this process is still opening for
- * writing.  the gfmd knows that there are writers on this host by its
- * record, but does not know which process they belong to.  by this,
- * the gfmd can notice that the files are not closed if this process dies,
- * and can forget the writers which nobody claims.
- * the files are closed by GFM_PROTO_FHCLOSE_WRITE as before.
- */
 static int
 file_table_has_write_open(void)
 {
@@ -2829,6 +2834,14 @@ file_table_has_write_open(void)
 	return (0);
 }
 
+/*
+ * tell the new gfmd the files which this process still has open for
+ * writing.  the gfmd knows that there are writers on this host by its
+ * record, but does not know which process they belong to.  by this,
+ * the gfmd can notice that the files are not closed if this process dies,
+ * and can forget the writers which nobody claims.
+ * the files are closed by GFM_PROTO_FHCLOSE_WRITE as before.
+ */
 static void
 file_table_claim_write_open(const char *diag)
 {
@@ -7722,7 +7735,7 @@ failover_pipe_notified(const char *diag)
  * a gfsd process for a client handles a failover of gfmd between the
  * requests, see wait_client_request().  this does that during a transfer,
  * since one request of GFS_PROTO_BULKWRITE or GFS_PROTO_BULKREAD may take
- * longer than gfmd waits the process to claim the files which it is
+ * longer than gfmd waits for the process to claim the files which it is
  * writing.  the notification arrives when the new master is ready, so
  * the transfer is suspended only for a connection to gfmd.
  * a process which is not writing a file has nothing to claim, and
@@ -7740,8 +7753,7 @@ transfer_hook(void)
 		return;
 	checked = now;
 	if (file_table_has_write_open() &&
-	    wait_3fds_timeout(failover_notify_recv_fd,
-	    failover_notify_recv_fd, -1, 0, diag) != 0)
+	    fd_is_ready(failover_notify_recv_fd, diag))
 		failover_pipe_notified(diag);
 }
 

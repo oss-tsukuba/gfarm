@@ -3096,7 +3096,7 @@ static struct gfarm_hash_table *recovered_writers_set = NULL;
 static int recovered_writers_watching = 0;
 
 /*
- * how long the recovered writers are waited to be claimed.  this has to
+ * how long gfmd waits for the recovered writers to be claimed.  this has to
  * be longer than the interval at which a gfsd tries to connect to gfmd,
  * see GFMD_CONNECT_SLEEP_INTVL_MAX of gfsd.
  */
@@ -3511,7 +3511,7 @@ inode_recovered_writers_peer_free(struct peer *peer)
 		gflog_info(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
 		    "gfsd on %s was disconnected without closing the file "
 		    "which it claimed, the writers of the file which are "
-		    "not claimed in %lld seconds will be abandoned",
+		    "not claimed within %lld seconds will be abandoned",
 		    (long long)inode->i_number, (long long)inode->i_gen,
 		    host_name(ia->u.f.recovered_host),
 		    (long long)(ia->u.f.recovered_deadline - time(NULL)));
