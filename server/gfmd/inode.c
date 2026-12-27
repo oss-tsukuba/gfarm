@@ -3024,9 +3024,17 @@ inode_writing_record_update(struct inode *inode)
 		inum_set_add(&writing_record_pending_set, inode->i_number);
 		return;
 	}
+	/*
+	 * the record in memory and that of the journal must not differ in
+	 * whether it exists, when the request to the journal fails due to
+	 * memory shortage.  otherwise a slave gfmd fails to apply the next
+	 * update.
+	 */
 	if (n <= 0) {
-		(void)inode_xattr_remove(inode, 0, xattr_writing_host);
 		e = db_xattr_remove(0, inode->i_number, xattr_writing_host);
+		if (e == GFARM_ERR_NO_ERROR)
+			(void)inode_xattr_remove(inode, 0,
+			    xattr_writing_host);
 	} else {
 		host = inode_writing_spool_host(inode);
 		if (host == NULL) /* should not happen, leave the record */
@@ -3049,10 +3057,12 @@ inode_writing_record_update(struct inode *inode)
 		} else {
 			e = inode_xattr_add(inode, 0, xattr_writing_host,
 			    buf, size);
-			if (e == GFARM_ERR_NO_ERROR)
-				e = db_xattr_add(0, inode->i_number,
-				    (char *)xattr_writing_host, /* UNCONST */
-				    buf, size, NULL);
+			if (e == GFARM_ERR_NO_ERROR &&
+			    (e = db_xattr_add(0, inode->i_number,
+			    (char *)xattr_writing_host, /* UNCONST */
+			    buf, size, NULL)) != GFARM_ERR_NO_ERROR)
+				(void)inode_xattr_remove(inode, 0,
+				    xattr_writing_host);
 		}
 	}
 	if (e != GFARM_ERR_NO_ERROR)
@@ -8591,8 +8601,12 @@ inode_writing_spool_host(struct inode *inode)
 				return (fo->u.f.spool_host);
 		}
 	}
-	if (ia != NULL && ia->u.f.recovered_writers > 0)
+	if (ia != NULL && ia->u.f.recovered_writers > 0) {
+		/* try again, if the thread could not be created */
+		if (ia->u.f.recovered_writers > ia->u.f.recovered_claimed)
+			inode_recovered_writers_watch_start();
 		return (ia->u.f.recovered_host);
+	}
 	return (NULL);
 }
 
