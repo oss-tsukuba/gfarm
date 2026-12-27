@@ -2544,6 +2544,12 @@ gfs_ib_rdma_result_multiplexed(struct gfs_ib_rdma_state *state)
  * XXX rate_limit parameter has to be passed to this function too.
  * XXX should use "netparam file_read_size" setting as well.
  */
+/*
+ * a transfer may take long.  gfsd handles a failover of gfmd by this
+ * during a transfer, see transfer_hook() of gfsd.
+ */
+void (*gfs_transfer_hook)(void) = NULL;
+
 gfarm_error_t
 gfs_sendfile_common(struct gfp_xdr *conn, gfarm_int32_t *src_errp,
 	int r_fd, gfarm_off_t r_off,
@@ -2568,6 +2574,8 @@ gfs_sendfile_common(struct gfp_xdr *conn, gfarm_int32_t *src_errp,
 #endif
 	if (until_eof || len > 0) {
 		for (;;) {
+			if (gfs_transfer_hook != NULL)
+				(*gfs_transfer_hook)();
 			to_read = until_eof ? GFS_STACK_BUFSIZE :
 			    len < GFS_STACK_BUFSIZE ?
 			    len : GFS_STACK_BUFSIZE;
@@ -2669,6 +2677,8 @@ gfs_recvfile_common(struct gfp_xdr *conn, gfarm_int32_t *dst_errp,
 		gfarm_int32_t size;
 		int eof;
 
+		if (gfs_transfer_hook != NULL)
+			(*gfs_transfer_hook)();
 		/* XXX - FIXME layering violation */
 		e = gfp_xdr_recv(conn, 0, &eof, "i", &size);
 		if (e != GFARM_ERR_NO_ERROR)

@@ -7711,6 +7711,29 @@ failover_pipe_notified(const char *diag)
 }
 
 /* wait for a request of the client, and retry delayed closes meanwhile */
+/*
+ * a gfsd process for a client handles a failover of gfmd between the
+ * requests, see wait_client_request().  this does that during a transfer,
+ * since one request of GFS_PROTO_BULKWRITE or GFS_PROTO_BULKREAD may take
+ * longer than gfmd waits the process to claim the files which it is
+ * writing.  the notification arrives when the new master is ready, so
+ * the transfer is suspended only for a connection to gfmd.
+ */
+static void
+transfer_hook(void)
+{
+	static time_t checked = 0;
+	time_t now;
+	static const char diag[] = "transfer";
+
+	if (my_type != type_client || (now = time(NULL)) == checked)
+		return;
+	checked = now;
+	if (wait_3fds_timeout(failover_notify_recv_fd,
+	    failover_notify_recv_fd, -1, 0, diag) != 0)
+		failover_pipe_notified(diag);
+}
+
 static void
 wait_client_request(struct gfp_xdr *client, const char *diag)
 {
@@ -9464,6 +9487,7 @@ main(int argc, char **argv)
 	sa.sa_handler = claim_handler;
 	if (sigaction(CLAIM_SIGNAL, &sa, NULL) == -1)
 		gflog_fatal_errno(GFARM_MSG_UNFIXED, "sigaction(CLAIM)");
+	gfs_transfer_hook = transfer_hook;
 
 	sa.sa_handler = cleanup_handler;
 	if (sigemptyset(&sa.sa_mask) == -1)
