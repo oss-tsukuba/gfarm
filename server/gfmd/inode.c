@@ -4417,7 +4417,8 @@ inode_replica_abandoned_modified(struct inode *inode, struct host *spool_host)
 {
 	struct file_copy *copy;
 
-	if (gfarm_read_only_mode())
+	/* see inode_add_replica() about a removed host */
+	if (gfarm_read_only_mode() || !host_is_valid(spool_host))
 		return (NULL);
 	/* not the case of inode_generation_fhstat_result() */
 	if (!dead_file_copy_is_held(inode->i_number, inode->i_gen,
@@ -4451,8 +4452,7 @@ inode_replica_unabandon_modified(struct inode *inode, struct host *spool_host,
 	struct file_copy *copy =
 	    inode_replica_abandoned_modified(inode, spool_host);
 
-	/* see inode_add_replica() about a removed host */
-	if (copy == NULL || !host_is_valid(spool_host))
+	if (copy == NULL)
 		return;
 	inode_replica_revalidate(inode, copy, inode_get_tdirset(inode), diag);
 	dead_file_copy_release_held(inode->i_number, inode->i_gen,
