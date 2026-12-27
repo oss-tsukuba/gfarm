@@ -5833,6 +5833,14 @@ gfm_server_replica_create_file_in_lost_found(struct peer *peer,
 		gflog_debug(GFARM_MSG_1003496,
 		    "not permitted: peer_get_host() failed");
 		e_rpc = GFARM_ERR_OPERATION_NOT_PERMITTED;
+	} else if (!host_is_valid(spool_host)) {
+		/* otherwise the entry remains without a replica */
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "inode %lld:%lld on %s: not registered to /lost+found, "
+		    "since the host is removed",
+		    (long long)inum_old, (long long)gen_old,
+		    host_name(spool_host));
+		e_rpc = GFARM_ERR_UNKNOWN_HOST;
 	} else if (gfarm_read_only_mode()) {
 		gflog_debug(GFARM_MSG_1005212, "%s (%s@%s) for "
 		    "inode %llu:%llu size %llu mtime %llu.%09u "

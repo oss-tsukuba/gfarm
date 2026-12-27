@@ -2533,6 +2533,12 @@ gfs_ib_rdma_result_multiplexed(struct gfs_ib_rdma_state *state)
 #define GFS_STACK_BUFSIZE 1024
 #endif /* __KERNEL__  */
 /*
+ * a transfer may take long.  gfsd handles a failover of gfmd by this
+ * during a transfer, see transfer_hook() of gfsd.
+ */
+void (*gfs_transfer_hook)(void) = NULL;
+
+/*
  * commonly used by both clients and gfsd
  *
  * len: if -1, read until EOF.
@@ -2544,12 +2550,6 @@ gfs_ib_rdma_result_multiplexed(struct gfs_ib_rdma_state *state)
  * XXX rate_limit parameter has to be passed to this function too.
  * XXX should use "netparam file_read_size" setting as well.
  */
-/*
- * a transfer may take long.  gfsd handles a failover of gfmd by this
- * during a transfer, see transfer_hook() of gfsd.
- */
-void (*gfs_transfer_hook)(void) = NULL;
-
 gfarm_error_t
 gfs_sendfile_common(struct gfp_xdr *conn, gfarm_int32_t *src_errp,
 	int r_fd, gfarm_off_t r_off,

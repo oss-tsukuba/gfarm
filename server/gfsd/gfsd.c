@@ -2815,6 +2815,20 @@ file_entry_is_write_open(struct file_entry *fe)
  * and can forget the writers which nobody claims.
  * the files are closed by GFM_PROTO_FHCLOSE_WRITE as before.
  */
+static int
+file_table_has_write_open(void)
+{
+	gfarm_int32_t net_fd;
+
+	if (file_table == NULL)
+		return (0);
+	for (net_fd = 0; net_fd < file_table_size; net_fd++) {
+		if (file_entry_is_write_open(&file_table[net_fd]))
+			return (1);
+	}
+	return (0);
+}
+
 static void
 file_table_claim_write_open(const char *diag)
 {
@@ -5658,6 +5672,8 @@ replica_added(struct gfp_xdr *client, gfarm_int32_t net_fd,
 	gfarm_error_t e;
 	static const char diag[] = "GFM_PROTO_REPLICA_ADDED_CKSUM";
 
+	if (!fd_usable_to_gfmd) /* reconnected to gfmd during the transfer */
+		return (GFARM_ERR_GFMD_FAILED_OVER);
 	if ((e = gfm_client_compound_put_fd_request(net_fd, diag))
 	    != GFARM_ERR_NO_ERROR)
 		gflog_gfmd_problem(GFARM_MSG_1004147, e,
@@ -7687,15 +7703,7 @@ gfm_server_is_alive(void)
 static void
 claim_requested(void)
 {
-	gfarm_int32_t net_fd;
-
-	if (file_table == NULL)
-		return;
-	for (net_fd = 0; net_fd < file_table_size; net_fd++) {
-		if (file_entry_is_write_open(&file_table[net_fd]))
-			break;
-	}
-	if (net_fd >= file_table_size || gfm_server_is_alive())
+	if (!file_table_has_write_open() || gfm_server_is_alive())
 		return;
 	reconnect_gfm_server_for_failover("claim signal");
 }
@@ -7710,7 +7718,6 @@ failover_pipe_notified(const char *diag)
 		reconnect_gfm_server_for_failover("failover signal");
 }
 
-/* wait for a request of the client, and retry delayed closes meanwhile */
 /*
  * a gfsd process for a client handles a failover of gfmd between the
  * requests, see wait_client_request().  this does that during a transfer,
@@ -7718,6 +7725,9 @@ failover_pipe_notified(const char *diag)
  * longer than gfmd waits the process to claim the files which it is
  * writing.  the notification arrives when the new master is ready, so
  * the transfer is suspended only for a connection to gfmd.
+ * a process which is not writing a file has nothing to claim, and
+ * leaves the notification until the transfer ends, since the peer of
+ * the transfer may time out if the connection to gfmd takes long.
  */
 static void
 transfer_hook(void)
@@ -7729,11 +7739,13 @@ transfer_hook(void)
 	if (my_type != type_client || (now = time(NULL)) == checked)
 		return;
 	checked = now;
-	if (wait_3fds_timeout(failover_notify_recv_fd,
+	if (file_table_has_write_open() &&
+	    wait_3fds_timeout(failover_notify_recv_fd,
 	    failover_notify_recv_fd, -1, 0, diag) != 0)
 		failover_pipe_notified(diag);
 }
 
+/* wait for a request of the client, and retry delayed closes meanwhile */
 static void
 wait_client_request(struct gfp_xdr *client, const char *diag)
 {
