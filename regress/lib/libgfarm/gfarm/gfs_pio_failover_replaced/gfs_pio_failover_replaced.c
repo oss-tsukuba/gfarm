@@ -13,12 +13,12 @@
  * the connection to gfmd.  If the connection to gfsd were set to
  * the process of the new one here, the files opened with the old one
  * would read the files of the new one which have the same number.
- * A read must not return the data of another file, and must succeed,
- * since the files are reopened by a failover.
+ * A read must not return the data of another file, and must succeed:
+ * the file opened with the new one uses another connection to gfsd.
  *
  * Then the connection to gfmd is replaced again after the files are
- * closed.  Nothing uses the connection to gfsd, so it must be set to
- * the new process without a failover.
+ * closed.  Nothing uses the connection to gfsd, and a file must be
+ * usable with the new process without a failover.
  *
  * The files must be on the same gfsd, and not on the host of the client.
  * Otherwise they are read without gfsd or with different connections,
@@ -146,9 +146,10 @@ main(int argc, char **argv)
 	}
 	/*
 	 * the expected data of the last file.  this is the first use of
-	 * the connection to gfsd with the new connection to gfmd, which
-	 * the fix makes fail over.  the data is correct even without
-	 * the fix, since the connection to gfsd is set to its process.
+	 * a connection to gfsd with the new connection to gfmd, which
+	 * must not reset the connection to gfsd of the other files.
+	 * the data is correct even if it does, since the connection to
+	 * gfsd is set to its process then.
 	 */
 	f = &files[NFILES - 1];
 	e = gfs_pio_pread(f->gf, f->data, sizeof(f->data), 0, &n);
@@ -176,8 +177,8 @@ main(int argc, char **argv)
 
 	/*
 	 * nothing uses the connection to gfsd now.  when the connection
-	 * to gfmd is replaced again, the connection to gfsd must be
-	 * reset to the new process without a failover.
+	 * to gfmd is replaced again, a connection to gfsd must be
+	 * usable with the new process without a failover.
 	 */
 	f = &files[0];
 	fs = replace_connection(f->path);

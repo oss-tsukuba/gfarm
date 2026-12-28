@@ -1131,7 +1131,13 @@ static void
 check_connection_or_purge(struct gfm_connection *gfm_server,
 	gfarm_error_t e)
 {
-	if (IS_CONNECTION_ERROR(e)) {
+	/*
+	 * only if this is the current connection of the filesystem.
+	 * a file which has not followed a failover yet uses the previous
+	 * connection, and its error does not mean another failover.
+	 */
+	if (IS_CONNECTION_ERROR(e) &&
+	    gfm_client_is_connection_valid(gfm_server)) {
 		gfm_client_purge_from_cache(gfm_server);
 		/*
 		 * failover-detected flag must always be incremented

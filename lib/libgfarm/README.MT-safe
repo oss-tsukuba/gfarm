@@ -47,27 +47,27 @@ README.MT-safe
   - gfs_fgetxattr
   - gfs_fsetxattr
   - gfs_fremovexattr
-    These take the lock of the GFS_File, since a gfmd failover by another
-    thread may replace the descriptor and the gfmd connection of the file.
+    These take the lock of the GFS_File, since another thread which
+    uses the file may reopen it after a gfmd failover, which replaces
+    the descriptor and the gfmd connection of the file.
 
 - gfmd failover
 
-  At a gfmd failover, failover0() reopens all the opened GFS_Files of the
-  process.  Below, "the failover processing" means this processing, and
-  "the failover thread" means the thread running it.  Only one thread is
-  the failover thread at a time.  The other threads which detect the
-  connection error wait until the failover processing ends, and then retry
-  their operation with the new connection.  Threads which start an
-  operation on a GFS_File wait while the failover processing is in
-  progress.  See "gfm_connection フェイルオーバとスレッド" in
-  doc/internal/ja/libgfarm-internal.txt.
+  At a gfmd failover, failover0() reconnects to gfmd.  Below, "the
+  failover processing" means this processing, and "the failover thread"
+  means the thread running it.  Only one thread is the failover thread
+  at a time.  The other threads which detect the connection error wait
+  until the failover processing ends, and then retry their operation
+  with the new connection.  An opened GFS_File is reopened with the new
+  connection by the thread which uses it next.  See "gfm_connection
+  フェイルオーバとスレッド" in doc/internal/ja/libgfarm-internal.txt.
 
   A child process which fork(2) creates in a multithreaded process must
   not use libgfarm before exec(2), since POSIX allows only
   async-signal-safe functions there.  If another thread was the failover
-  thread at the fork, an operation on a GFS_File in the child waits
-  forever, since the child has no thread which ends the failover
-  processing.
+  thread at the fork, a thread of the child which detects a connection
+  error waits forever, since the child has no thread which ends
+  the failover processing.
 
 - MT-safe APIs with exclusive-close requirement
 
@@ -96,56 +96,28 @@ README.MT-safe
 	    -> gfs_client_connection_lock
 	    -> struct gfp_conn_cache::mutex
 	gfs_pio_mutex_lock (struct gfs_file::mutex)
-	    -> struct gfs_file_list::mutex
-	    e.g. gfs_pio_close() removes the file from the list.
-	gfs_pio_mutex_lock (struct gfs_file::mutex)
-	    -> failover.mutex in gfs_pio.c
+	    -> failover_mutex in gfs_pio_failover.c
+	    -> gfm_connection lock
 	gfs_pio_mutex_lock (struct gfs_file::mutex)
 	    -> struct gfarm_filesystem::mutex
-	struct gfs_file_list::mutex -> struct gfs_file::mutex is not allowed,
-	    except for a trylock and an unlock by the failover thread.
 
-  The failover thread holds struct gfs_file::mutex of all the opened
-  files of the filesystem while it reopens them
-  (gfs_pio_failover_begin() and gfs_pio_failover_end()).  It takes them
-  by trylock under struct gfs_file_list::mutex, and if a file is busy,
-  it waits without struct gfs_file_list::mutex until the file is
-  released, then tries again.  A thread which waits until the failover
-  processing ends releases struct gfs_file::mutex which it holds, and
-  takes it again after that.  A thread may also release a file during
-  a long operation which does not need it, e.g. an on-demand replication
-  (gfs_pio_file_release() and gfs_pio_file_take_back()).  Other threads
-  do not use a file released so until it is taken again.  See the
-  comment at the top of gfs_pio.c and "gfm_connection フェイルオーバと
-  スレッド" in doc/internal/ja/libgfarm-internal.txt for the details.
+  The failover processing (failover0() in gfs_pio_failover.c) only
+  reconnects to gfmd, one at a time in a process (failover_mutex).
+  It does not take struct gfs_file::mutex of any file.  An opened file
+  is reopened when it is used next, by the thread which uses it, with
+  struct gfs_file::mutex held (file_failover()).  That thread may wait
+  for the failover processing by another thread with it held.  See
+  "gfm_connection フェイルオーバとスレッド" in
+  doc/internal/ja/libgfarm-internal.txt for the details.
   Thus the following rules must be kept:
-	- a thread holds at most one GFS_File at a time.
-	  the failover thread is the only exception.
-	- a thread must not wait for another thread while it holds
-	  struct gfs_file::mutex, since the other thread may wait until
-	  the failover processing ends, and the failover thread may wait
-	  for struct gfs_file::mutex.
-	- the failover thread must not wait for a lock which a thread
-	  holding struct gfs_file::mutex may hold, e.g. a gfm_connection
-	  lock, while it takes struct gfs_file::mutex of the files.
-	- the failover thread must not start the failover processing of
-	  another filesystem, since only one thread is the failover thread
-	  at a time.  failover0() returns
-	  GFARM_ERR_OPERATION_NOT_PERMITTED then, as it does for the
-	  recursive failover processing of the same filesystem.
-  A file opened just before another thread ends the failover processing
-  is not reopened by it, since the file is not in the list yet.  After
-  adding the file to the list, gfs_file_alloc() waits until the failover
-  processing in progress ends, and fails over again if the file is
-  stale (gfs_pio_failover_if_missed()).
+	- the failover thread must not take struct gfs_file::mutex,
+	  since a thread holding it may wait for failover_mutex.
+	- the failover thread must not start another failover processing,
+	  since only one thread is the failover thread at a time.
+	  failover0() returns GFARM_ERR_OPERATION_NOT_PERMITTED then.
   When the failover processing fails, the threads which waited for it
   return its error, instead of trying the failover processing one after
   another (failover_failed_while_waiting() in gfs_pio_failover.c).
-  An operation on an opened file, e.g. a read or a write, without
-  the failover processing does not take any lock shared by the files,
-  except for the connection locks.  A thread-local list of the files
-  held by the thread and a hint of the failover processing in progress
-  are used instead.  An open and a close take struct gfs_file_list::mutex.
 
   - gfarm/
     - conn_cache.c: GFSP_CONN_MUTEX (included in staticp)
@@ -154,12 +126,10 @@ README.MT-safe
       failover_thread.
     - gfs_client.c: GFS_CLIENT_MUTEX (included in staticp)
     - gfs_dircache.c: stat_cache_mutex (static variable)
-    - gfs_pio.c: struct gfs_file_list::mutex
-      a leaf lock, except for gfs_pio_file_list_foreach{,2}(), which call
-      the callback with it held, and for the failover thread, which takes
-      struct gfs_file::mutex by trylock and unlocks it with it held.
-    - gfs_pio.c: failover.mutex (static variable)
-      a leaf lock.  struct gfs_file::mutex may be unlocked with it held.
+    - gfs_pio_failover.c: failover_mutex (static variable)
+      held during the failover processing.
+    - gfs_pio_failover.c: failover_state_mutex (static variable)
+      a leaf lock.
     - gfs_pio_impl.h: struct gfs_file { mutex; }
     - gfs_profile.c: profile_mutex (static variable)
     - schedule.c: SCHED_MUTEX_DCL (included in staticp)

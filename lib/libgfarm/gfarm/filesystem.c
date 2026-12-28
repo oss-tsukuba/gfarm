@@ -12,7 +12,6 @@
 #include "filesystem.h"
 #include "metadb_server.h"
 #include "gfm_client.h"
-#include "gfs_file_list.h"
 
 struct gfarm_metadb_server;
 
@@ -20,17 +19,6 @@ struct gfarm_filesystem {
 	struct gfarm_filesystem *next;
 	struct gfarm_metadb_server **servers;
 	int nservers, flags;
-
-	/*
-	 * opened file list
-	 *
-	 * the files in file_list are failed over at the same time in
-	 * gfs_pio_failover().  their gfm_connection is the same instance
-	 * usually, but a file opened while a failover is in progress may
-	 * have an older or a newer one, see gfs_pio_failover_if_missed()
-	 * and reset_and_reopen().
-	 */
-	struct gfs_file_list *file_list;
 
 	/*
 	 * detected failover but not yet recovered.
@@ -63,8 +51,8 @@ struct gfarm_filesystem {
 	/*
 	 * the error of the last failover processing, and the number of
 	 * the ended failovers in the process at its end, see
-	 * gfs_pio_failover_nended().  written and read only by the failover
-	 * thread.
+	 * failover_nended() in gfs_pio_failover.c.  written and read only
+	 * by the failover thread.
 	 */
 	gfarm_error_t failover_error;
 	unsigned int failover_error_nended;
@@ -130,7 +118,6 @@ gfarm_filesystem_static_term(struct gfarm_context *ctxp)
 		fs = staticp->filesystems.next;
 		if (fs == &staticp->filesystems)
 			break;
-		gfs_pio_file_list_free(fs->file_list);
 		gfarm_filesystem_free(fs);
 		free(fs);
 	}
@@ -164,7 +151,6 @@ gfarm_filesystem_new(struct gfarm_filesystem **fsp)
 {
 	gfarm_error_t e;
 	struct gfarm_filesystem *fs;
-	struct gfs_file_list *gfl;
 	static const char diag[] = "gfarm_filesystem_new";
 
 	GFARM_MALLOC(fs);
@@ -174,20 +160,10 @@ gfarm_filesystem_new(struct gfarm_filesystem **fsp)
 		    "%s", gfarm_error_string(e));
 		return (e);
 	}
-	gfl = gfs_pio_file_list_alloc();
-	if (gfl == NULL) {
-		free(fs);
-		e = GFARM_ERR_NO_MEMORY;
-		gflog_debug(GFARM_MSG_1003872,
-		    "alloc gfs_file_list: %s",
-		    gfarm_error_string(e));
-		return (e);
-	}
 	fs->next = staticp->filesystems.next;
 	fs->servers = NULL;
 	fs->nservers = 0;
 	fs->flags = 0;
-	fs->file_list = gfl;
 	fs->failover_detected = 0;
 	fs->failover_count = 0;
 	fs->in_failover_process = 0;
@@ -497,12 +473,6 @@ gfarm_filesystem_get_metadb_server_first(struct gfarm_filesystem *fs)
 	return (fs->servers[0]);
 }
 
-struct gfs_file_list *
-gfarm_filesystem_opened_file_list(struct gfarm_filesystem *fs)
-{
-	return (fs->file_list);
-}
-
 /*
  * the fields read without a lock, see their comments above.
  *
@@ -513,7 +483,7 @@ gfarm_filesystem_opened_file_list(struct gfarm_filesystem *fs)
  * a mutex would not change the behavior: a value read under a mutex
  * may become old right after the unlock as well, and a thread which
  * uses an old value detects the failover by an error, as with
- * the atomic builtins.  see also failover_active in gfs_pio.c.
+ * the atomic builtins.
  */
 #ifdef HAVE_ATOMIC_LOAD_STORE
 #define LOAD_UNLOCKED(p)	GFARM_LOAD_RELAXED(p)

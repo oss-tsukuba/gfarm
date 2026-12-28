@@ -17,6 +17,7 @@
 #include "gfutil.h"
 
 #include "gfm_client.h"
+#include "filesystem.h"
 #include "gfs_misc.h"
 #include "gfs_dirplusxattr.h"
 #include "gfs_attrplus.h"
@@ -311,6 +312,24 @@ create_and_write_file(GFS_File gf[], char path[][PATH_MAX],
 	}
 }
 
+/*
+ * an opened file is not reopened by the failover itself.  it follows
+ * the new connection when it is used.
+ */
+static void
+assert_follows(GFS_File gf, struct gfm_connection *con)
+{
+	struct gfs_stat gfst;
+
+	/* the tested operation must have failed over the connection */
+	assert(gfm_client_connection_failover_count(con) <
+	    gfarm_filesystem_failover_count(
+	    gfarm_filesystem_get_by_connection(con)));
+	chkerr(gfs_fstat(gf, &gfst), "fstat to follow the failover");
+	gfs_stat_free(&gfst);
+	assert(con != gfs_pio_metadb(gf));
+}
+
 static struct gfm_connection*
 cache_gfm_connection(GFS_File *gfp, const char *path)
 {
@@ -381,7 +400,7 @@ test_statfs(const char **argv)
 	chkerr(gfs_statfs(&used, &avail, &files), "statfs");
 	msg("statfs ok\n");
 
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -418,7 +437,7 @@ test_statfsnode(const char **argv)
 	    "statfsnode");
 	msg("statfsnode ok\n");
 
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -439,7 +458,7 @@ test_chmod0(const char **argv, int follow)
 	msg("%s\n", diag);
 	chkerr((follow ? gfs_chmod : gfs_lchmod)(path, 0777), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -472,7 +491,7 @@ test_chown0(const char **argv, int follow)
 	    (follow ? gfs_chown : gfs_lchown)
 	    (path, "NOUSER", "gfarmadm"), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -503,7 +522,7 @@ test_readlink(const char **argv)
 	msg("readlink\n");
 	chkerr(gfs_readlink(path, &src), "readlink");
 	msg("readlink ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 	free(src);
 
 	msg("gf: close\n");
@@ -524,7 +543,7 @@ test_stat0(const char **argv, int follow)
 	msg("%s\n", diag);
 	chkerr((follow ? gfs_stat : gfs_lstat)(path, &gfst), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 	gfs_stat_free(&gfst);
 
 	msg("gf: close\n");
@@ -577,7 +596,7 @@ test_stat_cksum(const char **argv)
 	msg("%s\n", diag);
 	chkerr(gfs_stat_cksum(path, &gfcksum), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 	gfs_stat_cksum_free(&gfcksum);
 
 	msg("gf: close\n");
@@ -640,7 +659,7 @@ test_utimes0(const char **argv, int follow)
 	msg("%s\n", diag);
 	chkerr((follow ? gfs_utimes : gfs_lutimes)(path, gfts), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -677,7 +696,7 @@ test_remove(const char **argv)
 	msg("remove\n", path);
 	chkerr(gfs_remove(path), "remove");
 	msg("remove ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -702,7 +721,7 @@ test_unlink(const char **argv)
 	msg("unlink\n");
 	chkerr(gfs_unlink(path), "unlink");
 	msg("unlink ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -723,7 +742,7 @@ test_link(const char **argv)
 	msg("link\n");
 	chkerr(gfs_link(src, dst), "link");
 	msg("link ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -744,7 +763,7 @@ test_symlink(const char **argv)
 	msg("symlink\n");
 	chkerr(gfs_symlink(src, dst), "symlink");
 	msg("symlink ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -764,7 +783,7 @@ test_mkdir(const char **argv)
 	msg("mkdir\n");
 	chkerr(gfs_mkdir(path, 0777), "mkdir");
 	msg("mkdir ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -789,7 +808,7 @@ test_rmdir(const char **argv)
 	msg("rmdir\n");
 	chkerr(gfs_rmdir(path), "rmdir");
 	msg("rmdir ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -808,7 +827,7 @@ test_opendir(const char **argv)
 	msg("opendir\n");
 	chkerr(gfs_opendir(path, &gd), "opendir");
 	msg("opendir ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("closedir\n");
 	chkerr(gfs_closedir(gd), "closedir");
@@ -830,7 +849,7 @@ test_opendirplus(const char **argv)
 	msg("opendirplus\n");
 	chkerr(gfs_opendirplus(path, &gd), "opendirplus");
 	msg("opendirplus ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("closedirplus\n");
 	chkerr(gfs_closedirplus(gd), "closedirplus");
@@ -852,7 +871,7 @@ test_opendirplusxattr(const char **argv)
 	msg("opendirplusxattr\n");
 	chkerr(gfs_opendirplusxattr(path, &gd), "opendirplusxattr");
 	msg("opendirplusxattr ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("closedirplusxattr\n");
 	chkerr(gfs_closedirplusxattr(gd), "closedirplusxattr");
@@ -931,7 +950,7 @@ test_readdir(const char **argv)
 	msg("readdir\n");
 	chkerr(gfs_readdir(gd, &dent), "readdir");
 	msg("readdir ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("closedir\n");
 	chkerr(gfs_closedir(gd), "closedir");
@@ -995,7 +1014,7 @@ test_readdirplus(const char **argv)
 	msg("readdirplus\n");
 	chkerr(gfs_readdirplus(gd, &dent, &gfst), "readdirplus");
 	msg("readdirplus ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("closedirplus\n");
 	chkerr(gfs_closedirplus(gd), "closedirplus");
@@ -1028,7 +1047,7 @@ test_readdirplusxattr(const char **argv)
 	chkerr(gfs_readdirplusxattr(gd, &dent, &gfst, &nattrs,
 	   &names, &values, &sizes), "readdirplusxattr");
 	msg("readdirplusxattr ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("closedirplusxattr\n");
 	chkerr(gfs_closedirplusxattr(gd), "closedirplusxattr");
@@ -1054,7 +1073,7 @@ test_seekdir(const char **argv)
 	msg("seekdir\n");
 	chkerr(gfs_seekdir(gd, 1), "seekdir");
 	msg("seekdir ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("closedir\n");
 	chkerr(gfs_closedir(gd), "closedir");
@@ -1080,7 +1099,7 @@ test_seekdirplusxattr(const char **argv)
 	msg("seekdirplusxattr\n");
 	chkerr(gfs_seekdirplusxattr(gd, 1), "seekdirplusxattr");
 	msg("seekdirplusxattr ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("closedirplusxattr\n");
 	chkerr(gfs_closedirplusxattr(gd), "closedirplusxattr");
@@ -1597,7 +1616,7 @@ test_close_open(const char **argv)
 	/* gf0 is scheduled */
 	do_read(gf0, 0);
 
-	assert(con0 != gfs_pio_metadb(gf0));
+	assert_follows(gf0, con0);
 	/* gfm_connection is not changed in gf2 after failover */
 	assert(con3 == gfs_pio_metadb(gf3));
 	con0 = gfs_pio_metadb(gf0);
@@ -1618,9 +1637,8 @@ test_close_open(const char **argv)
 
 /*
  * no scheduling version of test_close_open.
- * This checks wether or not gfm_connections related to opened-file-list are
- * same instance. If not, assertion in check_connection_in_file_list()
- * will fail.
+ * This checks whether a file which is not scheduled follows the new
+ * gfm_connection.
  */
 static void
 test_close_open2(const char **argv)
@@ -1658,7 +1676,7 @@ test_close_open2(const char **argv)
 	con2 = gfs_pio_metadb(gf2);
 	assert(con0 != con2);
 
-	assert(con0 != gfs_pio_metadb(gf0));
+	assert_follows(gf0, con0);
 	/* gfm_connection is not changed in gf2 after failover */
 	assert(con2 == gfs_pio_metadb(gf2));
 	con0 = gfs_pio_metadb(gf0);
@@ -1719,7 +1737,7 @@ test_fhopen_file(const char **argv)
 	/* schedule gf2 */
 	do_read(gf2, 2);
 
-	assert(con0 != gfs_pio_metadb(gf0));
+	assert_follows(gf0, con0);
 	/* gfm_connection is not changed in gf2 after failover */
 	assert(con2 == gfs_pio_metadb(gf2));
 	con0 = gfs_pio_metadb(gf0);
@@ -2533,7 +2551,7 @@ test_getxattr0(const char **argv, int follow, int xml)
 		    (follow ? gfs_getxattr : gfs_lgetxattr))
 	    (path, xml ? USER_XMLATTR : USER_XATTR, val, &sz), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -2579,7 +2597,7 @@ test_getattrplus0(const char **argv, int follow)
 	free(vals);
 	free(sizes);
 	gfs_stat_free(&gfst);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -2622,7 +2640,7 @@ test_setxattr0(const char **argv, int follow, int xml)
 			(follow ? gfs_setxattr : gfs_lsetxattr))
 	    (path, name, val, sz, GFS_XATTR_CREATE), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -2673,7 +2691,7 @@ test_removexattr0(const char **argv, int follow, int xml)
 		(follow ? gfs_removexattr : gfs_lremovexattr))
 	    (path, name), diag2);
 	msg("%s ok\n", diag2);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -2780,7 +2798,7 @@ test_listxattr0(const char **argv, int follow, int xml)
 		    (follow ? gfs_listxattr : gfs_llistxattr))
 	    (path, names, &sz), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -2859,7 +2877,7 @@ test_findxmlattr(const char **argv)
 	msg("findxmlattr\n");
 	chkerr(gfs_findxmlattr(path, "/", 0, &ctxp), "findxmlattr");
 	msg("findxmlattr ok\n");
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("closexmlattr\n");
 	(void)gfs_closexmlattr(ctxp);
@@ -2994,7 +3012,7 @@ test_replica_info_by_name(const char **argv)
 	msg("%s\n", diag);
 	chkerr(gfs_replica_info_by_name(path, 0, &infos), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 	gfs_replica_info_free(infos);
 
 	msg("gf: close\n");
@@ -3016,7 +3034,7 @@ test_replica_list_by_name(const char **argv)
 	msg("%s\n", diag);
 	chkerr(gfs_replica_list_by_name(path, &nhosts, &hosts), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 	gfarm_strings_free_deeply(nhosts, hosts);
 
 	msg("gf: close\n");
@@ -3038,7 +3056,7 @@ test_replicate_to(const char **argv)
 	msg("%s\n", diag);
 	chkerr(gfs_replicate_to(path, host, port), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -3061,7 +3079,7 @@ test_replicate_from_to(const char **argv)
 	msg("%s\n", diag);
 	chkerr(gfs_replicate_from_to(path, shost, sport, dhost, dport), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -3081,7 +3099,7 @@ test_replicate_file_to_request(const char **argv)
 	msg("%s\n", diag);
 	chkerr(gfs_replicate_file_to_request(path, host, 0), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -3104,7 +3122,7 @@ test_replicate_file_from_to_request(const char **argv)
 	chkerr(gfs_replicate_file_from_to_request(path, shost, dhost, 0),
 	    diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -3124,7 +3142,7 @@ test_replica_remove_by_file(const char **argv)
 	msg("%s\n", diag);
 	chkerr(gfs_replica_remove_by_file(path, host), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -3145,7 +3163,7 @@ test_migrate_to(const char **argv)
 	msg("%s\n", diag);
 	chkerr(gfs_migrate_to(path, host, port), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");
@@ -3168,7 +3186,7 @@ test_migrate_from_to(const char **argv)
 	msg("%s\n", diag);
 	chkerr(gfs_migrate_from_to(path, shost, sport, dhost, dport), diag);
 	msg("%s ok\n", diag);
-	assert(con != gfs_pio_metadb(gf));
+	assert_follows(gf, con);
 
 	msg("gf: close\n");
 	chkerr(gfs_pio_close(gf), "close");

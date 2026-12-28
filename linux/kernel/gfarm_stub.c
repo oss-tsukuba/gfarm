@@ -10,7 +10,6 @@
 #include "gfsk_ccib.h"
 
 struct gfs_connection;
-struct gfs_file_list;
 
 gfarm_error_t
 gfarm_cc_register(struct gfcc_ibaddr *ibaddr)

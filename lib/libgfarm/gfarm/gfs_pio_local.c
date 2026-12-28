@@ -25,7 +25,6 @@
 
 #include <gfarm/gfarm.h>
 
-#include "queue.h"
 #include "timer.h"
 
 #include "gfm_proto.h"	/* GFM_PROTO_CKSUM_MAXLEN in gfs_io.h */
@@ -524,7 +523,7 @@ gfs_pio_local_storage_reopen(GFS_File gf)
 	struct gfs_file_section_context *vc = gf->view_context;
 	struct gfs_connection *gfs_server = vc->storage_context;
 
-	/* vc->fd may be invalidated by gfs_pio_local_storage_revoke() */
+	/* vc->fd may be invalidated by gfs_pio_local_storage_leave() */
 	if (vc->fd != -1 && close(vc->fd) == -1) {
 		/* this shouldn't happen */
 		gflog_error_errno(GFARM_MSG_1003961,
@@ -539,24 +538,25 @@ gfs_pio_local_storage_reopen(GFS_File gf)
 }
 
 /*
- * invalidate the local fd of a file which is not reopened at failover.
- * I/O on a local storage uses vc->fd instead of gf->fd, thus close it
- * to make the I/O fail, which triggers the next failover to reopen
- * the file.  otherwise, data may be written to the file which has
- * already been closed in gfsd by the process reset.
+ * close the file in gfsd, and the local fd, to open it again with
+ * another connection to gfsd by gfs_pio_local_storage_reopen().
+ * the connection to gfsd is left to the caller.
  */
-static void
-gfs_pio_local_storage_revoke(GFS_File gf)
+static gfarm_error_t
+gfs_pio_local_storage_leave(GFS_File gf)
 {
 	struct gfs_file_section_context *vc = gf->view_context;
+	struct gfs_connection *gfs_server = vc->storage_context;
 
-	if (vc->fd == -1)
-		return;
-	gflog_debug(GFARM_MSG_1005871,
-	    "%s: local fd %d is invalidated, because it is not reopened",
-	    gf->url != NULL ? gf->url : "(fhopen)", vc->fd);
-	(void)close(vc->fd);
+	if (vc->fd != -1)
+		(void)close(vc->fd);
 	vc->fd = -1;
+	if (vc->pid != getpid())
+		return (GFARM_ERR_NO_ERROR);
+	if ((gf->mode & GFS_FILE_MODE_MODIFIED) != 0)
+		return (gfs_client_close_write(gfs_server, gf->fd,
+		    GFS_PROTO_CLOSE_FLAG_MODIFIED));
+	return (gfs_client_close(gfs_server, gf->fd));
 }
 
 static int
@@ -580,7 +580,7 @@ struct gfs_storage_ops gfs_pio_local_storage_ops = {
 	gfs_pio_local_storage_cksum,
 	gfs_pio_local_storage_recvfile,
 	gfs_pio_local_storage_sendfile,
-	gfs_pio_local_storage_revoke,
+	gfs_pio_local_storage_leave,
 };
 
 gfarm_error_t
