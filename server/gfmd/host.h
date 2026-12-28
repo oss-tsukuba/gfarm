@@ -43,6 +43,7 @@ char *host_fsngroup(struct host *);
 int host_supports_async_protocols(struct host *);
 int host_supports_cksum_protocols(struct host *);
 int host_supports_status2_protocols(struct host *);
+int host_supports_write_open_claim(struct host *);
 int host_is_disk_available(struct host *, gfarm_off_t);
 int host_is_disk_available_or_unknown(struct host *, gfarm_off_t);
 int host_is_readonly(struct host *);

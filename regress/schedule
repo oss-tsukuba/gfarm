@@ -197,6 +197,7 @@ gftool/gfxattr/gfxattr-xml-long-value.sh
 gftool/gfxattr/gfxattr-size-limit.sh
 gftool/gfxattr/gfxattr-xml-size-limit.sh
 gftool/gfxattr/gfxattr-xml-non-utf8-value.sh
+gftool/gfxattr/gfxattr-writing-host.sh
 gftool/gfncopy/gfncopy-s.sh
 gftool/gfncopy/gfncopy-S-repattr.sh
 gftool/gfncopy/gfncopy-C.sh

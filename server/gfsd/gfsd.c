@@ -101,6 +101,8 @@
 #define COMPAT_OLD_GFS_PROTOCOL
 
 #define FAILOVER_SIGNAL	SIGUSR1
+/* sent by the back channel process, only for type_client */
+#define CLAIM_SIGNAL	SIGUSR2
 
 #define LOCAL_SOCKDIR_MODE	0755
 #define LOCAL_SOCKET_MODE	0777
@@ -165,6 +167,9 @@ static volatile sig_atomic_t my_type = type_listener;
 /* available only if USING_PIPE_FOR_FAILOVER_SIGNAL(my_type) */
 static int failover_notify_recv_fd = -1;
 static int failover_notify_send_fd = -1;
+/* the bytes written to failover_notify_send_fd */
+#define FAILOVER_EVENT	'F'	/* FAILOVER_SIGNAL */
+#define CLAIM_EVENT	'C'	/* CLAIM_SIGNAL */
 
 pid_t master_gfsd_pid;
 pid_t back_channel_gfsd_pid = -1;
@@ -600,10 +605,19 @@ failover_handler(int signo)
 {
 	if (!USING_PIPE_FOR_FAILOVER_SIGNAL(my_type))
 		return; /* nothing to do */
-	fd_event_notify(failover_notify_send_fd);
+	fd_event_notify_value(failover_notify_send_fd, FAILOVER_EVENT);
 }
 
-void
+static void
+claim_handler(int signo)
+{
+	if (my_type != type_client)
+		return; /* nothing to do */
+	fd_event_notify_value(failover_notify_send_fd, CLAIM_EVENT);
+}
+
+/* returns the byte which is read, or -1 */
+int
 fd_event_notified(int event_fd,
 	int do_logging, const char *event_name, const char *diag)
 {
@@ -621,28 +635,42 @@ fd_event_notified(int event_fd,
 		gflog_error(GFARM_MSG_1004475,
 		    "%s: %s notified: size expected %zd but %zd",
 		    event_name, diag, sizeof dummy, rv);
+	else
+		return ((unsigned char)dummy[0]);
+	return (-1);
 }
 
 /* NOTE: this function is called from a signal handler */
 void
-fd_event_notify(int event_fd)
+fd_event_notify_value(int event_fd, char value)
 {
 	char dummy[1];
 	ssize_t rv;
 
 	if (event_fd == -1)
 		abort();
-	dummy[0] = 0;
+	dummy[0] = value;
 	rv = write(event_fd, dummy, sizeof dummy);
+	/* the pipe for a failover is full, i.e. it is already notified */
+	if (rv == -1 && (errno == EAGAIN || errno == EWOULDBLOCK))
+		return;
 	if (rv != sizeof dummy)
 		abort(); /* cannot call assert() from a signal handler */
 }
 
-static void
+/* NOTE: this function is called from a signal handler */
+void
+fd_event_notify(int event_fd)
+{
+	fd_event_notify_value(event_fd, 0);
+}
+
+/* returns FAILOVER_EVENT, CLAIM_EVENT, or -1 */
+static int
 failover_notified(int do_logging, const char *diag)
 {
-	fd_event_notified(failover_notify_recv_fd,
-	    do_logging, "failover", diag);
+	return (fd_event_notified(failover_notify_recv_fd,
+	    do_logging, "failover", diag));
 }
 
 /*
@@ -714,7 +742,7 @@ sleep_or_wait_failover_recv_fd(int seconds)
 	rv = sleep_or_wait_fds(seconds, failover_notify_recv_fd + 1, &fds,
 	    diag);
 #endif /* !HAVE_POLL */
-	if (rv == 0)
+	if (rv == 0) /* this is connecting to gfmd, which handles it */
 		failover_notified(debug_mode, diag);
 	return (rv);
 }
@@ -948,6 +976,8 @@ free_gfm_server(void)
 	gfm_server = NULL;
 }
 
+static void file_table_claim_write_open(const char *);
+
 static void
 reconnect_gfm_server_for_failover(const char *diag)
 {
@@ -966,19 +996,22 @@ reconnect_gfm_server_for_failover(const char *diag)
 		    diag, gfarm_error_string(e));
 	}
 	fd_usable_to_gfmd = 0;
+	file_table_claim_write_open(diag);
 }
 
 /*
  * the connection to gfmd was replaced without
  * reconnect_gfm_server_for_failover(), e.g. during a registration to
  * /lost+found: the new connection does not know the descriptors which
- * this process opened.
+ * this process opened, nor the claims.
  */
 void
 gfm_server_reconnected(void)
 {
-	if (my_type == type_client)
+	if (my_type == type_client) {
 		fd_usable_to_gfmd = 0;
+		file_table_claim_write_open("gfm_server_reconnected");
+	}
 }
 
 
@@ -1000,11 +1033,14 @@ do_fork(enum gfsd_type new_type)
 	       (my_type == type_write_verify_controller &&
 		new_type == type_write_verify));
 
-	/* block FAILOVER_SIGNAL to prevent race condition */
+	/* block FAILOVER_SIGNAL and CLAIM_SIGNAL to prevent race condition */
 	if (sigemptyset(&new) == -1)
 		fatal(GFARM_MSG_1004108, "sigemptyset(): %s", strerror(errno));
 	if (sigaddset(&new, FAILOVER_SIGNAL) == -1)
 		fatal(GFARM_MSG_1004109, "sigaddset(FAILOVER_SIGNAL): %s",
+		    strerror(errno));
+	if (sigaddset(&new, CLAIM_SIGNAL) == -1)
+		fatal(GFARM_MSG_UNFIXED, "sigaddset(CLAIM_SIGNAL): %s",
 		    strerror(errno));
 	if (sigprocmask(SIG_BLOCK, &new, &old) == -1)
 		fatal(GFARM_MSG_1004110, "sigprocmask: block failover: %s",
@@ -1068,6 +1104,16 @@ do_fork(enum gfsd_type new_type)
 				    strerror(errno));
 			failover_notify_recv_fd = pipefds[0];
 			failover_notify_send_fd = pipefds[1];
+			/*
+			 * not to block in the signal handlers, when this
+			 * process does not read the pipe for a long time
+			 */
+			if (fcntl(failover_notify_send_fd, F_SETFL,
+			    fcntl(failover_notify_send_fd, F_GETFL, NULL) |
+			    O_NONBLOCK) == -1)
+				fatal(GFARM_MSG_UNFIXED,
+				    "failover pipe O_NONBLOCK: %s",
+				    strerror(errno));
 		} else {
 			if (failover_notify_recv_fd != -1)
 				close(failover_notify_recv_fd);
@@ -1611,6 +1657,7 @@ struct file_entry {
 #define FILE_FLAG_DIGEST_ERROR	0x100
 #define FILE_FLAG_CLOSE_DELAYED	0x200	/* see close_delayed_add() */
 #define FILE_FLAG_CKSUM_SET_REFUSED 0x400 /* see close_sends_cksum() */
+#define FILE_FLAG_CLOSE_DONE	0x800	/* see file_entry_is_write_open() */
 	/*
 	 * if (md_type_name != NULL)
 	 *	md_ctx was initialized, and EVP_DigestFinal() has to be called,
@@ -2757,6 +2804,82 @@ file_table_for_each(void (*callback)(struct gfp_xdr *, void *, gfarm_int32_t),
 	}
 }
 
+/*
+ * a descriptor which is open for writing, and whose close gfmd has not
+ * handled yet
+ *
+ * FILE_FLAG_CLOSE_DONE: gfmd handled the close, and this is a reconnection
+ * after that, e.g. to register the file to /lost+found.  a claim of it
+ * would not be released.
+ */
+static int
+file_entry_is_write_open(struct file_entry *fe)
+{
+	return (fe->local_fd != -1 &&
+	    (fe->flags & FILE_FLAG_WRITABLE) != 0 &&
+	    (fe->flags & FILE_FLAG_CLOSE_DONE) == 0);
+}
+
+static int
+file_table_has_write_open(void)
+{
+	gfarm_int32_t net_fd;
+
+	if (file_table == NULL)
+		return (0);
+	for (net_fd = 0; net_fd < file_table_size; net_fd++) {
+		if (file_entry_is_write_open(&file_table[net_fd]))
+			return (1);
+	}
+	return (0);
+}
+
+/*
+ * tell the new gfmd the files which this process still has open for
+ * writing.  the gfmd knows that there are writers on this host by its
+ * record, but does not know which process they belong to.  by this,
+ * the gfmd can notice that the files are not closed if this process dies,
+ * and can forget the writers which nobody claims.
+ * the files are closed by GFM_PROTO_FHCLOSE_WRITE as before.
+ */
+static void
+file_table_claim_write_open(const char *diag)
+{
+	gfarm_error_t e;
+	gfarm_int32_t net_fd;
+	struct file_entry *fe;
+
+	if (file_table == NULL || gfm_server == NULL)
+		return;
+
+	for (net_fd = 0; net_fd < file_table_size; net_fd++) {
+		fe = &file_table[net_fd];
+		if (!file_entry_is_write_open(fe))
+			continue;
+		e = gfm_client_write_open_claim(gfm_server, fe->ino, fe->gen,
+		    (gfarm_int32_t)getpid());
+		if (e == GFARM_ERR_NO_ERROR)
+			gflog_info(GFARM_MSG_UNFIXED,
+			    "%s: inode %lld:%lld: claimed as write-opened",
+			    diag, (long long)fe->ino, (long long)fe->gen);
+		else
+			/*
+			 * GFARM_ERR_NO_SUCH_OBJECT is the normal case: the
+			 * gfmd did not fail over, or the file was opened
+			 * after the failover
+			 */
+			gflog_message(GFARM_MSG_UNFIXED,
+			    e == GFARM_ERR_NO_SUCH_OBJECT ?
+			    LOG_DEBUG : LOG_NOTICE,
+			    __FILE__, __LINE__, __func__,
+			    "%s: inode %lld:%lld: not claimed: %s",
+			    diag, (long long)fe->ino, (long long)fe->gen,
+			    gfarm_error_string(e));
+		if (IS_CONNECTION_ERROR(e))
+			return; /* will be claimed after the next reconnect */
+	}
+}
+
 int
 gfs_open_flags_localize(int open_flags)
 {
@@ -3750,7 +3873,8 @@ fhclose_result(struct file_entry *fe, gfarm_uint64_t *cookie_p,
 		    (flags & GFM_PROTO_CLOSE_WRITE_GENERATION_UPDATE_NEEDED))
 			*gen_update_result_p = update_local_file_generation(
 			    fe, old_gen, new_gen,
-			    "an update conflict is caused by gfmd failover");
+			    "an update conflict, the file was updated "
+			    "while the connection to gfmd was lost");
 		return (e);
 	} else if (fe->flags & FILE_FLAG_READ) {
 		return (gfm_client_fhclose_read_result(gfm_server));
@@ -4036,10 +4160,13 @@ copy_to_lost_found(struct file_entry *fe)
 	int fd = fe->local_fd_rdonly != -1 ? fe->local_fd_rdonly :
 	    fe->local_fd;
 
+	fe->flags |= FILE_FLAG_CLOSE_DONE;
 	if (register_to_lost_found(1, fd, fe->ino, fe->gen)
 	    == GFARM_ERR_NO_ERROR) {
-		gflog_notice(GFARM_MSG_1004193, "lost file due to write "
-		    "conflict is moved to /lost+found/%016llX%016llX-%s",
+		gflog_warning(GFARM_MSG_UNFIXED, "inode %lld:%lld: "
+		    "what was written is not reflected to the file, "
+		    "it is saved as /lost+found/%016llX%016llX-%s",
+		    (long long)fe->ino, (long long)fe->gen,
 		    (unsigned long long)fe->ino, (unsigned long long)fe->gen,
 		    canonical_self_name);
 		lost_found_copied_remove(fe, fd);
@@ -4056,6 +4183,7 @@ abandoned_to_lost_found(struct file_entry *fe)
 {
 	int fd = fe->local_fd_rdonly != -1 ? fe->local_fd_rdonly : fe->local_fd;
 
+	fe->flags |= FILE_FLAG_CLOSE_DONE;
 	if (fe->size == 0)
 		return;
 	/*
@@ -4285,8 +4413,12 @@ close_fd(struct gfp_xdr *client, gfarm_int32_t fd, struct file_entry *fe,
 		    (long long)fe->ino, (long long)fe->gen,
 		    fe->md_type_name, (int)fe->md_strlen, fe->md_string);
 	}
-	if (!IS_CONNECTION_ERROR(e))
+	if (!IS_CONNECTION_ERROR(e)) {
+		/* the close is retried in the read_only mode */
+		if (e != GFARM_ERR_READ_ONLY_FILE_SYSTEM)
+			fe->flags |= FILE_FLAG_CLOSE_DONE;
 		unknown_file_held_register(diag);
+	}
 	return (e);
 }
 
@@ -4297,7 +4429,26 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 	gfarm_uint64_t cookie;
 	gfarm_int32_t gen_update_result = -1;
 
-	if ((e = fhclose_request(fe))!= GFARM_ERR_NO_ERROR)
+	/*
+	 * a file which is opened for writing but is not written is not
+	 * closed by GFM_PROTO_FHCLOSE_WRITE.  tell gfmd that this process
+	 * does not write the file any more, see file_table_claim_write_open().
+	 * the error is ignored except a connection error, since gfmd does
+	 * not know this writer unless the gfmd failed over.
+	 */
+	e = GFARM_ERR_NO_ERROR;
+	if ((fe->flags & (FILE_FLAG_WRITABLE|FILE_FLAG_WRITTEN)) ==
+	    FILE_FLAG_WRITABLE) {
+		e = gfm_client_write_open_release(gfm_server,
+		    fe->ino, fe->gen);
+		if (!IS_CONNECTION_ERROR(e))
+			e = GFARM_ERR_NO_ERROR;
+	}
+	if (e != GFARM_ERR_NO_ERROR)
+		gflog_gfmd_problem(GFARM_MSG_UNFIXED, e,
+		    "%s: write open release: %s", diag,
+		    gfarm_error_string(e));
+	else if ((e = fhclose_request(fe)) != GFARM_ERR_NO_ERROR)
 		gflog_gfmd_problem(GFARM_MSG_1003344, e,
 		   "%s: fhclose request: %s", diag, gfarm_error_string(e));
 	else if ((e = fhclose_result(fe, &cookie, &gen_update_result))
@@ -4321,7 +4472,8 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 				gflog_gfmd_problem(GFARM_MSG_1003509, e,
 				    "inode %lld generation %lld -> %lld: "
 				    "error occurred during close operation "
-				    "for writing after gfmd failover: %s",
+				    "for writing after reconnecting to gfmd: "
+				    "%s",
 				    (long long)fe->ino, (long long)fe->gen,
 				    (long long)fe->new_gen,
 				    gfarm_error_string(e));
@@ -4329,7 +4481,8 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 				gflog_gfmd_problem(GFARM_MSG_1003510, e,
 				    "inode %lld generation %lld: "
 				    "error occurred during close operation "
-				    "for writing after gfmd failover: %s",
+				    "for writing after reconnecting to gfmd: "
+				    "%s",
 				    (long long)fe->ino, (long long)fe->gen,
 				    gfarm_error_string(e));
 			/* the close is retried in the read_only mode */
@@ -4368,8 +4521,12 @@ fhclose_fd(struct gfp_xdr *client, struct file_entry *fe, const char *diag)
 		}
 	}
 
-	if (!IS_CONNECTION_ERROR(e))
+	if (!IS_CONNECTION_ERROR(e)) {
+		/* the close is retried in the read_only mode */
+		if (e != GFARM_ERR_READ_ONLY_FILE_SYSTEM)
+			fe->flags |= FILE_FLAG_CLOSE_DONE;
 		unknown_file_held_register(diag);
+	}
 	return (e);
 }
 
@@ -4576,15 +4733,19 @@ close_fd_somehow_common(struct gfp_xdr *client,
 				reconnected = 1;
 			}
 			if (e != GFARM_ERR_NO_ERROR) {
-				gflog_error(GFARM_MSG_UNFIXED,
-				    "fhclose_fd: inode %lld generation %lld: "
-				    "%s", (long long)fe->ino,
-				    (long long)fe->gen,
-				    gfarm_error_string(e));
+				/* fhclose_fd() logs that, if it was written */
+				if ((fe->flags & FILE_FLAG_WRITTEN) == 0)
+					gflog_error(GFARM_MSG_UNFIXED,
+					    "fhclose_fd: inode %lld "
+					    "generation %lld: %s",
+					    (long long)fe->ino,
+					    (long long)fe->gen,
+					    gfarm_error_string(e));
 			} else if (reconnected)
 				failedover = 1;
 		}
 	}
+	fe->flags |= FILE_FLAG_CLOSE_DONE;
 	unknown_file_held_give_up(e, diag);
 	close_delayed_done(fe, e);
 	if (fe->flags & FILE_FLAG_DIGEST_ERROR) {
@@ -5524,6 +5685,8 @@ replica_added(struct gfp_xdr *client, gfarm_int32_t net_fd,
 	gfarm_error_t e;
 	static const char diag[] = "GFM_PROTO_REPLICA_ADDED_CKSUM";
 
+	if (!fd_usable_to_gfmd) /* reconnected to gfmd during the transfer */
+		return (GFARM_ERR_GFMD_FAILED_OVER);
 	if ((e = gfm_client_compound_put_fd_request(net_fd, diag))
 	    != GFARM_ERR_NO_ERROR)
 		gflog_gfmd_problem(GFARM_MSG_1004147, e,
@@ -7520,6 +7683,80 @@ wait_2fds(int fd0, int fd1, const char *diag)
 	return (wait_3fds(fd0, fd1, -1, diag));
 }
 
+/*
+ * whether the connection to gfmd is not broken, i.e. it is to the master
+ * gfmd, which knows the files that this process opened by it, and the
+ * claims that this process sent by it.
+ * if the connection is half-open, this waits for network_receive_timeout.
+ */
+static int
+gfm_server_is_alive(void)
+{
+	gfarm_error_t e, e2;
+	/* avoid gcc warning "passing arg 3 from incompatible pointer type" */
+	const char *n = canonical_self_name;
+	struct gfarm_host_info self_info;
+
+	if (gfm_server == NULL)
+		return (0);
+	e = gfm_client_host_info_get_by_names(gfm_server,
+	    1, &n, &e2, &self_info);
+	if (e == GFARM_ERR_NO_ERROR && e2 == GFARM_ERR_NO_ERROR)
+		gfarm_host_info_free(&self_info);
+	return (!IS_CONNECTION_ERROR(e));
+}
+
+/*
+ * the back channel process connected to the master gfmd, which may not
+ * have told this process a failover.  claim the files which this process
+ * is writing.
+ * reconnecting makes the client recover from a failover, so this does not
+ * reconnect, unless that is needed.
+ */
+static void
+claim_requested(void)
+{
+	if (!file_table_has_write_open() || gfm_server_is_alive())
+		return;
+	reconnect_gfm_server_for_failover("claim signal");
+}
+
+/* failover_notify_recv_fd is readable */
+static void
+failover_pipe_notified(const char *diag)
+{
+	if (failover_notified(debug_mode, diag) == CLAIM_EVENT)
+		claim_requested();
+	else
+		reconnect_gfm_server_for_failover("failover signal");
+}
+
+/*
+ * a gfsd process for a client handles a failover of gfmd between the
+ * requests, see wait_client_request().  this does that during a transfer,
+ * since one request of GFS_PROTO_BULKWRITE or GFS_PROTO_BULKREAD may take
+ * longer than gfmd waits for the process to claim the files which it is
+ * writing.  the notification arrives when the new master is ready, so
+ * the transfer is suspended only for a connection to gfmd.
+ * a process which is not writing a file has nothing to claim, and
+ * leaves the notification until the transfer ends, since the peer of
+ * the transfer may time out if the connection to gfmd takes long.
+ */
+static void
+transfer_hook(void)
+{
+	static time_t checked = 0;
+	time_t now;
+	static const char diag[] = "transfer";
+
+	if (my_type != type_client || (now = time(NULL)) == checked)
+		return;
+	checked = now;
+	if (file_table_has_write_open() &&
+	    fd_is_ready(failover_notify_recv_fd, diag))
+		failover_pipe_notified(diag);
+}
+
 /* wait for a request of the client, and retry delayed closes meanwhile */
 static void
 wait_client_request(struct gfp_xdr *client, const char *diag)
@@ -7533,10 +7770,8 @@ wait_client_request(struct gfp_xdr *client, const char *diag)
 		}
 		rv = wait_3fds_timeout(gfp_xdr_fd(client),
 		    failover_notify_recv_fd, -1, msec, diag);
-		if ((rv & 2) != 0) {
-			failover_notified(debug_mode, diag);
-			reconnect_gfm_server_for_failover("failover signal");
-		}
+		if ((rv & 2) != 0)
+			failover_pipe_notified(diag);
 		if ((rv & 1) != 0)
 			break;
 	}
@@ -7551,10 +7786,8 @@ wait_fd_with_failover_pipe(int waiting_fd, const char *diag)
 		rv = wait_2fds(waiting_fd, failover_notify_recv_fd, diag);
 		if (rv == 0)
 			continue;
-		if ((rv & 2) != 0) {
-			failover_notified(debug_mode, diag);
-			reconnect_gfm_server_for_failover("failover signal");
-		}
+		if ((rv & 2) != 0)
+			failover_pipe_notified(diag);
 		if ((rv & 1) != 0)
 			break;
 	}
@@ -7722,14 +7955,8 @@ server(int client_fd, char *client_name, struct sockaddr *client_addr)
 			exit(1);
 		}
 		if (gfm_client_is_connection_error(
-		    gfp_xdr_flush(gfm_client_connection_conn(gfm_server)))) {
-			free_gfm_server();
-			if ((e = connect_gfm_server(client_name))
-			    != GFARM_ERR_NO_ERROR)
-				fatal(GFARM_MSG_UNFIXED,
-				    "%s: cannot connect to gfmd: %s, die",
-				    client_name, gfarm_error_string(e));
-		}
+		    gfp_xdr_flush(gfm_client_connection_conn(gfm_server))))
+			reconnect_gfm_server_for_failover("gfmd connection");
 		last_request = request;
 	}
 }
@@ -8638,6 +8865,16 @@ back_channel_server(void)
 			    "back channel supplement", gfarm_error_string(e));
 
 		gflog_debug(GFARM_MSG_1000563, "back channel mode");
+		/*
+		 * the processes for the clients may not know a failover of
+		 * gfmd: gfmd does not send the notification to a host
+		 * whose back channel is already connected.  ask them to
+		 * claim the files which they are writing, see
+		 * claim_requested().
+		 */
+		if (kill(-master_gfsd_pid, CLAIM_SIGNAL) == -1)
+			gflog_warning_errno(GFARM_MSG_UNFIXED,
+			    "kill(CLAIM_SIGNAL)");
 		for (;;) {
 			if (!gfp_xdr_recv_is_ready(bc_conn)) {
 				if (!watch_fds(bc_conn, async))
@@ -9271,6 +9508,10 @@ main(int argc, char **argv)
 	sa.sa_flags = SA_RESTART;
 	if (sigaction(FAILOVER_SIGNAL, &sa, NULL) == -1)
 		gflog_fatal_errno(GFARM_MSG_1004186, "sigaction(FAILOVER)");
+	sa.sa_handler = claim_handler;
+	if (sigaction(CLAIM_SIGNAL, &sa, NULL) == -1)
+		gflog_fatal_errno(GFARM_MSG_UNFIXED, "sigaction(CLAIM)");
+	gfs_transfer_hook = transfer_hook;
 
 	sa.sa_handler = cleanup_handler;
 	if (sigemptyset(&sa.sa_mask) == -1)

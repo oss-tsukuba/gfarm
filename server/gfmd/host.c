@@ -551,6 +551,11 @@ host_remove_internal(const char *hostname, int update_deadfilecopy)
 	h->removed_host_next = removed_host_list;
 	removed_host_list = h;
 
+	/*
+	 * this may add the host to the generation uncertain hosts, and
+	 * may make dead file copies on the host
+	 */
+	inode_recovered_writers_host_removed(h);
 	if (update_deadfilecopy)
 		dead_file_copy_host_removed(h);
 	inode_generation_uncertain_host_removed(h);
@@ -702,6 +707,20 @@ host_supports_status2_protocols(struct host *h)
 {
 	return (abstract_host_get_protocol_version(&h->ah)
 		>= GFS_PROTOCOL_VERSION_V2_7_13);
+}
+
+/*
+ * the gfsd sends GFM_PROTO_WRITE_OPEN_CLAIM after a failover of gfmd
+ *
+ * PREREQUISITE: nothing
+ * LOCKS: abstract_host::mutex
+ * SLEEPS: no
+ */
+int
+host_supports_write_open_claim(struct host *h)
+{
+	return (abstract_host_get_protocol_version(&h->ah)
+		>= GFS_PROTOCOL_VERSION_V2_8_14);
 }
 
 #ifdef COMPAT_GFARM_2_3

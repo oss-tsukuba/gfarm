@@ -435,7 +435,12 @@ failover_notify_thread(void *arg)
 	fsnodes = tmp;
 
 	for (i = 0; i < nfsnodes; i++) {
-		if (host_is_up(fsnodes[i])) /* already connected, skip */
+		/*
+		 * already connected, skip.  the back channel process of
+		 * the gfsd asks its processes to claim the files being
+		 * written instead, see back_channel_server() of gfsd
+		 */
+		if (host_is_up(fsnodes[i]))
 			continue;
 		if ((sock = udp_connect_to(
 		    host_name(fsnodes[i]), host_port(fsnodes[i]))) == -1)

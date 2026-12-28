@@ -1173,7 +1173,7 @@ process_close_or_abort_file(struct process *process, struct peer *peer, int fd,
 				if (abandoned ==
 				    INODE_REPLICA_ABANDON_PENDING) {
 					gflog_notice(GFARM_MSG_UNFIXED,
-					    "gfsd on %s@%s exited"
+					    "gfsd on %s@%s was disconnected"
 					    " without closing write-opened file"
 					    " (pid:%lld fd:%d). inode %llu:%llu"
 					    ": the replica on the host may be "
@@ -1190,7 +1190,7 @@ process_close_or_abort_file(struct process *process, struct peer *peer, int fd,
 					 * may be modified
 					 */
 					gflog_warning(GFARM_MSG_1005933,
-					    "gfsd on %s@%s exited"
+					    "gfsd on %s@%s was disconnected"
 					    " without closing write-opened file"
 					    " (pid:%lld fd:%d). inode %llu:%llu"
 					    ": the replica on the host may be "
@@ -1214,7 +1214,7 @@ process_close_or_abort_file(struct process *process, struct peer *peer, int fd,
 				    inum)) {
 					/* the only replica, see above */
 					gflog_notice(GFARM_MSG_1005934,
-					    "gfsd on %s@%s exited"
+					    "gfsd on %s@%s was disconnected"
 					    " without closing write-opened file"
 					    " (pid:%lld fd:%d). inode %llu:%llu"
 					    " might be modified, the gfsd will"
@@ -1226,7 +1226,7 @@ process_close_or_abort_file(struct process *process, struct peer *peer, int fd,
 					inode_check_pending_replication(fo);
 				} else {
 					gflog_warning(GFARM_MSG_1004354,
-					    "gfsd on %s@%s exited"
+					    "gfsd on %s@%s was disconnected"
 					    " without closing write-opened file"
 					    " (pid:%lld fd:%d). inode %llu:%llu"
 					    " might be modified, "

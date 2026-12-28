@@ -182,6 +182,15 @@ void inode_close_read(struct file_opening *, struct gfarm_timespec *, char **,
 	const char *);
 gfarm_error_t inode_fhclose_read(struct inode *, struct gfarm_timespec *);
 void inode_add_ref_spool_writers(struct inode *);
+void inode_recovered_writers_activate(void);
+gfarm_error_t inode_recovered_writer_claim(struct inode *, struct host *,
+	struct peer *, gfarm_int32_t);
+int inode_recovered_writer_release(struct inode *, struct host *,
+	struct peer *, int, const char *);
+void inode_recovered_writers_peer_free(struct peer *);
+int inode_recovered_writers_replica_lost(struct inode *, struct host *,
+	const char *);
+void inode_recovered_writers_host_removed(struct host *);
 void inode_del_ref_spool_writers(struct inode *);
 void inode_check_pending_replication(struct file_opening *);
 int inode_file_update(struct file_opening *, enum inode_close_mode,

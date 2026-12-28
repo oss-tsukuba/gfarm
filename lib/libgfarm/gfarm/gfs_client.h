@@ -139,6 +139,8 @@ gfarm_error_t gfs_client_recvfile(struct gfs_connection *,
 
 /* commonly used by both clients and gfsd */
 struct gfp_xdr;
+/* called at each record of the transfers below, if this is not NULL */
+extern void (*gfs_transfer_hook)(void);
 gfarm_error_t gfs_sendfile_common(struct gfp_xdr *, gfarm_int32_t *,
 	int, gfarm_off_t, gfarm_off_t, EVP_MD_CTX *, gfarm_off_t *);
 gfarm_error_t gfs_recvfile_common(struct gfp_xdr *, gfarm_int32_t *,
