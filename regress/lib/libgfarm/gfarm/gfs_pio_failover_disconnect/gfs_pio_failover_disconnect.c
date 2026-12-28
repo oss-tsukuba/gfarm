@@ -46,6 +46,7 @@
 #define	FLAP_POLL_INTERVAL	500	/* microseconds */
 #define	FAILOVER_WAIT	10	/* seconds to wait for a failover */
 #define	POLL_INTERVAL	10000	/* microseconds */
+#define	SHARER_INTERVAL	1000	/* microseconds between the shared reads */
 #define	TIME_LIMIT	60	/* seconds */
 
 static const char *program_name = "gfs_pio_failover_disconnect";
@@ -194,8 +195,16 @@ sharer_run(void *arg)
 
 	if (first_read(w, shared_gf) != GFARM_ERR_NO_ERROR)
 		return (NULL);
-	for (i = 0; !has_stopped(w); i++, progress(w))
+	for (i = 0; !has_stopped(w); i++, progress(w)) {
 		check_file(w, shared_gf, i);
+		/*
+		 * give the other sharer a chance to lock the file.  a mutex
+		 * is not fair, and this thread locks it again at once
+		 * otherwise, then the other one may not make progress
+		 * during FAILOVER_WAIT seconds.
+		 */
+		usleep(SHARER_INTERVAL);
+	}
 	return (NULL);
 }
 
