@@ -18,7 +18,10 @@
 
 #include <gfarm/gfarm.h>
 
+#include "gfutil.h"
 #include "thrsubr.h"
+
+#include "context.h"
 
 #include "config.h"
 #include "gfm_proto.h"	/* for GFARM_USE_GFS_PIO_INTERNAL_CKSUM_INFO */
@@ -144,6 +147,39 @@ gfs_pio_failover_check_retry(GFS_File gf, gfarm_error_t *ep)
 	return (0); /* DO NOT touch *ep, unless the file is not reopened */
 }
 
+/*
+ * gfs_pio_reopen_fd(), which waits for the filesystem nodes.
+ * gfmd refuses to open a file for writing with
+ * GFARM_ERR_NO_FILESYSTEM_NODE, if no host which has a replica is up,
+ * and that is usual right after a failover, until the gfsd reconnect
+ * to the new master gfmd.  wait for them as the scheduling does.
+ */
+static gfarm_error_t
+reopen_fd_with_wait(GFS_File gf,
+	struct gfm_connection **gfm_serverp, int *fdp, int *typep,
+	char **real_urlp, gfarm_ino_t *inump, gfarm_uint64_t *igenp)
+{
+	gfarm_error_t e;
+	struct timeval expiration_time;
+	int sleep_interval = 1;
+
+	gettimeofday(&expiration_time, NULL);
+	expiration_time.tv_sec += gfarm_ctxp->no_file_system_node_timeout;
+	for (;;) {
+		e = gfs_pio_reopen_fd(gf, gfm_serverp, fdp, typep, real_urlp,
+		    inump, igenp);
+		if (e != GFARM_ERR_NO_FILESYSTEM_NODE ||
+		    gfarm_timeval_is_expired(&expiration_time))
+			return (e);
+		gflog_info(GFARM_MSG_UNFIXED,
+		    "%s: sleep %d sec before the reopen at a gfmd failover: "
+		    "%s", gfs_pio_url(gf), sleep_interval,
+		    gfarm_error_string(e));
+		sleep(sleep_interval);
+		sleep_interval *= 2;
+	}
+}
+
 /* reopen `gf' in gfmd with the current connection, and follow it */
 static gfarm_error_t
 gfs_pio_reopen_gfm(struct gfarm_filesystem *fs, GFS_File gf)
@@ -156,7 +192,7 @@ gfs_pio_reopen_gfm(struct gfarm_filesystem *fs, GFS_File gf)
 	char *real_url = NULL;
 
 	/* increment ref count of gfm_server */
-	if ((e = gfs_pio_reopen_fd(gf, &gfm_server, &fd, &type, &real_url,
+	if ((e = reopen_fd_with_wait(gf, &gfm_server, &fd, &type, &real_url,
 	    &ino, &gen)) != GFARM_ERR_NO_ERROR) {
 		gflog_warning(GFARM_MSG_1003380,
 		    "WARNING: reopen operation on file descriptor for URL (%s)"

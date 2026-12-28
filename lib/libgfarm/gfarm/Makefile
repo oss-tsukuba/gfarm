@@ -312,7 +312,7 @@ gfs_pio.lo: $(GFUTIL_SRCDIR)/timer.h $(GFUTIL_SRCDIR)/nanosec.h $(GFUTIL_SRCDIR)
 gfs_pio_local.lo: gfs_proto.h gfs_client.h gfs_io.h gfs_pio.h gfs_pio_impl.h schedule.h context.h $(GFUTIL_SRCDIR)/timer.h gfm_proto.h gfs_profile.h
 gfs_pio_remote.lo: host.h config.h gfs_proto.h gfs_client.h gfs_io.h gfs_pio.h gfs_pio_impl.h schedule.h $(GFUTIL_SRCDIR)/timer.h gfm_proto.h gfs_profile.h context.h gfs_rdma.h
 gfs_pio_section.lo: $(GFUTIL_SRCDIR)/timer.h $(GFUTIL_SRCDIR)/gfutil.h context.h liberror.h gfs_profile.h host.h config.h gfm_proto.h gfm_client.h gfm_schedule.h gfs_client.h gfs_proto.h gfs_io.h gfs_pio.h gfs_pio_impl.h schedule.h filesystem.h gfs_failover.h $(GFUTIL_SRCDIR)/msgdigest.h $(GFUTIL_SRCDIR)/assert.h
-gfs_pio_failover.lo: $(GFUTIL_SRCDIR)/thrsubr.h config.h gfm_client.h gfs_client.h gfs_io.h gfs_pio.h gfs_pio_impl.h filesystem.h gfs_failover.h gfs_misc.h gfm_proto.h $(GFUTIL_SRCDIR)/assert.h
+gfs_pio_failover.lo: $(GFUTIL_SRCDIR)/gfutil.h $(GFUTIL_SRCDIR)/thrsubr.h context.h config.h gfm_client.h gfs_client.h gfs_io.h gfs_pio.h gfs_pio_impl.h filesystem.h gfs_failover.h gfs_misc.h gfm_proto.h $(GFUTIL_SRCDIR)/assert.h
 gfs_profile.lo: $(GFUTIL_SRCDIR)/timer.h context.h gfs_profile.h $(GFUTIL_SRCDIR)/thrsubr.h
 gfs_proto.lo: gfs_proto.h $(GFUTIL_SRCDIR)/msgdigest.h
 gfs_quota.lo: config.h quota_info.h
