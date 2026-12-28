@@ -12,11 +12,12 @@
  *
  * a thread which acquired a gfsd connection with the gfm_connection
  * before a failover set the gfsd connection, which is shared by
- * the threads, to the process of that gfm_connection.  the failover
- * count of the gfsd connection was the same as the current one,
- * so the gfsd connection was not reset again, and gfsd rejected
- * the descriptors of the current process with
- * GFARM_ERR_BAD_FILE_DESCRIPTOR.
+ * the threads, to the process of that gfm_connection.  the gfsd
+ * connection was not set to the current process again, and gfsd
+ * rejected the descriptors of the current process with
+ * GFARM_ERR_BAD_FILE_DESCRIPTOR.  now a gfsd connection belongs to
+ * one process for life, and another connection is made for another
+ * process.
  */
 
 #include <pthread.h>

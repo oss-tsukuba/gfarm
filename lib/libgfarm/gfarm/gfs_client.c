@@ -88,7 +88,6 @@ struct gfs_connection {
 
 	void *context; /* work area for RPC (esp. GFS_PROTO_COMMAND) */
 
-
 #ifdef HAVE_INFINIBAND
 	struct rdma_context *rdma_ctx; /* for client-gfsd rdma */
 #endif
@@ -830,10 +829,10 @@ gfs_client_connection_acquire_by_host(struct gfm_connection *gfm_server,
 }
 
 /*
- * It is possible for gfmd failover not to be detected
- * before acquiring gfs_connection.
- * If gfmd failover is not detected, pid is already
- * invalidated and pid must be reallocated.
+ * gfsd refused the process of *gfm_serverp, i.e. the gfmd which
+ * the process belongs to is gone, by a failover which may not be
+ * detected yet.  fail over, and replace *gfm_serverp by the current
+ * connection, which has another process.
  */
 static gfarm_error_t
 gfs_client_gfmd_failover_at_connect(
@@ -872,10 +871,7 @@ gfs_client_gfmd_failover_at_connect(
 		return (e);
 	}
 	gfm_client_connection_free(gfm_server);
-	/*
-	 * if gfm_server is related to GFS_File,
-	 * gfm_serverp is set to new gfm_conntion.
-	 */
+	/* the caller sees that its connection was replaced by this */
 	if (gfm_server_new != gfm_server)
 		*gfm_serverp = gfm_server_new;
 	return (GFARM_ERR_NO_ERROR);
@@ -981,7 +977,7 @@ gfs_client_connection_and_process_acquire(
 			 */
 			gflog_debug(GFARM_MSG_1003900,
 			    "gfsd connection is not set to the process of "
-			    "the current gfmd connection, making another one");
+			    "this gfmd connection, making another one");
 			gfs_client_purge_from_cache(gfs_server);
 			purged = 1;
 			e = GFARM_ERR_CONNECTION_ABORTED;
@@ -993,12 +989,12 @@ gfs_client_connection_and_process_acquire(
 			*gfs_serverp = gfs_server;
 			return (e);
 		}
-		gflog_debug(GFARM_MSG_1003903,
-		    "gfarm_client_process_set: %s", gfarm_error_string(e));
 		gfs_client_connection_free(gfs_server);
 
 		if (purged && --purged_nretries >= 0)
 			continue; /* make a new connection */
+		gflog_debug(GFARM_MSG_1003903,
+		    "gfarm_client_process_set: %s", gfarm_error_string(e));
 		if ((e == GFARM_ERR_NO_SUCH_PROCESS ||
 		    e == GFARM_ERR_GFMD_FAILED_OVER) &&
 		    --failover_nretries >= 0) {

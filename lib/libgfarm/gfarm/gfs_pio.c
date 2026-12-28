@@ -108,7 +108,7 @@ gfarm_gfs_pio_static_term(struct gfarm_context *ctxp)
 static void
 gfs_pio_mutex_init(pthread_mutex_t *mutex, const char *where)
 {
-	/* recursive lock may not be necessary but just in case */
+	/* recursive: gfs_pio_failover() may lock it again */
 	gfarm_mutex_recursive_init(mutex, where, "GFS_File");
 }
 
@@ -876,7 +876,6 @@ gfs_pio_close_getgen(GFS_File gf, gfarm_uint64_t *igenp)
 		if (e_save == GFARM_ERR_NO_ERROR)
 			e_save = e;
 	}
-
 
 #ifdef GFARM_USE_OPENSSL
 	if ((gf->mode &

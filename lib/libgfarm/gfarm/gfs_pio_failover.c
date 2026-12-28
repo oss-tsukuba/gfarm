@@ -6,11 +6,7 @@
 #include <stdlib.h>	/* for free */
 
 #include <unistd.h>
-#include <sys/stat.h>
-#include <sys/socket.h>
 #include <sys/time.h>
-#include <fcntl.h>
-#include <errno.h>
 #include <assert.h>
 #include <pthread.h>
 
@@ -82,11 +78,11 @@ gfs_pio_should_failover_at_gfs_open(GFS_File gf, gfarm_error_t e)
 #ifndef __KERNEL__	/* failover */
 	struct gfarm_filesystem *fs;
 
+	if (gfs_pio_should_failover(gf, e))
+		return (1);
 	fs = gfarm_filesystem_get_by_connection(gfs_pio_metadb(gf));
 	if (gfarm_filesystem_in_failover_process(fs))
 		return (0);
-	if (e == GFARM_ERR_GFMD_FAILED_OVER || gfs_pio_file_is_stale(gf))
-		return (1);
 	if (e == GFARM_ERR_BAD_FILE_DESCRIPTOR) {
 		gflog_warning(GFARM_MSG_1005740,
 		    "file %s, inode: %llu:%llu, fd %d: %s",
@@ -195,8 +191,7 @@ gfs_pio_reopen_gfm(struct gfarm_filesystem *fs, GFS_File gf)
 	if ((e = reopen_fd_with_wait(gf, &gfm_server, &fd, &type, &real_url,
 	    &ino, &gen)) != GFARM_ERR_NO_ERROR) {
 		gflog_warning(GFARM_MSG_1003380,
-		    "WARNING: reopen operation on file descriptor for URL (%s)"
-		    " failed: %s",
+		    "%s: reopen on gfmd at a gfmd failover failed: %s",
 		    gfs_pio_url(gf),
 		    gfarm_error_string(e));
 		free(real_url);
@@ -220,7 +215,7 @@ gfs_pio_reopen_gfm(struct gfarm_filesystem *fs, GFS_File gf)
 		free(real_url);
 		gf->error = e;
 		gflog_warning(GFARM_MSG_1003381,
-		    "WARNING: reopen operation on pio for URL (%s) failed: %s",
+		    "%s: not reopened at a gfmd failover: %s",
 		    gfs_pio_url(gf), gfarm_error_string(e));
 		return (e);
 	}
@@ -537,8 +532,6 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 		    "connection to metadb server was failed over successfully");
 	} else {
 		gfarm_filesystem_set_failover_detected(fs, 1);
-		if (e == GFARM_ERR_NO_ERROR)
-			e = GFARM_ERR_OPERATION_TIMED_OUT;
 		gflog_debug(GFARM_MSG_1003392,
 		    "failover failed: %s", gfarm_error_string(e));
 	}
@@ -638,14 +631,29 @@ file_failover(GFS_File gf)
 			/* if old gfm_connection is alive, fd must be closed */
 			(void)gfm_close_fd(gf->gfm_server, gf->fd, NULL, NULL);
 			gf->fd = -1;
+			if (e_leave == GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY) {
+				/*
+				 * gfmd is read-only, and the gfsd completes
+				 * the close later, see
+				 * gfs_pio_view_section_close().  the file
+				 * cannot be reopened for writing until then.
+				 */
+				gflog_debug(GFARM_MSG_UNFIXED,
+				    "%s: close on gfsd for a failover: %s",
+				    gfs_pio_url(gf),
+				    gfarm_error_string(e_leave));
+				gf->error = e_leave;
+				return (e_leave);
+			}
 			if (e_leave != GFARM_ERR_NO_ERROR &&
 			    e_leave != GFARM_ERR_GFMD_FAILED_OVER) {
 				if ((gf->mode & GFS_FILE_MODE_WRITE) != 0) {
 					gflog_warning(GFARM_MSG_UNFIXED,
-					    "%s: close on gfsd before "
+					    "%s: close on %s before "
 					    "the reopen at a gfmd failover "
 					    "failed, written data may be "
 					    "lost: %s", gfs_pio_url(gf),
+					    gfs_client_hostname(sc),
 					    gfarm_error_string(e_leave));
 					gf->error = e_leave;
 					return (e_leave);
@@ -672,8 +680,9 @@ file_failover(GFS_File gf)
 			}
 			if (e != GFARM_ERR_GFMD_FAILED_OVER) {
 				gflog_warning(GFARM_MSG_UNFIXED,
-				    "%s: reopen on gfsd at a gfmd failover "
+				    "%s: reopen on %s at a gfmd failover "
 				    "failed: %s", gfs_pio_url(gf),
+				    gfs_client_hostname(sc),
 				    gfarm_error_string(e));
 				gf->error = e;
 			}

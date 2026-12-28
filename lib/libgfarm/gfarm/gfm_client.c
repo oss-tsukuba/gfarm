@@ -1140,7 +1140,7 @@ check_connection_or_purge(struct gfm_connection *gfm_server,
 	    gfm_client_is_connection_valid(gfm_server)) {
 		gfm_client_purge_from_cache(gfm_server);
 		/*
-		 * failover-detected flag must always be incremented
+		 * failover-detected flag must always be set
 		 * at purging gfm_connection to replace gfm_connection
 		 * in gfarm_url_parse_metadb(),
 		 * gfs_client_connection_and_process_acquire().

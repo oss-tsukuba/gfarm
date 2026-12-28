@@ -23,8 +23,9 @@ struct gfarm_filesystem {
 	/*
 	 * detected failover but not yet recovered.
 	 *
-	 * gfm_connection MUST NOT be acquired without calling
-	 * gfs_pio_failover() when failover_detected is true.
+	 * gfm_connection MUST NOT be acquired without failing over
+	 * (gfm_client_connection_failover_pre_connect()), when
+	 * failover_detected is true.
 	 *
 	 * threads read and write it without a lock, as a hint.
 	 * a thread which misses it detects the failover by an error.

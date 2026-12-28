@@ -12,7 +12,7 @@
  *
  * Then the connection is broken also while a failover is in progress.
  * The threads may get errors then, e.g. a file whose reopen fails keeps
- * failing (#1444), but the process must not crash or hang, a read must
+ * its error, but the process must not crash or hang, a read must
  * not return the data of another file, and a new operation must succeed
  * after that.  Every GFS_File is of a different file with different
  * contents for this.

@@ -111,7 +111,7 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
   - 接続確立時の初期の通信エラー（ホストと通信できない、認証・process allocの
     通信エラー）についてのリトライ処理を含む。
 
-  - gfm_connection フェイルオーバは以下の以下のケースを考慮している。
+  - gfm_connection フェイルオーバは以下のケースを考慮している。
 
     o: 切断しない   x: 切断する
 
@@ -171,7 +171,7 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
 
 * 方法1. gfmd へアクセスする際、フェイルオーバ機能付きの関数を呼ぶ
 
-  libgfarm 実装者が使うファイルオーバ対応関数は以下のとおりである。
+  libgfarm 実装者が使うフェイルオーバ対応関数は以下のとおりである。
   (以下の関数を内部で呼んでいる関数は省略した)
 
   gfm_connection取得
@@ -251,19 +251,20 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
   方法1., 2. 以外でgfmdフェイルオーバを検知するようなケースはおそらくない
   であろうし、そのような実装状況になったときは、方法1., 2.を使えないか検討
   しなければならない。
-  現状では唯一、gfs_client_connection_and_process_acquire() 内で方法3.を
+  現状では、gfs_client_connection_and_process_acquire() 内
+  (gfs_client_gfmd_failover_at_connect()) と gfs_statfsnode.c で方法3.を
   使っている。
 
 * gfmd connection フェイルオーバしない gfmd アクセス
 
   gfmd へアクセスする処理の中で、gfm_close_fd() だけは gfmd フェイルオーバ
-  を検知しても gfmd connection ファイルオーバを行わない。 gfm_close_fd()
+  を検知しても gfmd connection フェイルオーバを行わない。 gfm_close_fd()
   の後はファイル操作を何もしない可能性が高いため、
   フェイルオーバを敢えて避けた。
 
 * failover count
 
-  gfm_connecton フェイルオーバが実行されると
+  gfm_connection フェイルオーバが実行されると
   gfarm_filesystem_failover_count() がインクリメントされる。
   gfm_connection は作られたときの値を failover_count に持つ。これが
   gfarm_filesystem_failover_count() より小さい gfm_connection は、
@@ -280,10 +281,20 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
 
 * gfarm_filesystem_failover_detected()
 
-  gfarm_filesystem_failover_detected() は gfm_client_*() で gfmd へアクセス
-  した際に通信エラーが発生すると真に設定される。
-  gfarm_filesystem_failover_detected() が真の場合、次に gfmd へアクセスする
-  までにフェイルオーバ処理を行わなければならない。
+  gfarm_filesystem_failover_detected() は以下の場合に真に設定される。
+
+  - gfm_client_*() で gfmd へアクセスした際に通信エラーが発生し、その
+    gfm_connection がまだキャッシュにある (ファイルシステムの現在の
+    接続である) 場合。まだ開き直されていない GFS_File が持つ古い
+    gfm_connection のエラーでは設定しない。
+  - gfs_pio_close() で gfsd が GFARM_ERR_GFMD_FAILED_OVER を返し、その
+    GFS_File がまだ開き直されていないものではない場合。
+  - failover0() が gfmd への再接続に失敗した場合。
+
+  真の場合、次に gfm_connection を獲得する前にフェイルオーバ処理を
+  行わなければならない (gfarm_url_parse_metadb() が
+  gfm_client_connection_failover_pre_connect() を呼ぶ)。failover0() が
+  再接続に成功すると偽に戻る。
 
 * gfm_connection フェイルオーバとスレッド
 
@@ -313,8 +324,9 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     (failover_by_self())。自分の終了を待つことになるからである。
     failover0() は GFARM_ERR_OPERATION_NOT_PERMITTED を返す。
 
-  - gfarm_filesystem の in_failover_process は、そのファイルシステムの
-    フェイルオーバスレッドを記録し、gfarm_filesystem_in_failover_process()
+  - gfarm_filesystem は、フェイルオーバ処理中かどうか
+    (in_failover_process) と、そのフェイルオーバスレッド
+    (failover_thread) を記録し、gfarm_filesystem_in_failover_process()
     は呼び出したスレッドがそのフェイルオーバスレッドかどうかを返す。
     フェイルオーバスレッドは、フェイルオーバ処理中の RPC のエラーで
     フェイルオーバ処理を始めず (gfm_client_connection_should_failover()
@@ -332,8 +344,8 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     古い gfm_connection でエラーになるたびに、新しいフェイルオーバ処理が
     起きないようにするためである。
 
-  - failover0() は、渡された gfm_connection の参照カウントを増やして
-    から待つ。呼び出し側が参照を保持していない場合 (GFS_Dir の
+  - failover0() の呼び出し側 (failover()) は、渡す gfm_connection の
+    参照カウントを増やしておき、failover0() が最後に解放する。呼び出し側が参照を保持していない場合 (GFS_Dir の
     gfm_connection など)、待っている間に他のスレッドが解放しうる
     からである。
 
@@ -437,8 +449,18 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
      (3) 新しい gfm_connection で GFM_PROTO_OPEN を呼び、新しい fd を
          設定する (gfs_pio_reopen_gfm())。パスが別のファイルを指すように
          なっていれば GFARM_ERR_STALE_FILE_HANDLE とする。
+         GFARM_ERR_NO_FILESYSTEM_NODE であれば、
+         no_file_system_node_timeout の範囲で待って再試行する。
+         フェイルオーバの直後は、gfsd が新しい gfmd に接続するまで、
+         複製を持つホストが一つも up でないことがあり、gfmd は書き込み
+         用の open をこのエラーで拒否するからである。
      (4) スケジュール済みなら、新しいプロセスに設定された gfs_connection
          を獲得し、gfsd 上で開き直す (view_reopen)。
+
+     途中で GFARM_ERR_GFMD_FAILED_OVER になれば、(1) からやり直す
+     (NUM_FAILOVER_RETRY 回まで)。gfsd が新しい gfmd に接続し直して
+     プロセスを拒否した場合 (GFS_File は現在の gfm_connection を持つ) は、
+     やり直す前にもう一度 gfmd への再接続を行ない、新しいプロセスを得る。
 
   [補足]
 
@@ -455,11 +477,22 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     クライアントが開き直さなくても gfmd は書き込み中であることを知る。
 
   - 開き直しに失敗すると GFS_File.fd は -1 になり、GFS_File.error に
-    原因が設定される。原因が gfmd との接続エラーや
-    GFARM_ERR_GFMD_FAILED_OVER であれば、次に使われたときにもう一度
-    開き直す。それ以外では、その GFS_File は以後使えない
+    原因が設定される (gfs_pio_failover())。GFS_File.error が残っている
+    間、読み書きはそのエラーを返し、開き直しを試みない
     (gfs_file_is_given_up()、gfs_pio_not_reopened_error())。
+    gfs_pio_seek() や gfs_pio_truncate() は GFS_File.error を消すので、
+    その後で使われると、もう一度開き直しを試みる。開き直しは inode を
+    確かめるので、別のファイルを誤って使うことはない。
 
   - 書き込み用に開いた GFS_File で (1) が失敗すると
     (GFARM_ERR_GFMD_FAILED_OVER を除く)、書き込んだ内容が失われた
-    可能性があるので、開き直さずにそのエラーを返し、警告を記録する。
+    可能性があるので、そのエラーを返し、警告を記録する。
+    GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY (gfmd が読み込み専用モード) の
+    場合は、gfsd が後で close を完了するので警告せず、そのエラーを返す。
+
+  - 開き直した書き込み用の GFS_File は、クライアントが計算した
+    チェックサムを close で送らない (GFS_FILE_MODE_DIGEST_CALC を
+    落とす)。開き直す前の内容は既に gfsd が報告しているからである。
+
+  - まだ開き直されていない GFS_File の close は、古い接続のエラーを
+    無視し、gfarm_filesystem_failover_detected() を設定しない。

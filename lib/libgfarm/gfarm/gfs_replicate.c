@@ -125,7 +125,6 @@ gfs_replicate_file_to(const char *file, const char *dsthost, int flags)
 	   flags /* | GFS_REPLICATE_FILE_WAIT */));
 }
 
-
 /* try a replication of gf once.  the caller must hold gf->mutex. */
 static gfarm_error_t
 replicate_from_to_once(GFS_File gf, char *srchost, int srcport,
