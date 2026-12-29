@@ -34,7 +34,7 @@ struct gfs_pio_ops {
 		int, gfarm_off_t, gfarm_off_t, gfarm_off_t *);
 	gfarm_error_t (*view_sendfile)(GFS_File, gfarm_off_t,
 		int, gfarm_off_t, gfarm_off_t, gfarm_off_t *);
-	void (*view_revoke)(GFS_File);
+	gfarm_error_t (*view_leave)(GFS_File);
 };
 
 struct gfm_connection;
@@ -109,19 +109,7 @@ struct gfs_file {
 	struct gfs_pio_internal_cksum_info md;
 	EVP_MD_CTX *md_ctx;
 
-	/* opening files */
-	GFARM_HCIRCLEQ_ENTRY(gfs_file) hcircleq;
-
 	pthread_mutex_t mutex;
-
-	/* see the failover processing in gfs_pio.c */
-	struct gfs_file *held_next;	/* files held by a thread */
-	int held_count;			/* recursion of mutex by the thread */
-	int failover_secured;		/* secured by the failover thread */
-	int failover_reopened;		/* see mark_reopened() */
-	int failover_lent;		/* released until the failover ends */
-	int released;			/* see gfs_pio_file_release() */
-	pthread_t releaser;		/* the thread which released it */
 };
 
 
@@ -145,7 +133,7 @@ struct gfs_storage_ops {
 		int, gfarm_off_t, gfarm_off_t, EVP_MD_CTX *, gfarm_off_t *);
 	gfarm_error_t (*storage_sendfile)(GFS_File, gfarm_off_t,
 		int, gfarm_off_t, gfarm_off_t, EVP_MD_CTX *, gfarm_off_t *);
-	void (*storage_revoke)(GFS_File);
+	gfarm_error_t (*storage_leave)(GFS_File);
 };
 
 #define GFS_DEFAULT_DIGEST_NAME	"md5"
@@ -161,6 +149,8 @@ struct gfs_file_section_context {
 #endif /* not yet in gfarm v2 */
 	int fd; /* this isn't used for remote case, but only local case */
 	pid_t pid;
+	/* gfarm_filesystem_failover_total() which the local write saw */
+	int failover_total;
 };
 
 /*

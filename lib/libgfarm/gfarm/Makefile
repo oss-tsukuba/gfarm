@@ -289,7 +289,7 @@ conn_cache.lo: $(GFUTIL_SRCDIR)/gfutil.h $(GFUTIL_SRCDIR)/hash.h $(GFUTIL_SRCDIR
 conn_hash.lo: $(GFUTIL_SRCDIR)/hash.h conn_hash.h $(GFUTIL_SRCDIR)/assert.h
 context.lo: context.h config.h
 crc32.lo: crc32.h
-filesystem.lo: $(GFUTIL_SRCDIR)/hash.h $(GFUTIL_SRCDIR)/thrsubr.h context.h filesystem.h metadb_server.h gfm_client.h gfs_file_list.h $(GFUTIL_SRCDIR)/assert.h
+filesystem.lo: $(GFUTIL_SRCDIR)/hash.h $(GFUTIL_SRCDIR)/thrsubr.h context.h filesystem.h metadb_server.h gfm_client.h $(GFUTIL_SRCDIR)/assert.h
 gfm_client.lo: $(GFUTIL_SRCDIR)/gfutil.h $(GFUTIL_SRCDIR)/hash.h $(GFUTIL_SRCDIR)/gfnetdb.h $(GFUTIL_SRCDIR)/lru_cache.h $(GFUTIL_SRCDIR)/queue.h context.h gfp_xdr.h io_fd.h sockopt.h sockutil.h host.h auth.h config.h conn_cache.h gfm_proto.h gfj_client.h xattr_info.h gfm_client.h quota_info.h metadb_server.h filesystem.h liberror.h $(GFUTIL_SRCDIR)/thrsubr.h $(GFSL_SRCDIR)/gfsl_secure_session.h io_gfsl.h fsngroup_info.h $(GFUTIL_SRCDIR)/nanosec.h $(GFSL_SRCDIR)/gfsl_gss.h $(GFUTIL_SRCDIR)/assert.h
 gfm_conn_follow.lo: gfm_client.h lookup.h
 gfm_schedule.lo: gfm_client.h gfm_schedule.h gfs_failover.h lookup.h
@@ -308,11 +308,11 @@ gfs_attrplus.lo: $(GFUTIL_SRCDIR)/gfutil.h gfm_client.h config.h lookup.h gfs_at
 gfs_io.lo: $(GFUTIL_SRCDIR)/gfutil.h gfm_client.h lookup.h gfs_io.h gfm_proto.h $(GFUTIL_SRCDIR)/assert.h
 gfs_link.lo: context.h gfm_client.h lookup.h
 gfs_mkdir.lo: $(GFUTIL_SRCDIR)/gfutil.h gfm_client.h config.h lookup.h
-gfs_pio.lo: $(GFUTIL_SRCDIR)/timer.h $(GFUTIL_SRCDIR)/nanosec.h $(GFUTIL_SRCDIR)/gfutil.h $(GFUTIL_SRCDIR)/msgdigest.h $(GFUTIL_SRCDIR)/queue.h $(GFUTIL_SRCDIR)/thrsubr.h context.h liberror.h filesystem.h gfs_profile.h gfm_client.h gfs_proto.h gfs_io.h gfs_pio.h gfs_pio_impl.h gfp_xdr.h gfs_failover.h gfs_file_list.h config.h gfm_proto.h $(GFUTIL_SRCDIR)/assert.h
-gfs_pio_local.lo: $(GFUTIL_SRCDIR)/queue.h gfs_proto.h gfs_client.h gfs_io.h gfs_pio.h gfs_pio_impl.h schedule.h context.h $(GFUTIL_SRCDIR)/timer.h gfm_proto.h gfs_profile.h
-gfs_pio_remote.lo: $(GFUTIL_SRCDIR)/queue.h host.h config.h gfs_proto.h gfs_client.h gfs_io.h gfs_pio.h gfs_pio_impl.h schedule.h $(GFUTIL_SRCDIR)/timer.h gfm_proto.h gfs_profile.h context.h gfs_rdma.h
-gfs_pio_section.lo: $(GFUTIL_SRCDIR)/timer.h $(GFUTIL_SRCDIR)/gfutil.h $(GFUTIL_SRCDIR)/queue.h context.h liberror.h gfs_profile.h host.h config.h gfm_proto.h gfm_client.h gfm_schedule.h gfs_client.h gfs_proto.h gfs_io.h gfs_pio.h gfs_pio_impl.h schedule.h filesystem.h gfs_failover.h $(GFUTIL_SRCDIR)/msgdigest.h $(GFUTIL_SRCDIR)/assert.h
-gfs_pio_failover.lo: $(GFUTIL_SRCDIR)/queue.h config.h gfm_client.h gfs_client.h gfs_io.h gfs_pio.h gfs_pio_impl.h filesystem.h gfs_failover.h gfs_file_list.h gfs_misc.h gfm_proto.h $(GFUTIL_SRCDIR)/assert.h
+gfs_pio.lo: $(GFUTIL_SRCDIR)/timer.h $(GFUTIL_SRCDIR)/nanosec.h $(GFUTIL_SRCDIR)/gfutil.h $(GFUTIL_SRCDIR)/msgdigest.h $(GFUTIL_SRCDIR)/thrsubr.h context.h liberror.h filesystem.h gfs_profile.h gfm_client.h gfs_proto.h gfs_io.h gfs_pio.h gfs_pio_impl.h gfp_xdr.h gfs_failover.h config.h gfm_proto.h $(GFUTIL_SRCDIR)/assert.h
+gfs_pio_local.lo: gfs_proto.h gfs_client.h gfs_io.h gfs_pio.h gfs_pio_impl.h filesystem.h gfs_failover.h schedule.h context.h $(GFUTIL_SRCDIR)/timer.h gfm_proto.h gfs_profile.h
+gfs_pio_remote.lo: host.h config.h gfs_proto.h gfs_client.h gfs_io.h gfs_pio.h gfs_pio_impl.h schedule.h $(GFUTIL_SRCDIR)/timer.h gfm_proto.h gfs_profile.h context.h gfs_rdma.h
+gfs_pio_section.lo: $(GFUTIL_SRCDIR)/timer.h $(GFUTIL_SRCDIR)/gfutil.h context.h liberror.h gfs_profile.h host.h config.h gfm_proto.h gfm_client.h gfm_schedule.h gfs_client.h gfs_proto.h gfs_io.h gfs_pio.h gfs_pio_impl.h schedule.h gfs_failover.h $(GFUTIL_SRCDIR)/msgdigest.h $(GFUTIL_SRCDIR)/assert.h
+gfs_pio_failover.lo: $(GFUTIL_SRCDIR)/thrsubr.h context.h config.h gfm_client.h gfs_client.h gfs_io.h gfs_pio.h gfs_pio_impl.h filesystem.h gfs_failover.h gfs_misc.h gfm_proto.h $(GFUTIL_SRCDIR)/assert.h
 gfs_profile.lo: $(GFUTIL_SRCDIR)/timer.h context.h gfs_profile.h $(GFUTIL_SRCDIR)/thrsubr.h
 gfs_proto.lo: gfs_proto.h $(GFUTIL_SRCDIR)/msgdigest.h
 gfs_quota.lo: config.h quota_info.h

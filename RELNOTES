@@ -4,6 +4,19 @@ Release note for Gfarm 2.8.14
 [not yet released]
 
 Update note
+* libgfarm, gfsd - update gfsd to this version as well as the
+  clients.  With gfsd of Gfarm 2.8.13 or older and a client of this
+  version, a file which a client opened for writing and wrote is not
+  reopened after a failover of gfmd until the client uses it, and
+  the write to a file on the local host does not count, unless
+  the process notices the failover by another operation.  If it is
+  not reopened within 600 seconds after the failover, another client
+  which writes the same file may be scheduled to another replica.
+  What the first client wrote is lost then, and its close fails with
+  "stale file handle".  gfsd of this version tells gfmd that the file
+  is being written, and a client of Gfarm 2.8.13 or older reopens all
+  the opened files when it notices the failover, so it does not
+  happen with them [#1466]
 * gfsd, libgfarm - when gfmd is in read_only mode, the close of a
   written file fails at once with a new error "close delayed until
   read-only mode is disabled" (EINPROGRESS), instead of waiting until
@@ -51,6 +64,32 @@ Documentation
   confirmed to be fixed in Gfarm 2.8.13 [#1299]
 
 Updated feature
+* libgfarm - after a failover of gfmd, each opened file is reopened
+  when it is used next, by the thread which uses it, instead of all
+  the opened files being reopened at once.  A multi-threaded client
+  such as gfarm2fs does not wait for the files of the other threads.
+  A file which is not used keeps its connections to the previous gfmd
+  process and to gfsd until it is closed, so a process may have more
+  than one connection to a gfsd, i.e. more than one gfsd process, for
+  a while.  A file which fails to be reopened returns the error when
+  it is used, not at the failover, e.g. "no such file or directory"
+  if it was renamed or removed meanwhile, or "stale file handle" if
+  the path leads to another file.  Close such a file, and open it
+  again [#1466]
+* libgfarm - a file on the local host which is being written is
+  reopened at the next write after the process noticed a failover of
+  gfmd.  If gfmd cannot be reached then, the write fails, although it
+  does not need gfmd [#1466]
+* libgfarm - if gfmd is in read_only mode after a failover, a file
+  which was written fails with "close delayed until read-only mode is
+  disabled" when it is used next.  What was written before is
+  reflected as in the case of a close, and the file cannot be used
+  after that.  Close it, and open it again after the read_only mode is
+  disabled [#1466]
+* libgfarm - the reopen of a file opened for writing after a failover
+  of gfmd waits for a filesystem node within
+  no_file_system_node_timeout, instead of failing at once with
+  "no filesystem node" [#1466]
 * gfsd, libgfarm - the close of a written file in read_only mode of
   gfmd does not wait until the read_only mode is disabled.  The client
   does not time out any more, even if the read_only mode lasts longer

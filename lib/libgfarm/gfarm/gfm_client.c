@@ -323,6 +323,8 @@ gfm_client_purge_from_cache(struct gfm_connection *gfm_server)
 {
 	gfp_cached_connection_purge_from_cache(&staticp->server_cache,
 	    gfm_server->cache_entry);
+	/* the files which use it are stale now, see gfs_pio_file_is_stale() */
+	gfarm_filesystem_failover_total_increment();
 }
 
 #define gfm_client_connection_used(gfm_server) \
@@ -1131,10 +1133,16 @@ static void
 check_connection_or_purge(struct gfm_connection *gfm_server,
 	gfarm_error_t e)
 {
-	if (IS_CONNECTION_ERROR(e)) {
+	/*
+	 * only if this is the current connection of the filesystem.
+	 * a file which has not followed a failover yet uses the previous
+	 * connection, and its error does not mean another failover.
+	 */
+	if (IS_CONNECTION_ERROR(e) &&
+	    gfm_client_is_connection_valid(gfm_server)) {
 		gfm_client_purge_from_cache(gfm_server);
 		/*
-		 * failover-detected flag must always be incremented
+		 * failover-detected flag must always be set
 		 * at purging gfm_connection to replace gfm_connection
 		 * in gfarm_url_parse_metadb(),
 		 * gfs_client_connection_and_process_acquire().

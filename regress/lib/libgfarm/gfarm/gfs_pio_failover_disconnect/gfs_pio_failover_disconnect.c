@@ -12,7 +12,7 @@
  *
  * Then the connection is broken also while a failover is in progress.
  * The threads may get errors then, e.g. a file whose reopen fails keeps
- * failing (#1444), but the process must not crash or hang, a read must
+ * its error, but the process must not crash or hang, a read must
  * not return the data of another file, and a new operation must succeed
  * after that.  Every GFS_File is of a different file with different
  * contents for this.
@@ -75,7 +75,7 @@ error(struct worker *w, const char *diag, int i, gfarm_error_t e)
 	pthread_mutex_lock(&mutex);
 	allowed = allow_errors;
 	if (allowed)
-		w->nallowed++;	/* a file may keep failing, see #1444 */
+		w->nallowed++;	/* a file may keep its error */
 	else
 		w->failed = 1;
 	pthread_mutex_unlock(&mutex);
@@ -139,11 +139,16 @@ count_of(struct worker *w)
 	return (n);
 }
 
-/* read the whole file, and compare it with the first read */
+/*
+ * read the whole file, and compare it with the first read.
+ * the read asks gfsd, which does not lose its connection to gfmd here,
+ * so gfs_fstat() is what detects the error, and reopens the file.
+ */
 static void
 check_file(struct worker *w, GFS_File gf, int i)
 {
 	gfarm_error_t e;
+	struct gfs_stat st;
 	char buf[BUFSIZE];
 	int n;
 
@@ -152,6 +157,13 @@ check_file(struct worker *w, GFS_File gf, int i)
 		error(w, "pread", i, e);
 	else if (n != w->size || memcmp(buf, w->data, n) != 0)
 		wrong(w, "pread data mismatch", i);
+	else if ((e = gfs_fstat(gf, &st)) != GFARM_ERR_NO_ERROR)
+		error(w, "fstat", i, e);
+	else {
+		if (st.st_size != w->size)
+			wrong(w, "fstat size mismatch", i);
+		gfs_stat_free(&st);
+	}
 }
 
 static gfarm_error_t

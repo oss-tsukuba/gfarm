@@ -16,7 +16,6 @@
 
 #include <gfarm/gfarm.h>
 
-#include "queue.h"
 #include "timer.h"
 
 #include "host.h"
@@ -473,10 +472,15 @@ gfs_pio_remote_storage_reopen(GFS_File gf)
 	return (e);
 }
 
-static void
-gfs_pio_remote_storage_revoke(GFS_File gf)
+static gfarm_error_t
+gfs_pio_remote_storage_leave(GFS_File gf)
 {
-	/* nothing to do, I/O on a remote storage uses gf->fd */
+	struct gfs_file_section_context *vc = gf->view_context;
+	struct gfs_connection *gfs_server = vc->storage_context;
+
+	if (vc->pid != getpid())
+		return (GFARM_ERR_NO_ERROR);
+	return (gfs_client_close(gfs_server, gf->fd));
 }
 
 static int
@@ -502,7 +506,7 @@ struct gfs_storage_ops gfs_pio_remote_storage_ops = {
 	gfs_pio_remote_storage_cksum,
 	gfs_pio_remote_storage_recvfile,
 	gfs_pio_remote_storage_sendfile,
-	gfs_pio_remote_storage_revoke,
+	gfs_pio_remote_storage_leave,
 };
 
 gfarm_error_t

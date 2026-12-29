@@ -12,7 +12,6 @@
 #include "filesystem.h"
 #include "metadb_server.h"
 #include "gfm_client.h"
-#include "gfs_file_list.h"
 
 struct gfarm_metadb_server;
 
@@ -22,21 +21,11 @@ struct gfarm_filesystem {
 	int nservers, flags;
 
 	/*
-	 * opened file list
-	 *
-	 * the files in file_list are failed over at the same time in
-	 * gfs_pio_failover().  their gfm_connection is the same instance
-	 * usually, but a file opened while a failover is in progress may
-	 * have an older or a newer one, see gfs_pio_failover_if_missed()
-	 * and reset_and_reopen().
-	 */
-	struct gfs_file_list *file_list;
-
-	/*
 	 * detected failover but not yet recovered.
 	 *
-	 * gfm_connection MUST NOT be acquired without calling
-	 * gfs_pio_failover() when failover_detected is true.
+	 * gfm_connection MUST NOT be acquired without failing over
+	 * (gfm_client_connection_failover_pre_connect()), when
+	 * failover_detected is true.
 	 *
 	 * threads read and write it without a lock, as a hint.
 	 * a thread which misses it detects the failover by an error.
@@ -63,8 +52,8 @@ struct gfarm_filesystem {
 	/*
 	 * the error of the last failover processing, and the number of
 	 * the ended failovers in the process at its end, see
-	 * gfs_pio_failover_nended().  written and read only by the failover
-	 * thread.
+	 * failover_nended() in gfs_pio_failover.c.  written and read only
+	 * by the failover thread.
 	 */
 	gfarm_error_t failover_error;
 	unsigned int failover_error_nended;
@@ -82,6 +71,8 @@ struct gfarm_filesystem_hash_id {
 struct gfarm_filesystem_static {
 	struct gfarm_filesystem filesystems;
 	struct gfarm_hash_table *ms2fs_hashtab;
+	/* the failovers of all the filesystems, see failover_count */
+	int failover_total;
 };
 
 #define MS2FS_HASHTAB_SIZE 17
@@ -102,6 +93,7 @@ gfarm_filesystem_static_init(struct gfarm_context *ctxp)
 	memset(&s->filesystems, 0, sizeof(s->filesystems));
 	s->filesystems.next = &s->filesystems;
 	s->ms2fs_hashtab = NULL;
+	s->failover_total = 0;
 
 	ctxp->filesystem_static = s;
 	return (GFARM_ERR_NO_ERROR);
@@ -130,7 +122,6 @@ gfarm_filesystem_static_term(struct gfarm_context *ctxp)
 		fs = staticp->filesystems.next;
 		if (fs == &staticp->filesystems)
 			break;
-		gfs_pio_file_list_free(fs->file_list);
 		gfarm_filesystem_free(fs);
 		free(fs);
 	}
@@ -164,7 +155,6 @@ gfarm_filesystem_new(struct gfarm_filesystem **fsp)
 {
 	gfarm_error_t e;
 	struct gfarm_filesystem *fs;
-	struct gfs_file_list *gfl;
 	static const char diag[] = "gfarm_filesystem_new";
 
 	GFARM_MALLOC(fs);
@@ -174,20 +164,10 @@ gfarm_filesystem_new(struct gfarm_filesystem **fsp)
 		    "%s", gfarm_error_string(e));
 		return (e);
 	}
-	gfl = gfs_pio_file_list_alloc();
-	if (gfl == NULL) {
-		free(fs);
-		e = GFARM_ERR_NO_MEMORY;
-		gflog_debug(GFARM_MSG_1003872,
-		    "alloc gfs_file_list: %s",
-		    gfarm_error_string(e));
-		return (e);
-	}
 	fs->next = staticp->filesystems.next;
 	fs->servers = NULL;
 	fs->nservers = 0;
 	fs->flags = 0;
-	fs->file_list = gfl;
 	fs->failover_detected = 0;
 	fs->failover_count = 0;
 	fs->in_failover_process = 0;
@@ -497,12 +477,6 @@ gfarm_filesystem_get_metadb_server_first(struct gfarm_filesystem *fs)
 	return (fs->servers[0]);
 }
 
-struct gfs_file_list *
-gfarm_filesystem_opened_file_list(struct gfarm_filesystem *fs)
-{
-	return (fs->file_list);
-}
-
 /*
  * the fields read without a lock, see their comments above.
  *
@@ -513,14 +487,21 @@ gfarm_filesystem_opened_file_list(struct gfarm_filesystem *fs)
  * a mutex would not change the behavior: a value read under a mutex
  * may become old right after the unlock as well, and a thread which
  * uses an old value detects the failover by an error, as with
- * the atomic builtins.  see also failover_active in gfs_pio.c.
+ * the atomic builtins.
+ * the exception is failover_total: the order which LOAD_ORDERED and
+ * STORE_ORDERED promise is not guaranteed without the atomic builtins.
  */
 #ifdef HAVE_ATOMIC_LOAD_STORE
 #define LOAD_UNLOCKED(p)	GFARM_LOAD_RELAXED(p)
 #define STORE_UNLOCKED(p, v)	GFARM_STORE_RELAXED(p, v)
+/* what is stored before STORE_ORDERED is seen after LOAD_ORDERED */
+#define LOAD_ORDERED(p)		__atomic_load_n((p), __ATOMIC_SEQ_CST)
+#define STORE_ORDERED(p, v)	__atomic_store_n((p), (v), __ATOMIC_SEQ_CST)
 #else
 #define LOAD_UNLOCKED(p)	(*(p))
 #define STORE_UNLOCKED(p, v)	(*(p) = (v))
+#define LOAD_ORDERED(p)		(*(p))
+#define STORE_ORDERED(p, v)	(*(p) = (v))
 #endif
 
 int
@@ -546,6 +527,39 @@ void
 gfarm_filesystem_set_failover_count(struct gfarm_filesystem *fs, int count)
 {
 	STORE_UNLOCKED(&fs->failover_count, count);
+	gfarm_filesystem_failover_total_increment();
+}
+
+/*
+ * changes whenever an opened file may have become stale, i.e. whenever
+ * the failover count of any filesystem changes, or a connection to gfmd
+ * is purged from the cache.
+ * this is for a path which cannot afford to look up the filesystem.
+ */
+int
+gfarm_filesystem_failover_total(void)
+{
+	return (LOAD_ORDERED(&staticp->failover_total));
+}
+
+/*
+ * this must be called after the change which makes a file stale,
+ * and in that order also for the threads which read them without
+ * a lock: one which reads the new total must see the change.
+ * any thread may call this, so the increment is done under a mutex,
+ * not to lose one.
+ */
+void
+gfarm_filesystem_failover_total_increment(void)
+{
+	static pthread_mutex_t mutex = GFARM_MUTEX_INITIALIZER(mutex);
+	static const char diag[] = "gfarm_filesystem_failover_total_increment";
+	static const char what[] = "failover_total";
+
+	gfarm_mutex_lock(&mutex, diag, what);
+	STORE_ORDERED(&staticp->failover_total,
+	    LOAD_UNLOCKED(&staticp->failover_total) + 1);
+	gfarm_mutex_unlock(&mutex, diag, what);
 }
 
 gfarm_error_t

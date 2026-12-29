@@ -25,7 +25,6 @@
 
 #include <gfarm/gfarm.h>
 
-#include "queue.h"
 #include "timer.h"
 
 #include "gfm_proto.h"	/* GFM_PROTO_CKSUM_MAXLEN in gfs_io.h */
@@ -35,6 +34,8 @@
 #include "gfs_io.h"
 #include "gfs_pio.h"
 #include "gfs_pio_impl.h"
+#include "filesystem.h"
+#include "gfs_failover.h"
 #include "schedule.h"
 #include "gfs_profile.h"
 #include "context.h"
@@ -196,6 +197,38 @@ gfs_pio_local_storage_close(GFS_File gf)
 	return (e != GFARM_ERR_NO_ERROR ? e : e2);
 }
 
+/*
+ * a write to the local file never detects a failover of gfmd, since it
+ * asks neither gfmd nor gfsd.  thus a file which is only written
+ * locally would not be reopened until it is closed, and gfmd would
+ * not know that it is being written, unless the gfsd tells gfmd that
+ * (Gfarm 2.8.14 or later): another client could write another replica
+ * meanwhile, and what is written here would be lost.
+ * let the caller reopen the file before a write or a truncation,
+ * if anything else in this process has failed over or has lost
+ * the connection to gfmd.
+ * this is called at every write, so the file is examined only when
+ * gfarm_filesystem_failover_total() has changed since the last
+ * examination.
+ */
+static int
+file_must_follow_failover(GFS_File gf)
+{
+#ifndef __KERNEL__	/* failover */
+	struct gfs_file_section_context *vc = gf->view_context;
+	int total = gfarm_filesystem_failover_total();
+
+	if (vc->failover_total == total)
+		return (0);
+	if (gfs_pio_file_is_stale(gf))
+		return (1);
+	vc->failover_total = total;
+	return (0);
+#else /* __KERNEL__ */
+	return (0);
+#endif /* __KERNEL__ */
+}
+
 static gfarm_error_t
 gfs_pio_local_storage_pwrite(GFS_File gf,
 	const char *buffer, size_t size, gfarm_off_t offset, size_t *lengthp)
@@ -206,6 +239,8 @@ gfs_pio_local_storage_pwrite(GFS_File gf,
 
 	GFARM_TIMEVAL_FIX_INITIALIZE_WARNING(t1);
 	GFARM_KERNEL_UNUSE2(t1, t2);
+	if (file_must_follow_failover(gf))
+		return (GFARM_ERR_GFMD_FAILED_OVER);
 	gfs_profile(gfarm_gettimerval(&t1));
 	if (gf->open_flags & GFARM_FILE_APPEND)
 		rv = write(vc->fd, buffer, size);
@@ -233,6 +268,8 @@ gfs_pio_local_storage_write(GFS_File gf,
 	struct gfs_file_section_context *vc = gf->view_context;
 	int rv, save_errno;
 
+	if (file_must_follow_failover(gf))
+		return (GFARM_ERR_GFMD_FAILED_OVER);
 	rv = write(vc->fd, buffer, size);
 	if (rv == -1) {
 		save_errno = errno;
@@ -421,6 +458,8 @@ gfs_pio_local_storage_sendfile(GFS_File gf, gfarm_off_t w_off,
 {
 	struct gfs_file_section_context *vc = gf->view_context;
 
+	if (file_must_follow_failover(gf))
+		return (GFARM_ERR_GFMD_FAILED_OVER);
 	return (gfs_pio_local_copyfile(r_fd, r_off, vc->fd, w_off, len,
 	    (gf->open_flags & GFARM_FILE_APPEND) != 0, md_ctx, sentp));
 }
@@ -430,6 +469,9 @@ gfs_pio_local_storage_ftruncate(GFS_File gf, gfarm_off_t length)
 {
 	struct gfs_file_section_context *vc = gf->view_context;
 	int rv;
+
+	if (file_must_follow_failover(gf))
+		return (GFARM_ERR_GFMD_FAILED_OVER);
 #ifdef __KERNEL__
 	if (gfarm_ctxp->call_rpc_instead_syscall) {
 		struct gfs_connection *gfs_server = vc->storage_context;
@@ -524,7 +566,7 @@ gfs_pio_local_storage_reopen(GFS_File gf)
 	struct gfs_file_section_context *vc = gf->view_context;
 	struct gfs_connection *gfs_server = vc->storage_context;
 
-	/* vc->fd may be invalidated by gfs_pio_local_storage_revoke() */
+	/* vc->fd may be invalidated by gfs_pio_local_storage_leave() */
 	if (vc->fd != -1 && close(vc->fd) == -1) {
 		/* this shouldn't happen */
 		gflog_error_errno(GFARM_MSG_1003961,
@@ -539,24 +581,25 @@ gfs_pio_local_storage_reopen(GFS_File gf)
 }
 
 /*
- * invalidate the local fd of a file which is not reopened at failover.
- * I/O on a local storage uses vc->fd instead of gf->fd, thus close it
- * to make the I/O fail, which triggers the next failover to reopen
- * the file.  otherwise, data may be written to the file which has
- * already been closed in gfsd by the process reset.
+ * close the file in gfsd, and the local fd, to open it again with
+ * another connection to gfsd by gfs_pio_local_storage_reopen().
+ * the connection to gfsd is left to the caller.
  */
-static void
-gfs_pio_local_storage_revoke(GFS_File gf)
+static gfarm_error_t
+gfs_pio_local_storage_leave(GFS_File gf)
 {
 	struct gfs_file_section_context *vc = gf->view_context;
+	struct gfs_connection *gfs_server = vc->storage_context;
 
-	if (vc->fd == -1)
-		return;
-	gflog_debug(GFARM_MSG_1005871,
-	    "%s: local fd %d is invalidated, because it is not reopened",
-	    gf->url != NULL ? gf->url : "(fhopen)", vc->fd);
-	(void)close(vc->fd);
+	if (vc->fd != -1)
+		(void)close(vc->fd);
 	vc->fd = -1;
+	if (vc->pid != getpid())
+		return (GFARM_ERR_NO_ERROR);
+	if ((gf->mode & GFS_FILE_MODE_MODIFIED) != 0)
+		return (gfs_client_close_write(gfs_server, gf->fd,
+		    GFS_PROTO_CLOSE_FLAG_MODIFIED));
+	return (gfs_client_close(gfs_server, gf->fd));
 }
 
 static int
@@ -580,7 +623,7 @@ struct gfs_storage_ops gfs_pio_local_storage_ops = {
 	gfs_pio_local_storage_cksum,
 	gfs_pio_local_storage_recvfile,
 	gfs_pio_local_storage_sendfile,
-	gfs_pio_local_storage_revoke,
+	gfs_pio_local_storage_leave,
 };
 
 gfarm_error_t

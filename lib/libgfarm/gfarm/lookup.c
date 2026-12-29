@@ -159,9 +159,10 @@ gfarm_url_parse_metadb(const char **pathp,
 	}
 
 	/*
-	 * If failover was detected, all opened files must be failed
-	 * over and reset fds before opening new fd not to conflict
-	 * old fd and new fd in gfsd.
+	 * If failover was detected, the connection to gfmd must be
+	 * failed over before a new fd is opened, so that the fd belongs
+	 * to the process of the new connection.  The opened files are
+	 * reopened later, when they are used (file_failover()).
 	 *
 	 * this path is called from inode operations including
 	 * gfs_pio_open(), gfs_pio_create().

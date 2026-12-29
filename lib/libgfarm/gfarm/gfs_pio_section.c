@@ -20,7 +20,6 @@
 
 #include "timer.h"
 #include "gfutil.h"
-#include "queue.h"
 #define GFARM_USE_OPENSSL
 #include "msgdigest.h"
 
@@ -39,7 +38,6 @@
 #include "gfs_pio.h"
 #include "gfs_pio_impl.h"
 #include "schedule.h"
-#include "filesystem.h"
 #include "gfs_failover.h"
 
 #define staticp	(gfarm_ctxp->gfs_pio_section_static)
@@ -394,12 +392,12 @@ gfs_pio_view_section_reopen(GFS_File gf)
 	return ((*vc->ops->storage_reopen)(gf));
 }
 
-static void
-gfs_pio_view_section_revoke(GFS_File gf)
+static gfarm_error_t
+gfs_pio_view_section_leave(GFS_File gf)
 {
 	struct gfs_file_section_context *vc = gf->view_context;
 
-	(*vc->ops->storage_revoke)(gf);
+	return ((*vc->ops->storage_leave)(gf));
 }
 
 static int
@@ -423,7 +421,7 @@ struct gfs_pio_ops gfs_pio_view_section_ops = {
 	gfs_pio_view_section_cksum,
 	gfs_pio_view_section_recvfile,
 	gfs_pio_view_section_sendfile,
-	gfs_pio_view_section_revoke,
+	gfs_pio_view_section_leave,
 };
 
 
@@ -464,14 +462,18 @@ finish:
 
 #endif /* not yet in gfarm v2 */
 
+/*
+ * GFARM_ERR_GFMD_FAILED_OVER means that `gf' was moved to another
+ * connection to gfmd by a failover.  `gfs_server' is set to the process
+ * of the previous one, and the caller should acquire a connection to
+ * gfsd again.
+ */
 static gfarm_error_t
 gfs_pio_open_section(GFS_File gf, struct gfs_connection *gfs_server)
 {
 	gfarm_error_t e;
-	int nretry = GFS_FAILOVER_RETRY_COUNT;
 	int is_local = gfs_client_connection_is_local(gfs_server);
 
-retry:
 	if ((e = is_local ?
 	    gfs_pio_open_local_section(gf, gfs_server) :
 	    gfs_pio_open_remote_section(gf, gfs_server))
@@ -504,50 +506,14 @@ retry:
 	 *   in the gfmd side due to (5), gfs_pio_open_{local,remote}_section()
 	 *   call above fails with GFARM_ERR_BAD_FILE_DESCRIPTOR.
 	 */
-	if (gfs_pio_should_failover_at_gfs_open(gf, e) && nretry-- > 0) {
-		int fs_fc = gfarm_filesystem_failover_count(
-		    gfarm_filesystem_get_by_connection(gf->gfm_server));
-		int gfm_fc =
-		    gfm_client_connection_failover_count(gf->gfm_server);
-		int gfs_fc = gfs_client_connection_failover_count(gfs_server);
-
-		gflog_debug(GFARM_MSG_1005817,
-		    "gfs_pio_open_section: calling gfs_pio_failover: "
-		    "failover_count=%d/%d/%d", fs_fc, gfm_fc, gfs_fc);
+	if (gfs_pio_should_failover_at_gfs_open(gf, e)) {
 		if ((e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR) {
 			gflog_debug(GFARM_MSG_1003954,
 			    "gfs_pio_failover: %s", gfarm_error_string(e));
 			return (e);
 		}
-
-		fs_fc = gfarm_filesystem_failover_count(
-		    gfarm_filesystem_get_by_connection(gf->gfm_server));
-		gfm_fc = gfm_client_connection_failover_count(gf->gfm_server);
-		gfs_fc = gfs_client_connection_failover_count(gfs_server);
-		gflog_debug(GFARM_MSG_1005818,
-		    "gfs_pio_open_section: done gfs_pio_failover: "
-		    "failover_count=%d/%d/%d", fs_fc, gfm_fc, gfs_fc);
-
-		if (gfs_fc != fs_fc) {
-			/*
-			 * gfs_server is not set to any opened file list
-			 * in gfarm_filesystem. so gfs_server did not fail
-			 * over.
-			 */
-			gflog_debug(GFARM_MSG_1005819,
-			    "reset_process failover_count=%d->%d",
-			    gfs_fc, fs_fc);
-			gfs_client_connection_set_failover_count(
-			    gfs_server, fs_fc);
-			if ((e = gfarm_client_process_reset(gfs_server,
-			    gf->gfm_server)) != GFARM_ERR_NO_ERROR) {
-				gflog_debug(GFARM_MSG_1003956,
-				    "gfarm_client_process_reset: %s",
-				    gfarm_error_string(e));
-				return (e);
-			}
-		}
-		goto retry;
+		/* the number of the retries is limited by the caller */
+		return (GFARM_ERR_GFMD_FAILED_OVER);
 	}
 	return (e);
 }
@@ -572,9 +538,8 @@ static gfarm_error_t
 connect_and_open(GFS_File gf, const char *hostname, int port)
 {
 	gfarm_error_t e;
-	struct gfm_connection *gfm_server;
 	struct gfs_connection *gfs_server;
-	int nretry = 1;
+	int nretry = 1, nreacquire = GFS_FAILOVER_RETRY_COUNT;
 	gfarm_timerval_t t1, t2, t3;
 
 	GFARM_KERNEL_UNUSE3(t1, t2, t3);
@@ -585,21 +550,18 @@ connect_and_open(GFS_File gf, const char *hostname, int port)
 	gfs_profile(gfarm_gettimerval(&t1));
 
 retry:
-	gfm_server = gf->gfm_server;
-	gfm_client_connection_addref(gfm_server);
-	e = gfs_client_connection_and_process_acquire(&gfm_server,
-	    hostname, port, &gfs_server, NULL);
-	if (gfm_server != gf->gfm_server) {
-		/*
-		 * gfm_server was replaced in
-		 * gfs_client_gfmd_failover_at_connect(), but
-		 * gf->gfm_server was not updated.
-		 * transfer the reference of the new connection to gf.
-		 */
-		gfm_client_connection_free(gf->gfm_server);
-		gf->gfm_server = gfm_server;
-	} else
-		gfm_client_connection_delref(gfm_server);
+	e = gfs_pio_gfs_connection_acquire(gf, hostname, port, &gfs_server);
+	if (e == GFARM_ERR_GFMD_FAILED_OVER) {
+		if ((e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR) {
+			gflog_debug(GFARM_MSG_UNFIXED,
+			    "gfs_pio_failover after the gfmd connection "
+			    "was replaced: %s", gfarm_error_string(e));
+			return (e);
+		}
+		if (nreacquire-- > 0)
+			goto retry;
+		return (GFARM_ERR_GFMD_FAILED_OVER);
+	}
 	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1001350,
 		    "acquirement of client connection failed: %s",
@@ -614,6 +576,8 @@ retry:
 		    "gfs_pio_open_section: %s",
 		    gfarm_error_string(e));
 		gfs_client_connection_free(gfs_server);
+		if (e == GFARM_ERR_GFMD_FAILED_OVER && nreacquire-- > 0)
+			goto retry;
 		if (should_retry_same_host(e) && nretry-- > 0)
 			goto retry;
 	} else {
@@ -713,17 +677,7 @@ gfarm_schedule_file_cache(GFS_File gf, char **hostp, gfarm_int32_t *portp,
 	if (gfarm_ctxp->on_demand_replication &&
 	    e == GFARM_ERR_NO_ERROR &&
 	    !gfm_canonical_hostname_is_local(gf->gfm_server, host)) {
-		int nlocks;
-
-		/*
-		 * the caller holds gf->mutex.  release it during the
-		 * replication, otherwise a failover by another thread,
-		 * and every thread waiting for it, would wait until
-		 * the replication of the whole file ends.
-		 */
-		nlocks = gfs_pio_file_release(gf, __func__);
 		e = gfs_replicate_to_local(gf, host, port);
-		gfs_pio_file_take_back(gf, nlocks, __func__);
 		if (e == GFARM_ERR_NO_ERROR) {
 			free(host);
 			/*
@@ -773,8 +727,9 @@ gfarm_schedule_file(GFS_File gf, char **hostp, gfarm_int32_t *portp)
 
 	/*
 	 * the caller may not hold gf->mutex, e.g. gfs_replicate_to().
-	 * hold it, otherwise the failover thread may replace
-	 * gf->gfm_server while this thread uses it.
+	 * hold it, otherwise another thread which uses `gf' may reopen it
+	 * after a failover, which replaces gf->gfm_server while this
+	 * thread uses it.
 	 */
 	gfs_pio_file_lock(gf, __func__);
 	e = gfarm_schedule_file_cache(gf, hostp, portp, NULL);
@@ -794,32 +749,6 @@ connect_and_open_with_reconnection(GFS_File gf, char *host, gfarm_int32_t port)
 	return (e);
 }
 
-/*
- * sleep before scheduling `gf' again.  `gf' is released meanwhile,
- * otherwise a failover by another thread, and every thread waiting for
- * it, would wait until this thread gives up.  the failover thread may
- * reopen `gf' meanwhile.
- */
-static gfarm_error_t
-schedule_file_sleep(GFS_File gf, int interval)
-{
-	gfarm_error_t e, e0 = gfs_pio_error_unlocked(gf);
-	int nlocks = gfs_pio_file_release(gf, __func__);
-
-	sleep(interval);
-	gfs_pio_file_take_back(gf, nlocks, __func__);
-	/*
-	 * if a failover meanwhile could not reopen `gf', report the reason,
-	 * instead of the bad file descriptor by the next scheduling.
-	 * if the failover itself failed, go on: the next scheduling
-	 * usually gets a connection error, fails over again, and
-	 * reopens `gf'.  an error here would be kept in gf->error, and
-	 * GFARM_ERR_STALE_FILE_HANDLE prevents the reopen for good.
-	 */
-	e = gfs_pio_not_reopened_reason(gf);
-	return (e != e0 ? e : GFARM_ERR_NO_ERROR);
-}
-
 static gfarm_error_t
 schedule_file_loop(GFS_File gf, char *host, gfarm_int32_t port)
 {
@@ -827,13 +756,25 @@ schedule_file_loop(GFS_File gf, char *host, gfarm_int32_t port)
 	gfarm_error_t e = GFARM_ERR_NO_ERROR;
 	int host_assigned = 0;
 	int sleep_interval = 1, sleep_max_interval = 512;
-	int nc = 0, ntries = 0;
+	int nc = 0, ntries = 0, nfailover = GFS_FAILOVER_RETRY_COUNT;
 
 	gettimeofday(&expiration_time, NULL);
 	expiration_time.tv_sec += gfarm_ctxp->no_file_system_node_timeout;
 	for (;;) {
 		if (host == NULL) {
 			e = gfarm_schedule_file_cache(gf, &host, &port, &nc);
+			/*
+			 * the connection to gfmd of `gf' was replaced
+			 * during the scheduling.  reopen `gf', instead of
+			 * giving it up by the error.
+			 */
+			if (e != GFARM_ERR_NO_ERROR &&
+			    gfs_pio_file_is_stale(gf) && nfailover-- > 0 &&
+			    gfs_pio_failover(gf) == GFARM_ERR_NO_ERROR) {
+				gfs_client_connection_cache_change(-nc);
+				nc = 0;
+				continue;
+			}
 			/* reschedule another host */
 			if (e == GFARM_ERR_NO_FILESYSTEM_NODE &&
 			    !gfarm_timeval_is_expired(&expiration_time)) {
@@ -842,9 +783,7 @@ schedule_file_loop(GFS_File gf, char *host, gfarm_int32_t port)
 				    gfarm_error_string(e));
 				gfs_client_connection_cache_change(-nc);
 				nc = 0;
-				e = schedule_file_sleep(gf, sleep_interval);
-				if (e != GFARM_ERR_NO_ERROR)
-					break;
+				sleep(sleep_interval);
 				if (sleep_interval < sleep_max_interval)
 					sleep_interval *= 2;
 				continue;
@@ -892,9 +831,7 @@ schedule_file_loop(GFS_File gf, char *host, gfarm_int32_t port)
 				gflog_info(GFARM_MSG_1001360,
 				    "sleep %d sec: %s", sleep_interval,
 				    gfarm_error_string(e));
-				e = schedule_file_sleep(gf, sleep_interval);
-				if (e != GFARM_ERR_NO_ERROR)
-					break;
+				sleep(sleep_interval);
 				if (sleep_interval < sleep_max_interval)
 					sleep_interval *= 2;
 				continue;
@@ -922,6 +859,7 @@ gfs_file_section_context_alloc(void)
 
 	vc->storage_context = NULL;
 	vc->pid = 0;
+	vc->failover_total = 0;
 
 	return (vc);
 }
@@ -1038,6 +976,7 @@ gfs_pio_reconnect(GFS_File gf)
 	char *host;
 	struct gfs_file_section_context *vc = gf->view_context;
 	struct gfs_connection *nsc, *sc = vc->storage_context;
+	struct gfm_connection *gfm_server;
 
 	if ((gf->mode & GFS_FILE_MODE_READ) == 0 ||
 	    (gf->mode & GFS_FILE_MODE_WRITE) != 0) {
@@ -1069,7 +1008,36 @@ gfs_pio_reconnect(GFS_File gf)
 		return (e);
 	}
 	gfarm_schedule_host_cache_purge(sc);
-	if ((e = schedule_file_loop(gf, NULL, 0)) != GFARM_ERR_NO_ERROR)
+	/*
+	 * `gf' is in scheduling.  a failover meanwhile must not use `sc',
+	 * see file_failover().
+	 */
+	vc->storage_context = NULL;
+	gfm_server = gf->gfm_server;
+	gfm_client_connection_addref(gfm_server);
+	e = schedule_file_loop(gf, NULL, 0);
+	if (e != GFARM_ERR_NO_ERROR) {
+		/* only a success sets another connection */
+		vc->storage_context = sc;
+		if (gf->gfm_server != gfm_server && gf->fd != -1) {
+			/*
+			 * a failover meanwhile reopened `gf' in gfmd.
+			 * gf->fd is a descriptor of the new process, and
+			 * must not be used with `sc', which is set to
+			 * the previous one.  give up `gf'.
+			 */
+			(void)gfm_close_fd(gf->gfm_server, gf->fd, NULL, NULL);
+			gf->fd = -1;
+			gf->error = GFARM_ERR_STALE_FILE_HANDLE;
+			gflog_warning(GFARM_MSG_UNFIXED,
+			    "%s: given up, since gfmd was failed over "
+			    "during the reconnection to gfsd: %s",
+			    gfs_pio_url(gf),
+			    gfarm_error_string(e));
+		}
+	}
+	gfm_client_connection_free(gfm_server);
+	if (e != GFARM_ERR_NO_ERROR)
 		goto end;
 	vc = gf->view_context;
 	nsc = vc->storage_context;

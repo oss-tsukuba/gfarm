@@ -88,8 +88,6 @@ struct gfs_connection {
 
 	void *context; /* work area for RPC (esp. GFS_PROTO_COMMAND) */
 
-	int failover_count; /* compare to gfm_connection.failover_count */
-
 #ifdef HAVE_INFINIBAND
 	struct rdma_context *rdma_ctx; /* for client-gfsd rdma */
 #endif
@@ -262,25 +260,8 @@ gfs_client_process_is_set_to(struct gfs_connection *gfs_server,
 	    memcmp(gfs_server->pid_key, key, size) == 0);
 }
 
-int
-gfs_client_connection_failover_count(struct gfs_connection *gfs_server)
-{
-	return (gfs_server->failover_count);
-}
-
-void
-gfs_client_connection_set_failover_count(
-	struct gfs_connection *gfs_server, int count)
-{
-	gfs_server->failover_count = count;
-}
-
 #define gfs_client_connection_is_cached(gfs_server) \
 	gfp_is_cached_connection(&staticp->server_cache, \
-	    (gfs_server)->cache_entry)
-
-#define gfs_client_connection_is_shared(gfs_server) \
-	gfp_cached_connection_is_shared(&staticp->server_cache, \
 	    (gfs_server)->cache_entry)
 
 #define gfs_client_connection_used(gfs_server) \
@@ -465,7 +446,7 @@ static gfarm_error_t
 gfs_client_connection_alloc(const char *canonical_hostname,
 	struct sockaddr *peer_addr, struct gfp_cached_connection *cache_entry,
 	int *connection_in_progress_p, struct gfs_connection **gfs_serverp,
-	const char *source_ip, int failover_count)
+	const char *source_ip)
 {
 	gfarm_error_t e;
 	struct gfs_connection *gfs_server;
@@ -537,7 +518,6 @@ gfs_client_connection_alloc(const char *canonical_hostname,
 	gfs_server->pid = 0;
 	gfs_server->context = NULL;
 	gfs_server->opened = 0;
-	gfs_server->failover_count = failover_count;
 
 	gfs_server->cache_entry = cache_entry;
 	gfp_cached_connection_set_data(cache_entry, gfs_server);
@@ -551,16 +531,14 @@ static gfarm_error_t
 gfs_client_connection_alloc_and_auth(const char *canonical_hostname,
 	const char *user, struct sockaddr *peer_addr,
 	struct gfp_cached_connection *cache_entry,
-	struct gfs_connection **gfs_serverp, const char *source_ip,
-	int failover_count)
+	struct gfs_connection **gfs_serverp, const char *source_ip)
 {
 	gfarm_error_t e;
 	int connection_in_progress;
 	struct gfs_connection *gfs_server;
 
 	e = gfs_client_connection_alloc(canonical_hostname, peer_addr,
-	    cache_entry, &connection_in_progress, &gfs_server, source_ip,
-	    failover_count);
+	    cache_entry, &connection_in_progress, &gfs_server, source_ip);
 	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1001182,
 			"gfs_client_connection_alloc() failed: %s",
@@ -617,7 +595,7 @@ gfsk_client_connection_alloc_and_auth(struct gfarm_eventqueue *q,
 	const char *user, struct sockaddr *peer_addr,
 	struct gfp_cached_connection *cache_entry,
 	void **kevpp, struct gfs_connection **gfs_serverp,
-	const char *source_ip, int failover_count)
+	const char *source_ip)
 {
 	gfarm_error_t e;
 	int	err;
@@ -673,7 +651,6 @@ gfsk_client_connection_alloc_and_auth(struct gfarm_eventqueue *q,
 	gfs_server->pid = 0;
 	gfs_server->context = NULL;
 	gfs_server->opened = 0;
-	gfs_server->failover_count = failover_count;
 
 	gfs_server->cache_entry = cache_entry;
 	gfp_cached_connection_set_data(cache_entry, gfs_server);
@@ -685,12 +662,10 @@ static gfarm_error_t
 gfs_client_connection_alloc_and_auth(const char *canonical_hostname,
 	const char *user, struct sockaddr *peer_addr,
 	struct gfp_cached_connection *cache_entry,
-	struct gfs_connection **gfs_serverp, const char *source_ip,
-	int failover_count)
+	struct gfs_connection **gfs_serverp, const char *source_ip)
 {
 	return (gfsk_client_connection_alloc_and_auth(NULL, canonical_hostname,
-		user, peer_addr, cache_entry, NULL, gfs_serverp, source_ip,
-		failover_count));
+		user, peer_addr, cache_entry, NULL, gfs_serverp, source_ip));
 }
 #endif /* __KERNEL__ */
 
@@ -768,7 +743,7 @@ gfs_client_connection_acquire(const char *canonical_hostname, const char *user,
 		return (GFARM_ERR_NO_ERROR);
 	}
 	e = gfs_client_connection_alloc_and_auth(canonical_hostname, user,
-	    peer_addr, cache_entry, gfs_serverp, NULL, 0);
+	    peer_addr, cache_entry, gfs_serverp, NULL);
 	if (e == GFARM_ERR_NO_ERROR) {
 		gfp_cached_connection_initialization_succeeded(
 		    &staticp->server_cache, cache_entry);
@@ -825,9 +800,7 @@ gfs_client_connection_acquire_by_host0(struct gfm_connection *gfm_server,
 		*gfm_errorp = 1;
 	else
 		e = gfs_client_connection_alloc_and_auth(canonical_hostname,
-		    user, &peer_addr, cache_entry, gfs_serverp, source_ip,
-		    gfarm_filesystem_failover_count(
-			gfarm_filesystem_get_by_connection(gfm_server)));
+		    user, &peer_addr, cache_entry, gfs_serverp, source_ip);
 	if (e == GFARM_ERR_NO_ERROR) {
 		gfp_cached_connection_initialization_succeeded(
 		    &staticp->server_cache, cache_entry);
@@ -856,10 +829,10 @@ gfs_client_connection_acquire_by_host(struct gfm_connection *gfm_server,
 }
 
 /*
- * It is possible for gfmd failover not to be detected
- * before acquiring gfs_connection.
- * If gfmd failover is not detected, pid is already
- * invalidated and pid must be reallocated.
+ * gfsd refused the process of *gfm_serverp, i.e. the gfmd which
+ * the process belongs to is gone, by a failover which may not be
+ * detected yet.  fail over, and replace *gfm_serverp by the current
+ * connection, which has another process.
  */
 static gfarm_error_t
 gfs_client_gfmd_failover_at_connect(
@@ -898,87 +871,10 @@ gfs_client_gfmd_failover_at_connect(
 		return (e);
 	}
 	gfm_client_connection_free(gfm_server);
-	/*
-	 * if gfm_server is related to GFS_File,
-	 * gfm_serverp is set to new gfm_conntion.
-	 */
+	/* the caller sees that its connection was replaced by this */
 	if (gfm_server_new != gfm_server)
 		*gfm_serverp = gfm_server_new;
 	return (GFARM_ERR_NO_ERROR);
-}
-
-static gfarm_error_t
-gfs_client_check_failovercount_or_reset_process(
-	struct gfs_connection *gfs_server, struct gfm_connection *gfm_server)
-{
-	gfarm_error_t e;
-	struct gfarm_filesystem *fs = gfarm_filesystem_get_by_connection(
-		gfm_server);
-	int fc = gfarm_filesystem_failover_count(fs);
-	int old_fc = gfs_server->failover_count;
-
-	if (old_fc == fc) {
-		if (gfarm_client_process_is_set(gfs_server, gfm_server))
-			return (GFARM_ERR_NO_ERROR);
-		/*
-		 * the failover count is not enough.  the connection is
-		 * set to the process of another gfm_connection with
-		 * the same failover count, and gfsd rejects the descriptors
-		 * of this process.
-		 *
-		 * if the connection is acquired by others, do not reset
-		 * the process here.  they may be files opened with
-		 * the other gfm_connection, which was purged by an error
-		 * and replaced without a failover, because a failover in
-		 * progress at that time cleared the detection.  gfsd
-		 * identifies a file by the descriptor number in
-		 * the process, and the numbers of this process overlap
-		 * theirs, so they would read or write the files of this
-		 * process.  ask the caller to fail over, which reopens
-		 * all the files and resets the process.  they may also be
-		 * threads which do not use descriptors of the other
-		 * process, e.g. ones just acquiring the connection or
-		 * replicating a file.  the failover is not necessary then.
-		 * it costs as much as a real one, but no file is mistaken.
-		 *
-		 * otherwise it is safe to reset the process below, e.g.
-		 * when the other gfm_connection was disposed since
-		 * nothing used it.  whoever acquires the connection after
-		 * this examination has no descriptor of gfsd yet, and is
-		 * examined here as well, with the lock of the connection.
-		 */
-		if (gfs_client_connection_is_shared(gfs_server)) {
-			gflog_info(GFARM_MSG_UNFIXED,
-			    "%s: gfsd connection in use is set to the process "
-			    "of another gfmd connection, failing over",
-			    gfs_client_hostname(gfs_server));
-			return (GFARM_ERR_GFMD_FAILED_OVER);
-		}
-	}
-	gflog_debug(GFARM_MSG_1003900,
-	    "gfsd connection is not set to the process of the current "
-	    "gfmd connection, resetting");
-	/*
-	 * if cached gfs_connection is not related to GFS_File when failover
-	 * occurred, gfs_connection is not failed over.
-	 * such connection must be called gfarm_client_process_reset() before
-	 * being related to GFS_File.
-	 */
-	gfs_server->failover_count = fc;
-	/*
-	 * gfs_server->failover_count must be new value because
-	 * failover_count will be passed to gfsd in
-	 * gfarm_client_process_reset()
-	 */
-	if ((e = gfarm_client_process_reset(gfs_server, gfm_server))
-	    != GFARM_ERR_NO_ERROR) {
-		gfs_server->failover_count = old_fc;
-		gflog_debug(GFARM_MSG_1003901,
-		    "gfarm_client_process_reset: %s",
-		    gfarm_error_string(e));
-	}
-
-	return (e);
 }
 
 /*
@@ -999,7 +895,14 @@ gfs_client_connection_and_process_acquire(
 	struct gfs_connection *gfs_server;
 	int gfsd_nretries = GFS_CONN_RETRY_COUNT;
 	int failover_nretries = GFS_FAILOVER_RETRY_COUNT;
-	int gfm_error;
+	/*
+	 * the cached connection is purged and made again, when it is set
+	 * to another process.  this is usual after a failover, and must
+	 * not spend gfsd_nretries.  it is repeated only when threads
+	 * with different processes purge the connections of each other.
+	 */
+	int purged_nretries = 10;
+	int gfm_error, purged;
 
 	for (;;) {
 		for (;;) {
@@ -1026,63 +929,72 @@ gfs_client_connection_and_process_acquire(
 				return (e);
 		}
 
+		purged = 0;
 		gfs_client_connection_lock(gfs_server);
 		/*
-		 * do not set the gfs_connection to the process of
-		 * a gfm_connection before a failover, or of one which is
-		 * purged from the cache, e.g. because a failover replaced
-		 * it by another connection at a retry, with the same
-		 * failover count.  the gfs_connection is shared by
-		 * the threads, and the threads using the current
-		 * gfm_connection would be rejected.  replace *gfm_serverp
-		 * by gfs_client_gfmd_failover_at_connect() below.
+		 * a gfs_connection belongs to the process of one
+		 * gfm_connection for life.  *gfm_serverp may not be
+		 * the current connection of its filesystem, when a file
+		 * which has not followed a failover yet uses it.
+		 * that is fine: a descriptor must be used with
+		 * the connections of its own process, not with those
+		 * of the latest one, and it gets a gfs_connection of
+		 * its own process below.  if the gfmd of that process
+		 * is gone, gfsd refuses the process, and *gfm_serverp
+		 * is replaced by gfs_client_gfmd_failover_at_connect().
 		 */
-		if (gfm_client_connection_failover_count(*gfm_serverp) <
-		    gfarm_filesystem_failover_count(
-		    gfarm_filesystem_get_by_connection(*gfm_serverp)) ||
-		    !gfm_client_is_connection_valid(*gfm_serverp))
-			e = GFARM_ERR_GFMD_FAILED_OVER;
-		else if (!gfs_client_connection_is_cached(gfs_server)) {
+		if (!gfs_client_connection_is_cached(gfs_server)) {
 			/*
 			 * another thread purged the connection while this
-			 * thread was waiting for its lock, since an RPC or
-			 * the process reset failed.  do not use it, since
-			 * its pid may be 0 although a process is set in
-			 * gfsd, see gfs_client_process_reset().
+			 * thread was waiting for its lock, since an RPC
+			 * failed, or it was set to another process.
 			 * the acquirement is retried below, which makes
 			 * a new connection.
 			 */
 			gflog_debug(GFARM_MSG_UNFIXED,
 			    "%s: gfsd connection was purged while waiting "
 			    "for its lock", gfs_client_hostname(gfs_server));
+			purged = 1;
 			e = GFARM_ERR_CONNECTION_ABORTED;
 		} else if (gfs_client_pid(gfs_server) == 0) {
-			/*
-			 * new connection.
-			 * the gfs_connection may have been made before
-			 * a failover which replaced *gfm_serverp below, and
-			 * has the failover count then.  set the current one,
-			 * which *gfm_serverp has, as checked above.
-			 * otherwise the next thread would reset the process,
-			 * which closes the descriptors opened in the meantime.
-			 */
-			gfs_server->failover_count =
-			    gfm_client_connection_failover_count(
-			    *gfm_serverp);
+			/* new connection */
 			e = gfarm_client_process_set(gfs_server, *gfm_serverp);
-		} else /* cached connection */
-			e = gfs_client_check_failovercount_or_reset_process(
-			    gfs_server, *gfm_serverp);
+		} else if (!gfarm_client_process_is_set(gfs_server,
+		    *gfm_serverp)) {
+			/*
+			 * the cached connection is set to the process of
+			 * another gfm_connection: one before a failover,
+			 * or one of another hostname of the same
+			 * filesystem.  the process of a gfs_connection is
+			 * never changed: the gfs_connection is shared, and
+			 * gfsd identifies a file by the descriptor number
+			 * in the process, so those who use it with the other
+			 * process would lose their descriptors, or access
+			 * the files of this process which have the same
+			 * numbers.  leave the connection to them, and make
+			 * another one below.  it is closed when the last
+			 * file which uses it leaves it.
+			 */
+			gflog_debug(GFARM_MSG_1003900,
+			    "gfsd connection is not set to the process of "
+			    "this gfmd connection, making another one");
+			gfs_client_purge_from_cache(gfs_server);
+			purged = 1;
+			e = GFARM_ERR_CONNECTION_ABORTED;
+		} else /* cached connection, set to the process */
+			e = GFARM_ERR_NO_ERROR;
 		gfs_client_connection_unlock(gfs_server);
 
 		if (e == GFARM_ERR_NO_ERROR) {
 			*gfs_serverp = gfs_server;
 			return (e);
 		}
-		gflog_debug(GFARM_MSG_1003903,
-		    "gfarm_client_process_(re)set: %s", gfarm_error_string(e));
 		gfs_client_connection_free(gfs_server);
 
+		if (purged && --purged_nretries >= 0)
+			continue; /* make a new connection */
+		gflog_debug(GFARM_MSG_1003903,
+		    "gfarm_client_process_set: %s", gfarm_error_string(e));
 		if ((e == GFARM_ERR_NO_SUCH_PROCESS ||
 		    e == GFARM_ERR_GFMD_FAILED_OVER) &&
 		    --failover_nretries >= 0) {
@@ -1093,7 +1005,7 @@ gfs_client_connection_and_process_acquire(
 		} else if (IS_RETRIABLE_ERROR(e) &&
 		    --gfsd_nretries >= 0) {
 			gflog_debug(GFARM_MSG_1003904,
-			    "retry process (re)set");
+			    "retry process set");
 			continue;
 		}
 		return (e);
@@ -1123,7 +1035,7 @@ gfs_client_connect(const char *canonical_hostname, int port, const char *user,
 		return (e);
 	}
 	e = gfs_client_connection_alloc_and_auth(canonical_hostname, user,
-	    peer_addr, cache_entry, gfs_serverp, NULL, 0);
+	    peer_addr, cache_entry, gfs_serverp, NULL);
 	if (e == GFARM_ERR_NO_ERROR) {
 		gfp_uncached_connection_initialization_succeeded(cache_entry);
 	} else {
@@ -1342,12 +1254,10 @@ gfs_client_connect_request_multiplexed(struct gfarm_eventqueue *q,
 	}
 #ifndef __KERNEL__
 	e = gfs_client_connection_alloc(canonical_hostname, peer_addr,
-	    cache_entry, &connection_in_progress, &gfs_server, NULL,
-	    gfarm_filesystem_failover_count(fs));
+	    cache_entry, &connection_in_progress, &gfs_server, NULL);
 #else /* __KERNEL__ */
 	e = gfsk_client_connection_alloc_and_auth(q, canonical_hostname,
-		user, peer_addr, cache_entry, &kevp, &gfs_server, NULL,
-	    gfarm_filesystem_failover_count(fs));
+		user, peer_addr, cache_entry, &kevp, &gfs_server, NULL);
 #endif /* __KERNEL__ */
 	if (e != GFARM_ERR_NO_ERROR) {
 		gfp_uncached_connection_initialization_aborted(cache_entry);
@@ -1796,46 +1706,6 @@ gfs_client_process_set(struct gfs_connection *gfs_server,
 		gflog_debug(GFARM_MSG_1001202,
 			"gfs_client_rpc() failed: %s",
 			gfarm_error_string(e));
-	gfs_client_connection_unlock(gfs_server);
-	return (e);
-}
-
-gfarm_error_t
-gfs_client_process_reset(struct gfs_connection *gfs_server,
-	gfarm_int32_t type, const char *key, size_t size, gfarm_pid_t pid)
-{
-	gfarm_error_t e;
-
-	gfs_client_connection_lock(gfs_server);
-	e = gfs_client_rpc_wo_lock(gfs_server, 0, GFS_PROTO_PROCESS_RESET,
-		"ibli/", type, size, key, pid, gfs_server->failover_count);
-	if (e == GFARM_ERR_NO_ERROR)
-		gfs_client_pid_set(gfs_server, pid, key, size);
-	else {
-		gfs_server->pid = 0;
-		/*
-		 * do not use this connection any more.  if the request
-		 * reached gfsd, gfsd closed all the descriptors, and its
-		 * process is not set to that of the current gfm_connection.
-		 * but gfsd may still regard a process as set, and refuses
-		 * GFS_PROTO_PROCESS_SET then.
-		 * a connection whose pid is 0 is taken as a new one by
-		 * gfs_client_connection_and_process_acquire(), so every
-		 * later use of the cached connection would fail with
-		 * GFARM_ERR_INVALID_ARGUMENT.  the next acquirement
-		 * makes a new connection instead.
-		 *
-		 * the files opened on this connection keep it, and get
-		 * errors.  the failover in progress, or the next one if
-		 * this is not called from a failover, gives them up in
-		 * reset_and_reopen(): the file whose reset failed by
-		 * the error, and the others since the pid is 0 (#1444).
-		 */
-		gfs_client_purge_from_cache(gfs_server);
-		gflog_debug(GFARM_MSG_1003377,
-			"gfs_client_rpc() failed: %s",
-			gfarm_error_string(e));
-	}
 	gfs_client_connection_unlock(gfs_server);
 	return (e);
 }

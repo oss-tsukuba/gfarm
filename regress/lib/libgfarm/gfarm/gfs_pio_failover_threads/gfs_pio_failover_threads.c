@@ -2,39 +2,29 @@
  * Threads, each with its own file opened for reading, use their files
  * while some of them fail over the connection to gfmd at the same time.
  * The threads share the connection to gfmd, which libgfarm shares in
- * a process.  A failover reopens all the opened files of the process
- * with a new connection.  It works even when gfmd is not failed over.
+ * a process.  A failover makes a new connection, and an opened file is
+ * reopened with it by the thread which uses the file next.  It works
+ * even when gfmd is not failed over.
  *
- * Without the serialization of the failovers, a failover replaced the
- * descriptor and freed the connection of a file while another thread
- * used them, and the process aborted or crashed.  An alarm limits the
- * time, so that a hang fails the test.
+ * In 2.8.13 and before, a failover reopened all the opened files of
+ * the process, and replaced the descriptor and freed the connection of
+ * a file while another thread used them, and the process aborted or
+ * crashed.  An alarm limits the time, so that a hang fails the test.
  *
  * Other threads share one GFS_File, and fail over with it and read it.
- * A thread which waits for a failover in the middle of an operation
- * releases the file.  Another thread sharing the file took it then,
- * used the file in the middle of the operation and crashed, or held it
- * while waiting for the failover, and the failover waited forever.
  *
- * Other threads open, read and close a file repeatedly.  A file opened
- * just before a failover by another thread ended was not reopened by it.
- * An opened file must use the connection of the latest failover.
+ * Other threads open, read and close a file repeatedly.
  *
  * Every GFS_File is of a different file with different contents, so
  * that a read with a descriptor of another file is detected.  After
- * gfs_pio_failover(), the file must use a connection made by a failover
- * which ended after the call started.
+ * gfs_pio_failover(), the file must use a connection newer than
+ * the one which it used before the call.
  *
  * The first half of the threads decide when the failovers end.  They
  * go on until every other thread has completed an operation during
  * them, since such a thread may not get its turn between the failovers
  * on a slow host.  They give up after GIVE_UP_TIME, and the test fails
  * then, telling the threads which did not.
- *
- * While a thread holds a file, the failover count of the filesystem
- * does not change, since the failover thread takes all the files before
- * it changes the count.  The connection of the file is compared with
- * it then.
  */
 
 #include <pthread.h>
@@ -49,7 +39,6 @@
 #include "gfs_failover.h"
 #include "gfs_misc.h"
 #include "gfm_client.h"
-#include "filesystem.h"
 
 #define	NTHREADS	4	/* the first half fail over */
 #define	NSHARERS	3	/* share a GFS_File, and fail over with it */
@@ -71,7 +60,6 @@ static int nready, nfailover_started, nfailover_done;
 static int nworked_during_failovers, nfailed;
 static time_t start_time;
 static GFS_File shared_gf;
-static struct gfarm_filesystem *fs;
 
 struct worker {
 	const char *path;
@@ -193,29 +181,12 @@ file_failover_count(GFS_File gf)
 	return (fc);
 }
 
-/* `gf' must not be missed by the failovers which have ended */
-static void
-check_connection(struct worker *w, GFS_File gf, int i)
-{
-	int fc, ffc;
-
-	gfs_pio_file_lock(gf, __func__);
-	fc = gfarm_filesystem_failover_count(fs);
-	ffc = gfm_client_connection_failover_count(gfs_pio_metadb(gf));
-	gfs_pio_file_unlock(gf, __func__);
-	if (ffc != fc) {
-		fprintf(stderr, "%s: [%d] %d: failover count of the file %d, "
-		    "of the filesystem %d\n", program_name, w->id, i, ffc, fc);
-		set_failed(w);
-	}
-}
-
 /* gfs_pio_failover(), which must reopen `gf' with a new connection */
 static gfarm_error_t
 failover(struct worker *w, GFS_File gf, int i)
 {
 	gfarm_error_t e;
-	int fc = gfarm_filesystem_failover_count(fs);
+	int fc = file_failover_count(gf);
 
 	if ((e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR)
 		error(w, "failover", i, e);
@@ -351,7 +322,6 @@ opener_run(void *arg)
 			error(w, "open", i, e);
 			break;
 		}
-		check_connection(w, gf, i);
 		check_file(w, gf, i);
 		if ((e2 = gfs_pio_close(gf)) != GFARM_ERR_NO_ERROR)
 			error(w, "close", i, e2);
@@ -391,8 +361,6 @@ main(int argc, char **argv)
 		    argv[NTHREADS + 1], gfarm_error_string(e));
 		return (2);
 	}
-	/* no other thread uses it yet */
-	fs = gfarm_filesystem_get_by_connection(gfs_pio_metadb(shared_gf));
 	for (i = 0; i < NWORKERS; i++) {
 		memset(&w[i], 0, sizeof(w[i]));
 		w[i].id = i;

@@ -6,17 +6,18 @@
  * with GFARM_ERR_ALREADY_EXISTS quickly, and many of them run
  * during the failovers.  another thread removes the replica of its file
  * on the destination host, and replicates it again, which must
- * succeed.  a replication retried because a failover replaced the
- * descriptor ends with GFARM_ERR_ALREADY_EXISTS, if the first try made
- * the replica, and it must be reported as a success.
+ * succeed.  a failover which replaced the connection to gfmd is noticed
+ * before the replication is requested, so it is not requested twice,
+ * which would end with GFARM_ERR_ALREADY_EXISTS.
  *
  * a thread which acquired a gfsd connection with the gfm_connection
  * before a failover set the gfsd connection, which is shared by
- * the threads, to the process of that gfm_connection.  the failover
- * count of the gfsd connection was the same as the current one,
- * so the gfsd connection was not reset again, and gfsd rejected
- * the descriptors of the current process with
- * GFARM_ERR_BAD_FILE_DESCRIPTOR.
+ * the threads, to the process of that gfm_connection.  the gfsd
+ * connection was not set to the current process again, and gfsd
+ * rejected the descriptors of the current process with
+ * GFARM_ERR_BAD_FILE_DESCRIPTOR.  now a gfsd connection belongs to
+ * one process for life, and another connection is made for another
+ * process.
  */
 
 #include <pthread.h>
