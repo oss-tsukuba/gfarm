@@ -11,6 +11,8 @@
  * - a file on another host is written with the connection to gfsd of
  *   the previous process, and is reopened by gfs_fstat(), which asks
  *   gfmd and gets an error of the previous connection.
+ * The file on the host of the client must be accessed directly
+ * (direct_local_access is enabled, which is the default).
  * The reopen must not truncate the file again, although it was opened
  * with GFARM_FILE_TRUNC.
  */

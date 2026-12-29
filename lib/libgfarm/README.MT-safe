@@ -111,8 +111,9 @@ README.MT-safe
   reconnects to gfmd, one at a time in a process (failover_mutex).
   It does not take struct gfs_file::mutex of any file, although
   the thread may already hold that of the file which it uses
-  (gfs_pio_failover()).  An opened file is reopened when it is used next, by the thread which uses it, with
-  struct gfs_file::mutex held (file_failover()).  That thread may wait
+  (gfs_pio_failover()).  An opened file is reopened when it is used
+  next, by the thread which uses it, with struct gfs_file::mutex
+  held (file_failover()).  That thread may wait
   for the failover processing by another thread with it held.  See
   "gfm_connection フェイルオーバとスレッド" in
   doc/internal/ja/libgfarm-internal.txt for the details.

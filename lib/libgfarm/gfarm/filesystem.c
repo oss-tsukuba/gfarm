@@ -489,20 +489,19 @@ gfarm_filesystem_get_metadb_server_first(struct gfarm_filesystem *fs)
  * uses an old value detects the failover by an error, as with
  * the atomic builtins.
  * the exception is failover_total: the order which LOAD_ORDERED and
- * INCREMENT_ORDERED promise is not guaranteed without the atomic builtins.
+ * STORE_ORDERED promise is not guaranteed without the atomic builtins.
  */
 #ifdef HAVE_ATOMIC_LOAD_STORE
 #define LOAD_UNLOCKED(p)	GFARM_LOAD_RELAXED(p)
 #define STORE_UNLOCKED(p, v)	GFARM_STORE_RELAXED(p, v)
-/* what is changed before INCREMENT_ORDERED is seen after LOAD_ORDERED */
+/* what is stored before STORE_ORDERED is seen after LOAD_ORDERED */
 #define LOAD_ORDERED(p)		__atomic_load_n((p), __ATOMIC_SEQ_CST)
-#define INCREMENT_ORDERED(p) \
-	((void)__atomic_add_fetch((p), 1, __ATOMIC_SEQ_CST))
+#define STORE_ORDERED(p, v)	__atomic_store_n((p), (v), __ATOMIC_SEQ_CST)
 #else
 #define LOAD_UNLOCKED(p)	(*(p))
 #define STORE_UNLOCKED(p, v)	(*(p) = (v))
 #define LOAD_ORDERED(p)		(*(p))
-#define INCREMENT_ORDERED(p)	((void)++*(p))
+#define STORE_ORDERED(p, v)	(*(p) = (v))
 #endif
 
 int
@@ -547,11 +546,20 @@ gfarm_filesystem_failover_total(void)
  * this must be called after the change which makes a file stale,
  * and in that order also for the threads which read them without
  * a lock: one which reads the new total must see the change.
+ * any thread may call this, so the increment is done under a mutex,
+ * not to lose one.
  */
 void
 gfarm_filesystem_failover_total_increment(void)
 {
-	INCREMENT_ORDERED(&staticp->failover_total);
+	static pthread_mutex_t mutex = GFARM_MUTEX_INITIALIZER(mutex);
+	static const char diag[] = "gfarm_filesystem_failover_total_increment";
+	static const char what[] = "failover_total";
+
+	gfarm_mutex_lock(&mutex, diag, what);
+	STORE_ORDERED(&staticp->failover_total,
+	    LOAD_UNLOCKED(&staticp->failover_total) + 1);
+	gfarm_mutex_unlock(&mutex, diag, what);
 }
 
 gfarm_error_t

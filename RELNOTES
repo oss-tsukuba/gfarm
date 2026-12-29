@@ -72,8 +72,9 @@ Updated feature
   process and to gfsd until it is closed, so a process may have more
   than one connection to a gfsd, i.e. more than one gfsd process, for
   a while.  A file which fails to be reopened returns the error when
-  it is used, not at the failover, e.g. "stale file handle" if it was
-  renamed or removed meanwhile.  Close such a file, and open it
+  it is used, not at the failover, e.g. "no such file or directory"
+  if it was renamed or removed meanwhile, or "stale file handle" if
+  the path leads to another file.  Close such a file, and open it
   again [#1466]
 * libgfarm - a file on the local host which is being written is
   reopened at the next write after the process noticed a failover of
@@ -86,8 +87,9 @@ Updated feature
   after that.  Close it, and open it again after the read_only mode is
   disabled [#1466]
 * libgfarm - the reopen of a file opened for writing after a failover
-  of gfmd waits for a filesystem node within no_file_system_node_timeout, instead of
-  failing at once with "no filesystem node" [#1466]
+  of gfmd waits for a filesystem node within
+  no_file_system_node_timeout, instead of failing at once with
+  "no filesystem node" [#1466]
 * gfsd, libgfarm - the close of a written file in read_only mode of
   gfmd does not wait until the read_only mode is disabled.  The client
   does not time out any more, even if the read_only mode lasts longer

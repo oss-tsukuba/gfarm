@@ -429,7 +429,8 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
 * gfmd connection フェイルオーバの主処理
 
   フェイルオーバへの対応は、gfmd への再接続 (フェイルオーバ処理) と、
-  open 中の GFS_File の開き直しの二つに分かれている。どちらも gfs_pio_failover.c にある。
+  open 中の GFS_File の開き直しの二つに分かれている。どちらも
+  gfs_pio_failover.c にある。
 
   1. gfmd への再接続 (failover0())
 
@@ -492,9 +493,10 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     (gfm_client_purge_from_cache()) のたびに増える。
 
   - 開き直しに失敗すると GFS_File.fd は -1 になり、GFS_File.error に
-    原因が設定される (gfs_pio_failover())。gfmd への再接続に失敗した
-    場合は、GFS_File.fd は変わらず、GFS_File.error だけが設定される。GFS_File.error が残っている
-    間、読み書きはそのエラーを返す。原因が接続エラーや
+    原因が設定される (gfs_pio_failover())。開き直しを始める前の
+    gfmd への再接続に失敗した場合は、GFS_File.fd は変わらず、
+    GFS_File.error だけが設定される。GFS_File.error が残っている間、
+    読み書きはそのエラーを返す。原因が接続エラーや
     GFARM_ERR_GFMD_FAILED_OVER 以外であれば、その GFS_File は諦めた
     ものとして開き直しも試みない
     (gfs_file_is_given_up()、gfs_pio_not_reopened_error())。
