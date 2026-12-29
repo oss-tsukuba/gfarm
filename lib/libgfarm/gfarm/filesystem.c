@@ -71,6 +71,8 @@ struct gfarm_filesystem_hash_id {
 struct gfarm_filesystem_static {
 	struct gfarm_filesystem filesystems;
 	struct gfarm_hash_table *ms2fs_hashtab;
+	/* the failovers of all the filesystems, see failover_count */
+	int failover_total;
 };
 
 #define MS2FS_HASHTAB_SIZE 17
@@ -91,6 +93,7 @@ gfarm_filesystem_static_init(struct gfarm_context *ctxp)
 	memset(&s->filesystems, 0, sizeof(s->filesystems));
 	s->filesystems.next = &s->filesystems;
 	s->ms2fs_hashtab = NULL;
+	s->failover_total = 0;
 
 	ctxp->filesystem_static = s;
 	return (GFARM_ERR_NO_ERROR);
@@ -517,6 +520,19 @@ void
 gfarm_filesystem_set_failover_count(struct gfarm_filesystem *fs, int count)
 {
 	STORE_UNLOCKED(&fs->failover_count, count);
+	/* after failover_count.  only one thread fails over at a time */
+	STORE_UNLOCKED(&staticp->failover_total,
+	    LOAD_UNLOCKED(&staticp->failover_total) + 1);
+}
+
+/*
+ * changes whenever the failover count of any filesystem changes.
+ * this is for a path which cannot afford to look up the filesystem.
+ */
+int
+gfarm_filesystem_failover_total(void)
+{
+	return (LOAD_UNLOCKED(&staticp->failover_total));
 }
 
 gfarm_error_t

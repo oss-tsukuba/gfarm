@@ -34,6 +34,8 @@
 #include "gfs_io.h"
 #include "gfs_pio.h"
 #include "gfs_pio_impl.h"
+#include "filesystem.h"
+#include "gfs_failover.h"
 #include "schedule.h"
 #include "gfs_profile.h"
 #include "context.h"
@@ -195,6 +197,36 @@ gfs_pio_local_storage_close(GFS_File gf)
 	return (e != GFARM_ERR_NO_ERROR ? e : e2);
 }
 
+/*
+ * a write to the local file never tells a failover of gfmd, since it
+ * asks neither gfmd nor gfsd.  thus a file which is only written
+ * locally would not be reopened until it is closed, and gfmd would
+ * not know that it is being written, unless the gfsd tells gfmd that
+ * (Gfarm 2.8.14 or later): another client could write another replica
+ * meanwhile, and what is written here would be lost.
+ * let the caller reopen the file before a write, if a failover has
+ * been detected by anything else in this process.
+ * this is called at every write, so the file is examined only when
+ * a failover has happened since the last examination.
+ */
+static int
+file_must_follow_failover(GFS_File gf)
+{
+#ifndef __KERNEL__	/* failover */
+	struct gfs_file_section_context *vc = gf->view_context;
+	int total = gfarm_filesystem_failover_total();
+
+	if (vc->failover_total == total)
+		return (0);
+	if (gfs_pio_file_is_stale(gf))
+		return (1);
+	vc->failover_total = total;
+	return (0);
+#else /* __KERNEL__ */
+	return (0);
+#endif /* __KERNEL__ */
+}
+
 static gfarm_error_t
 gfs_pio_local_storage_pwrite(GFS_File gf,
 	const char *buffer, size_t size, gfarm_off_t offset, size_t *lengthp)
@@ -205,6 +237,8 @@ gfs_pio_local_storage_pwrite(GFS_File gf,
 
 	GFARM_TIMEVAL_FIX_INITIALIZE_WARNING(t1);
 	GFARM_KERNEL_UNUSE2(t1, t2);
+	if (file_must_follow_failover(gf))
+		return (GFARM_ERR_GFMD_FAILED_OVER);
 	gfs_profile(gfarm_gettimerval(&t1));
 	if (gf->open_flags & GFARM_FILE_APPEND)
 		rv = write(vc->fd, buffer, size);
@@ -232,6 +266,8 @@ gfs_pio_local_storage_write(GFS_File gf,
 	struct gfs_file_section_context *vc = gf->view_context;
 	int rv, save_errno;
 
+	if (file_must_follow_failover(gf))
+		return (GFARM_ERR_GFMD_FAILED_OVER);
 	rv = write(vc->fd, buffer, size);
 	if (rv == -1) {
 		save_errno = errno;
@@ -420,6 +456,8 @@ gfs_pio_local_storage_sendfile(GFS_File gf, gfarm_off_t w_off,
 {
 	struct gfs_file_section_context *vc = gf->view_context;
 
+	if (file_must_follow_failover(gf))
+		return (GFARM_ERR_GFMD_FAILED_OVER);
 	return (gfs_pio_local_copyfile(r_fd, r_off, vc->fd, w_off, len,
 	    (gf->open_flags & GFARM_FILE_APPEND) != 0, md_ctx, sentp));
 }

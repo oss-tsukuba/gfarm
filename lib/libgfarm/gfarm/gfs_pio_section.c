@@ -860,6 +860,7 @@ gfs_file_section_context_alloc(void)
 
 	vc->storage_context = NULL;
 	vc->pid = 0;
+	vc->failover_total = 0;
 
 	return (vc);
 }

@@ -149,6 +149,8 @@ struct gfs_file_section_context {
 #endif /* not yet in gfarm v2 */
 	int fd; /* this isn't used for remote case, but only local case */
 	pid_t pid;
+	/* gfarm_filesystem_failover_total() which the local write saw */
+	int failover_total;
 };
 
 /*
