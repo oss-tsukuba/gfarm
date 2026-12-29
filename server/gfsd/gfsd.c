@@ -8864,6 +8864,15 @@ back_channel_server(void)
 			    "%s: cannot connect to gfmd: %s, die",
 			    "back channel supplement", gfarm_error_string(e));
 
+		/*
+		 * a failover notification which arrived while this process
+		 * was connecting is older than these connections, which
+		 * are made to the current master gfmd.  discard it.
+		 * otherwise the back channel is disconnected and connected
+		 * again by it, and this host is down for gfmd meanwhile.
+		 */
+		failover_notify_drain("back channel");
+
 		gflog_debug(GFARM_MSG_1000563, "back channel mode");
 		/*
 		 * the processes for the clients may not know a failover of
