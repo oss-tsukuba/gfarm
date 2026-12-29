@@ -31,8 +31,11 @@ if
 	# they have two replicas, which the replica check must not remove
 	gfncopy -s 2 $gftmp/1 &&
 	gfncopy -s 2 $gftmp/2 &&
-	# replicated again and again
+	# replicated and removed again and again.  the replica check must
+	# not remove its second replica before this test does, and does not
+	# care for a file whose number of the replicas is 0.
 	gfreg -h $srchost $data/65byte $gftmp/3 &&
+	gfncopy -s 0 $gftmp/3 &&
 
 	$testbin/gfs_replicate_failover_threads \
 	    $gftmp/0 $gftmp/1 $gftmp/2 $gftmp/3 \
