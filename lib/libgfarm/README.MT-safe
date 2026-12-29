@@ -106,6 +106,9 @@ README.MT-safe
 	    -> struct gfarm_filesystem::mutex
 	failover_mutex in gfs_pio_failover.c
 	    -> struct gfp_conn_cache::mutex
+	any of the above
+	    -> the mutex in gfarm_filesystem_failover_total_increment()
+	       (nothing must be called with this mutex held)
 
   The failover processing (failover0() in gfs_pio_failover.c) only
   reconnects to gfmd, one at a time in a process (failover_mutex).
@@ -113,8 +116,8 @@ README.MT-safe
   the thread may already hold that of the file which it uses
   (gfs_pio_failover()).  An opened file is reopened when it is used
   next, by the thread which uses it, with struct gfs_file::mutex
-  held (file_failover()).  That thread may wait
-  for the failover processing by another thread with it held.  See
+  held (file_failover()).  That thread may wait for the failover
+  processing by another thread with it held.  See
   "gfm_connection フェイルオーバとスレッド" in
   doc/internal/ja/libgfarm-internal.txt for the details.
   Thus the following rules must be kept:
