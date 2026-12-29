@@ -2,6 +2,10 @@
 set -xeu
 status=1
 PROG=$(basename $0)
+# "docker exec" of rootless Docker runs with umask 0000.  Do not make files
+# in the source tree world-writable, but keep them group-writable for the
+# user on the host.
+[ "$(umask)" != 0000 ] || umask 002
 trap '[ $status = 0 ] && echo All set || echo NG: $PROG; exit $status' 0 1 2 15
 
 : ${CHECK_RETRY_MAX:=30}

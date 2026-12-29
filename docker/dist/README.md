@@ -104,6 +104,7 @@ This section is an option only for VS Code users.
     % sh ./minica.sh
     % DIST=<distribution> docker compose build --build-arg UID=$(id -u) c1
     % DIST=<distribution> docker compose up -d
+    % sh ./rootless-setup.sh     # for rootless Docker, after every "up"
     ubuntu, rockylinux10, rockylinux9, almalinux8, and centos7 are available as $DIST.  Default is ubuntu
     % make          # login to a container
 

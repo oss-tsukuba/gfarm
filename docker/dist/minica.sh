@@ -26,7 +26,16 @@ if [ -z "${MINICA_SKIP_BUILD:-}" ] &&
 	docker build . -t gfarm-minica
 fi
 
-MINICA="docker run --rm -u $(id -u):$(id -g) -w /minica -v .:/minica gfarm-minica"
+# Run minica as the invoking user, so that the generated files are owned by
+# the user.  In rootless Docker, the root user in a container is mapped to the
+# invoking user, and other users are mapped to subordinate UIDs, which cannot
+# write to this directory.
+if docker info --format '{{.SecurityOptions}}' | grep -q rootless; then
+	USER_OPT=
+else
+	USER_OPT="-u $(id -u):$(id -g)"
+fi
+MINICA="docker run --rm $USER_OPT -w /minica -v .:/minica gfarm-minica"
 
 create_key() {
 	HOST=$1
