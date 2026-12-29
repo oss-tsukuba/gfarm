@@ -88,6 +88,7 @@
 #include "gfm_proto.h"
 #include "gfm_client.h"
 #include "filesystem.h"
+#include "metadb_server.h"
 #include "gfs_profile.h"
 #include "iostat.h"
 
@@ -8006,9 +8007,22 @@ failover_event(const char *new_master_name, int new_master_port)
 	/* avoid gcc warning "passing arg 3 from incompatible pointer type" */
 	const char *n = canonical_self_name;
 	struct gfarm_host_info self_info;
+	struct gfarm_metadb_server *ms =
+	    gfm_client_connection_get_real_server(gfm_server);
 
-	e = gfm_client_host_info_get_by_names(gfm_server,
-	    1, &n, &e2, &self_info);
+	/*
+	 * check the current connection only if it is to the gfmd which
+	 * sent the notification.  otherwise it is to the previous master,
+	 * which may not respond at all, and the check would block this
+	 * process, which accepts the clients, for network_receive_timeout.
+	 */
+	if (ms != NULL && (strcasecmp(gfarm_metadb_server_get_name(ms),
+	    new_master_name) != 0 ||
+	    gfarm_metadb_server_get_port(ms) != new_master_port))
+		e = GFARM_ERR_CONNECTION_ABORTED;
+	else
+		e = gfm_client_host_info_get_by_names(gfm_server,
+		    1, &n, &e2, &self_info);
 	if (e == GFARM_ERR_NO_ERROR) {
 		if (e2 == GFARM_ERR_NO_ERROR)
 			gfarm_host_info_free(&self_info);
