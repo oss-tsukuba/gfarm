@@ -41,15 +41,6 @@ struct gfarm_filesystem {
 	int failover_count;
 
 	/*
-	 * whether the failover processing of gfm_connection of this
-	 * filesystem is in progress, and the failover thread doing it.
-	 * gfarm_filesystem_in_failover_process() is true only in the
-	 * failover thread.
-	 */
-	int in_failover_process;
-	pthread_t failover_thread;
-
-	/*
 	 * the error of the last failover processing, and the number of
 	 * the ended failovers in the process at its end, see
 	 * failover_nended() in gfs_pio_failover.c.  written and read only
@@ -170,7 +161,6 @@ gfarm_filesystem_new(struct gfarm_filesystem **fsp)
 	fs->flags = 0;
 	fs->failover_detected = 0;
 	fs->failover_count = 0;
-	fs->in_failover_process = 0;
 	fs->failover_error = GFARM_ERR_NO_ERROR;
 	fs->failover_error_nended = 0;
 
@@ -576,32 +566,4 @@ gfarm_filesystem_set_failover_error(struct gfarm_filesystem *fs,
 {
 	fs->failover_error = e;
 	fs->failover_error_nended = nended;
-}
-
-/* whether the calling thread is the failover thread of this filesystem */
-int
-gfarm_filesystem_in_failover_process(struct gfarm_filesystem *fs)
-{
-	static const char diag[] = "gfarm_filesystem_in_failover_process";
-	int b;
-
-	if (fs == NULL)
-		return (0);
-	gfarm_filesystem_lock(fs, diag);
-	b = fs->in_failover_process &&
-	    pthread_equal(fs->failover_thread, pthread_self());
-	gfarm_filesystem_unlock(fs, diag);
-	return (b);
-}
-
-void
-gfarm_filesystem_set_in_failover_process(struct gfarm_filesystem *fs, int b)
-{
-	static const char diag[] = "gfarm_filesystem_set_in_failover_process";
-
-	gfarm_filesystem_lock(fs, diag);
-	fs->in_failover_process = b;
-	if (b)
-		fs->failover_thread = pthread_self();
-	gfarm_filesystem_unlock(fs, diag);
 }

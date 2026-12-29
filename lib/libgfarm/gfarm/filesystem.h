@@ -33,5 +33,3 @@ gfarm_error_t gfarm_filesystem_failover_error(struct gfarm_filesystem *,
 	unsigned int *);
 void gfarm_filesystem_set_failover_error(struct gfarm_filesystem *,
 	gfarm_error_t, unsigned int);
-int gfarm_filesystem_in_failover_process(struct gfarm_filesystem *);
-void gfarm_filesystem_set_in_failover_process(struct gfarm_filesystem *, int);

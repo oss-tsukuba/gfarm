@@ -272,7 +272,7 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
   GFS_File は、まだ開き直されていない。
 
   connection cache に残っているフェイルオーバ前の gfm_connection は、
-  failover0() や acquire_current_connection() が見つけたときに
+  failover0() が見つけたときに
   キャッシュから外す。
 
   gfs_connection は failover count を持たない。gfs_connection が
@@ -294,8 +294,8 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
   真の場合、次に gfm_connection を獲得する前にフェイルオーバ処理を
   行わなければならない (gfarm_url_parse_metadb() が
   gfm_client_connection_failover_pre_connect() を呼ぶ)。failover0() が
-  再接続に成功するか、現在の gfm_connection が使えることを確かめる
-  (acquire_current_connection()) と偽に戻る。
+  再接続に成功するか、現在の gfm_connection が使えることを確かめると
+  偽に戻る。
 
 * gfm_connection フェイルオーバとスレッド
 
@@ -322,13 +322,12 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
   - 同時に行なうフェイルオーバ処理は、ファイルシステム (gfmd) ごとでは
     なく、プロセスに一つである (failover_mutex)。フェイルオーバ処理中の
     スレッドが、別のフェイルオーバ処理を始めることはできない
-    (failover_by_self())。自分の終了を待つことになるからである。
+    (gfs_pio_failover_by_self())。自分の終了を待つことになるからである。
     failover0() は GFARM_ERR_OPERATION_NOT_PERMITTED を返す。
 
-  - gfarm_filesystem は、フェイルオーバ処理中かどうか
-    (in_failover_process) と、そのフェイルオーバスレッド
-    (failover_thread) を記録し、gfarm_filesystem_in_failover_process()
-    は呼び出したスレッドがそのフェイルオーバスレッドかどうかを返す。
+  - フェイルオーバ処理中かどうかと、そのフェイルオーバスレッドは
+    failover_state に記録し、gfs_pio_failover_by_self() は呼び出した
+    スレッドがそのフェイルオーバスレッドかどうかを返す。
     フェイルオーバスレッドは、フェイルオーバ処理中の RPC のエラーで
     フェイルオーバ処理を始めず (gfm_client_connection_should_failover()
     などが偽を返す)、エラーを failover0() に返す。他のスレッドでは偽
@@ -341,9 +340,10 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     gfarm_filesystem_failover_detected() が偽なら、他のスレッドが既に
     フェイルオーバ処理を終えている。その場合は failover count を
     増やさず、現在の gfm_connection が使えることだけを確かめる
-    (acquire_current_connection())。まだ開き直されていない GFS_File が
-    古い gfm_connection でエラーになるたびに、新しいフェイルオーバ処理が
-    起きないようにするためである。
+    (同じ再接続のループで行ない、失敗すれば
+    gfarm_filesystem_failover_detected() を真にする)。まだ開き直されて
+    いない GFS_File が古い gfm_connection でエラーになるたびに、新しい
+    フェイルオーバ処理が起きないようにするためである。
 
   - failover0() の呼び出し側 (failover()) は、渡す gfm_connection の
     参照カウントを増やしておき、failover0() が最後に解放する。
