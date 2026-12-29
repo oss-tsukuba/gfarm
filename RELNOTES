@@ -4,6 +4,16 @@ Release note for Gfarm 2.8.14
 [not yet released]
 
 Update note
+* libgfarm, gfsd - update gfsd to this version as well as the
+  clients.  With gfsd of Gfarm 2.8.13 or older and a client of this
+  version, if a client opens a file for writing, writes it, and does
+  not use it for more than 600 seconds after a failover of gfmd,
+  another client which writes the same file meanwhile may be
+  scheduled to another replica.  What the first client wrote is lost
+  then, and its close fails with "stale file handle".  gfsd of this
+  version tells gfmd that the file is being written, and a client of
+  Gfarm 2.8.13 or older reopens all the opened files at the failover,
+  so it does not happen with them [#1466]
 * gfsd, libgfarm - when gfmd is in read_only mode, the close of a
   written file fails at once with a new error "close delayed until
   read-only mode is disabled" (EINPROGRESS), instead of waiting until
