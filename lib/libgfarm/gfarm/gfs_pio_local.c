@@ -467,14 +467,15 @@ gfs_pio_local_storage_ftruncate(GFS_File gf, gfarm_off_t length)
 {
 	struct gfs_file_section_context *vc = gf->view_context;
 	int rv;
+
+	if (file_must_follow_failover(gf))
+		return (GFARM_ERR_GFMD_FAILED_OVER);
 #ifdef __KERNEL__
 	if (gfarm_ctxp->call_rpc_instead_syscall) {
 		struct gfs_connection *gfs_server = vc->storage_context;
 		rv =  gfs_client_ftruncate(gfs_server, gf->fd, length);
 	} else
 #endif /* __KERNEL__ */
-	if (file_must_follow_failover(gf))
-		return (GFARM_ERR_GFMD_FAILED_OVER);
 	rv = ftruncate(vc->fd, length);
 	if (rv == -1) {
 		int save_errno = errno;

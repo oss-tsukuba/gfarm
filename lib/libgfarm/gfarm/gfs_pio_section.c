@@ -1031,8 +1031,9 @@ gfs_pio_reconnect(GFS_File gf)
 			gf->fd = -1;
 			gf->error = GFARM_ERR_STALE_FILE_HANDLE;
 			gflog_warning(GFARM_MSG_UNFIXED,
-			    "%s: not reopened at a gfmd failover during "
-			    "the reconnection to gfsd: %s", gfs_pio_url(gf),
+			    "%s: given up, since gfmd was failed over "
+			    "during the reconnection to gfsd: %s",
+			    gfs_pio_url(gf),
 			    gfarm_error_string(e));
 		}
 	}
