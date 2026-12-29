@@ -13,6 +13,12 @@
  *   gfmd and gets an error of the previous connection.
  * The file on the host of the client must be accessed directly
  * (direct_local_access is enabled, which is the default).
+ *
+ * Then the file is written, reopened, and closed without a write after
+ * the reopen.  Its generation must be updated only once: the close for
+ * the reopen reports the write, and the last close must not report
+ * it again.
+ *
  * The reopen must not truncate the file again, although it was opened
  * with GFARM_FILE_TRUNC.
  */
@@ -44,6 +50,18 @@ check(const char *diag, gfarm_error_t e)
 	exit(1);
 }
 
+static gfarm_uint64_t
+generation(const char *path)
+{
+	struct gfs_stat st;
+	gfarm_uint64_t gen;
+
+	check(path, gfs_stat(path, &st));
+	gen = st.st_gen;
+	gfs_stat_free(&st);
+	return (gen);
+}
+
 static void
 write_and_flush(GFS_File gf, const char *s)
 {
@@ -64,6 +82,7 @@ main(int argc, char **argv)
 	struct gfm_connection *gfm_server;
 	struct gfs_stat st;
 	char buf[sizeof(expected) + 1];
+	gfarm_uint64_t gen;
 	int n, local;
 
 	alarm(TIME_LIMIT); /* a hang is a failure */
@@ -117,6 +136,18 @@ main(int argc, char **argv)
 	if (n != sizeof(expected) - 1 || memcmp(buf, expected, n) != 0) {
 		fprintf(stderr, "%s: %.*s: not what was written\n",
 		    program_name, n, buf);
+		return (1);
+	}
+
+	gen = generation(argv[1]);
+	check(argv[1], gfs_pio_open(argv[1], GFARM_FILE_WRONLY, &gf));
+	write_and_flush(gf, "once");
+	check("gfs_pio_failover", gfs_pio_failover(gf));
+	check("gfs_pio_close", gfs_pio_close(gf));
+	if (generation(argv[1]) != gen + 1) {
+		fprintf(stderr, "%s: the generation is updated %d times "
+		    "by a write\n", program_name,
+		    (int)(generation(argv[1]) - gen));
 		return (1);
 	}
 	check("gfarm_terminate", gfarm_terminate());
