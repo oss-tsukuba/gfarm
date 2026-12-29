@@ -942,7 +942,8 @@ main(int argc, char *argv[])
 {
 	gfarm_error_t e = GFARM_ERR_NO_ERROR;
 	struct group_info_list *gfarm_list = NULL;
-	char noupd = 0, del = 0, c;
+	char noupd = 0, del = 0;
+	int c;
 	const char *opt_path = GFARM_PATH_ROOT;
 
 	e = gfarm_initialize(&argc, &argv);
