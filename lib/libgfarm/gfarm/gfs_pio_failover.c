@@ -145,6 +145,22 @@ gfs_pio_failover_check_retry(GFS_File gf, gfarm_error_t *ep)
 }
 
 /*
+ * for an operation which must not be done twice, e.g. a transfer to
+ * a pipe or an append.  the retry in gfs_pio_failover_check_retry()
+ * is done after any error while `gf' has not been reopened since
+ * a failover, but the operation may have been done partly then.
+ * GFARM_ERR_GFMD_FAILED_OVER means that the operation was refused
+ * before anything was done, and nothing is done without a descriptor.
+ */
+int
+gfs_pio_failover_check_retry_if_undone(GFS_File gf, gfarm_error_t *ep)
+{
+	if (*ep != GFARM_ERR_GFMD_FAILED_OVER && gf->fd != -1)
+		return (0);
+	return (gfs_pio_failover_check_retry(gf, ep));
+}
+
+/*
  * reopen `gf' in gfmd with the current connection, and follow it.
  *
  * gfmd refuses to open a file for writing with

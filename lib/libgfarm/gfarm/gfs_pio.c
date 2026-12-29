@@ -1144,7 +1144,9 @@ do_write(GFS_File gf, const char *buffer, size_t length,
 				    "view_pwrite(fd=%d) nretries=%d failed: %s",
 				    gf->fd, nretries, gfarm_error_string(e));
 		} while (e != GFARM_ERR_NO_ERROR && --nretries >= 0 &&
-		    gfs_pio_failover_check_retry(gf, &e));
+		    ((gf->open_flags & GFARM_FILE_APPEND) != 0 ?
+		    gfs_pio_failover_check_retry_if_undone(gf, &e) :
+		    gfs_pio_failover_check_retry(gf, &e)));
 		if (e != GFARM_ERR_NO_ERROR) {
 			gfs_pio_keep_io_error(gf, e);
 			gflog_debug(GFARM_MSG_1005797,
@@ -1790,7 +1792,7 @@ gfs_pio_append(GFS_File gf, void *buffer, int size, int *np,
 			    "view_pwrite(fd=%d) nretries=%d failed: %s",
 			    gf->fd, nretries, gfarm_error_string(e));
 	} while (e != GFARM_ERR_NO_ERROR && --nretries >= 0 &&
-	    gfs_pio_failover_check_retry(gf, &e));
+	    gfs_pio_failover_check_retry_if_undone(gf, &e));
 	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1005806,
 		    "view_write(fd=%d) failed: %s",
@@ -2671,7 +2673,7 @@ gfs_pio_recvfile(GFS_File r_gf, gfarm_off_t r_off,
 			    "view_recvfile(fd=%d) nretries=%d failed: %s",
 			    r_gf->fd, nretries, gfarm_error_string(e));
 	} while (e != GFARM_ERR_NO_ERROR && --nretries >= 0 &&
-	    gfs_pio_failover_check_retry(r_gf, &e));
+	    gfs_pio_failover_check_retry_if_undone(r_gf, &e));
 	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1005814,
 		    "view_recvfile(fd=%d) failed: %s",
@@ -2719,7 +2721,7 @@ gfs_pio_sendfile(GFS_File w_gf, gfarm_off_t w_off,
 			    "view_sendfile(fd=%d) nretries=%d failed: %s",
 			    w_gf->fd, nretries, gfarm_error_string(e));
 	} while (e != GFARM_ERR_NO_ERROR && --nretries >= 0 &&
-	    gfs_pio_failover_check_retry(w_gf, &e));
+	    gfs_pio_failover_check_retry_if_undone(w_gf, &e));
 	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1005816,
 		    "view_sendfile(fd=%d) failed: %s",
