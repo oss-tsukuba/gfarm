@@ -469,7 +469,8 @@ finish:
  * gfsd again.
  */
 static gfarm_error_t
-gfs_pio_open_section(GFS_File gf, struct gfs_connection *gfs_server)
+gfs_pio_open_section(GFS_File gf, struct gfs_connection *gfs_server,
+	int *try_another_connectionp)
 {
 	gfarm_error_t e;
 	int is_local = gfs_client_connection_is_local(gfs_server);
@@ -506,6 +507,22 @@ gfs_pio_open_section(GFS_File gf, struct gfs_connection *gfs_server)
 	 *   in the gfmd side due to (5), gfs_pio_open_{local,remote}_section()
 	 *   call above fails with GFARM_ERR_BAD_FILE_DESCRIPTOR.
 	 */
+	if (e == GFARM_ERR_GFMD_FAILED_OVER && *try_another_connectionp &&
+	    !gfs_pio_file_is_stale(gf)) {
+		/*
+		 * the gfsd process of this connection was told a failover
+		 * of gfmd, and refuses the descriptors until its client
+		 * makes a new process.  but `gf' already follows the current
+		 * connection to gfmd, e.g. the connection to gfsd was cached
+		 * without a process since before the failover.  another
+		 * failover is not needed for that, but another connection
+		 * to gfsd.  if the connection to gfmd is really lost,
+		 * the new one fails over when it sets the process.
+		 */
+		*try_another_connectionp = 0;
+		gfs_client_purge_from_cache(gfs_server);
+		return (GFARM_ERR_GFMD_FAILED_OVER);
+	}
 	if (gfs_pio_should_failover_at_gfs_open(gf, e)) {
 		if ((e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR) {
 			gflog_debug(GFARM_MSG_1003954,
@@ -540,6 +557,7 @@ connect_and_open(GFS_File gf, const char *hostname, int port)
 	gfarm_error_t e;
 	struct gfs_connection *gfs_server;
 	int nretry = 1, nreacquire = GFS_FAILOVER_RETRY_COUNT;
+	int try_another_connection = 1;
 	gfarm_timerval_t t1, t2, t3;
 
 	GFARM_KERNEL_UNUSE3(t1, t2, t3);
@@ -571,7 +589,8 @@ retry:
 
 	gfs_profile(gfarm_gettimerval(&t2));
 
-	if ((e = gfs_pio_open_section(gf, gfs_server)) != GFARM_ERR_NO_ERROR) {
+	if ((e = gfs_pio_open_section(gf, gfs_server,
+	    &try_another_connection)) != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1003957,
 		    "gfs_pio_open_section: %s",
 		    gfarm_error_string(e));
