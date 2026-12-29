@@ -17,8 +17,8 @@
  *
  * Every GFS_File is of a different file with different contents, so
  * that a read with a descriptor of another file is detected.  After
- * gfs_pio_failover(), the file must use a connection made by a failover
- * which ended after the call started.
+ * gfs_pio_failover(), the file must use a connection newer than
+ * the one which it used before the call.
  *
  * The first half of the threads decide when the failovers end.  They
  * go on until every other thread has completed an operation during
@@ -39,7 +39,6 @@
 #include "gfs_failover.h"
 #include "gfs_misc.h"
 #include "gfm_client.h"
-#include "filesystem.h"
 
 #define	NTHREADS	4	/* the first half fail over */
 #define	NSHARERS	3	/* share a GFS_File, and fail over with it */

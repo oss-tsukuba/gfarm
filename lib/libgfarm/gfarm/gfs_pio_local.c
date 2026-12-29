@@ -198,14 +198,14 @@ gfs_pio_local_storage_close(GFS_File gf)
 }
 
 /*
- * a write to the local file never tells a failover of gfmd, since it
+ * a write to the local file never detects a failover of gfmd, since it
  * asks neither gfmd nor gfsd.  thus a file which is only written
  * locally would not be reopened until it is closed, and gfmd would
  * not know that it is being written, unless the gfsd tells gfmd that
  * (Gfarm 2.8.14 or later): another client could write another replica
  * meanwhile, and what is written here would be lost.
- * let the caller reopen the file before a write, if a failover has
- * been detected by anything else in this process.
+ * let the caller reopen the file before a write or a truncation,
+ * if anything else in this process has failed over.
  * this is called at every write, so the file is examined only when
  * a failover has happened since the last examination.
  */
@@ -473,6 +473,8 @@ gfs_pio_local_storage_ftruncate(GFS_File gf, gfarm_off_t length)
 		rv =  gfs_client_ftruncate(gfs_server, gf->fd, length);
 	} else
 #endif /* __KERNEL__ */
+	if (file_must_follow_failover(gf))
+		return (GFARM_ERR_GFMD_FAILED_OVER);
 	rv = ftruncate(vc->fd, length);
 	if (rv == -1) {
 		int save_errno = errno;

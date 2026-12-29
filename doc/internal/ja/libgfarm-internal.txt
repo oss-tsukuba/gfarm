@@ -288,13 +288,14 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     接続である) 場合。まだ開き直されていない GFS_File が持つ古い
     gfm_connection のエラーでは設定しない。
   - gfs_pio_close() で gfsd が GFARM_ERR_GFMD_FAILED_OVER を返し、その
-    GFS_File がまだ開き直されていないものではない場合。
+    GFS_File が現在の gfm_connection を使っている場合。
   - failover0() が gfmd への再接続に失敗した場合。
 
   真の場合、次に gfm_connection を獲得する前にフェイルオーバ処理を
   行わなければならない (gfarm_url_parse_metadb() が
   gfm_client_connection_failover_pre_connect() を呼ぶ)。failover0() が
-  再接続に成功すると偽に戻る。
+  再接続に成功するか、現在の gfm_connection が使えることを確かめる
+  (acquire_current_connection()) と偽に戻る。
 
 * gfm_connection フェイルオーバとスレッド
 
@@ -457,8 +458,8 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
      (4) スケジュール済みなら、新しいプロセスに設定された gfs_connection
          を獲得し、gfsd 上で開き直す (view_reopen)。
 
-     途中で GFARM_ERR_GFMD_FAILED_OVER になれば、(1) からやり直す
-     (NUM_FAILOVER_RETRY 回まで)。gfsd が新しい gfmd に接続し直して
+     途中で GFARM_ERR_GFMD_FAILED_OVER になれば、(3) からやり直す
+     (NUM_FAILOVER_RETRY 回まで。(1) と (2) は済んでいる)。gfsd が新しい gfmd に接続し直して
      プロセスを拒否した場合 (GFS_File は現在の gfm_connection を持つ) は、
      やり直す前にもう一度 gfmd への再接続を行ない、新しいプロセスを得る。
 
@@ -476,9 +477,14 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     gfsd が gfmd に申告するので (GFM_PROTO_WRITE_OPEN_CLAIM)、
     クライアントが開き直さなくても gfmd は書き込み中であることを知る。
     Gfarm 2.8.13 以前の gfsd は申告しないので、ローカルファイルへの
-    書き込み (gfs_pio_local.c) は、書く前に GFS_File がまだ開き直されて
-    いないかどうかを調べ (gfs_pio_file_is_stale())、そうであれば
-    GFARM_ERR_GFMD_FAILED_OVER を返して呼び出し側に開き直させる。
+    書き込みと truncate (gfs_pio_local.c) は、その前に GFS_File がまだ
+    開き直されていないかどうかを調べ (file_must_follow_failover())、
+    そうであれば GFARM_ERR_GFMD_FAILED_OVER を返して呼び出し側に
+    開き直させる。書き込みのたびに調べるので、全ファイルシステムの
+    failover count の合計 (gfarm_filesystem_failover_total()) が前回
+    調べたときから変わった場合だけ、gfs_pio_file_is_stale() を呼ぶ。
+    したがって、failover count が増える前 (接続がキャッシュから
+    外されただけの状態) では開き直さない。
     そうしないと、プロセスが他の操作でフェイルオーバを検知していても
     close まで開き直されず、gfmd が書き込みホストの記録を手放した後
     (600 秒) に他のクライアントが別の複製に書くと、こちらの書き込みが
@@ -486,7 +492,9 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
 
   - 開き直しに失敗すると GFS_File.fd は -1 になり、GFS_File.error に
     原因が設定される (gfs_pio_failover())。GFS_File.error が残っている
-    間、読み書きはそのエラーを返し、開き直しを試みない
+    間、読み書きはそのエラーを返す。原因が接続エラーや
+    GFARM_ERR_GFMD_FAILED_OVER 以外であれば、その GFS_File は諦めた
+    ものとして開き直しも試みない
     (gfs_file_is_given_up()、gfs_pio_not_reopened_error())。
     gfs_pio_seek() や gfs_pio_truncate() は GFS_File.error を消すので、
     その後で使われると、もう一度開き直しを試みる。開き直しは inode を
@@ -500,7 +508,9 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
 
   - 開き直した書き込み用の GFS_File は、クライアントが計算した
     チェックサムを close で送らない (GFS_FILE_MODE_DIGEST_CALC を
-    落とす)。開き直す前の内容は既に gfsd が報告しているからである。
+    落とす)。gfmd と切れている間に他のクライアントがファイルを変更
+    したかもしれず、gfmd はそれを覚えていないからである。これは
+    以前からの動作である。
 
   - まだ開き直されていない GFS_File の close は、古い接続のエラーを
     無視し、gfarm_filesystem_failover_detected() を設定しない。

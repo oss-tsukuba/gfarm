@@ -125,10 +125,13 @@ gfs_replicate_file_to(const char *file, const char *dsthost, int flags)
 	   flags /* | GFS_REPLICATE_FILE_WAIT */));
 }
 
-/* try a replication of gf once.  the caller must hold gf->mutex. */
+/*
+ * try a replication of gf once.  the caller must hold gf->mutex.
+ * *nrequestsp is incremented if the request is sent to gfsd.
+ */
 static gfarm_error_t
 replicate_from_to_once(GFS_File gf, char *srchost, int srcport,
-	char *dsthost, int dstport)
+	char *dsthost, int dstport, int *nrequestsp)
 {
 	gfarm_error_t e;
 	struct gfs_connection *gfs_server;
@@ -144,6 +147,7 @@ replicate_from_to_once(GFS_File gf, char *srchost, int srcport,
 			gfarm_error_string(e));
 		return (e);
 	}
+	++*nrequestsp;
 	e = gfs_client_replica_add_from(gfs_server, srchost, srcport,
 	    gfs_pio_fileno(gf));
 	gfs_client_connection_free(gfs_server);
@@ -156,7 +160,7 @@ gfs_replicate_from_to_internal(GFS_File gf, char *srchost, int srcport,
 	char *dsthost, int dstport)
 {
 	gfarm_error_t e;
-	int gfsd_retried = 0, failover_retried = 0;
+	int gfsd_retried = 0, failover_retried = 0, nrequests = 0;
 	int gfsd_nretries = GFS_CONN_RETRY_COUNT;
 	int failover_nretries = GFS_FAILOVER_RETRY_COUNT;
 
@@ -167,7 +171,7 @@ gfs_replicate_from_to_internal(GFS_File gf, char *srchost, int srcport,
 	gfs_pio_file_lock(gf, __func__);
 	for (;;) {
 		e = replicate_from_to_once(gf, srchost, srcport,
-		    dsthost, dstport);
+		    dsthost, dstport, &nrequests);
 		if (e == GFARM_ERR_NO_ERROR)
 			break;
 		gflog_debug(GFARM_MSG_1003982,
@@ -190,8 +194,9 @@ gfs_replicate_from_to_internal(GFS_File gf, char *srchost, int srcport,
 		failover_retried = 1;
 	}
 	gfs_pio_file_unlock(gf, __func__);
+	/* only if an earlier try may have reached gfsd */
 	if ((e == GFARM_ERR_ALREADY_EXISTS || e == GFARM_ERR_FILE_BUSY) &&
-	    (gfsd_retried || failover_retried)) {
+	    (gfsd_retried || failover_retried) && nrequests > 1) {
 		gflog_notice(GFARM_MSG_1003453,
 		    "error ocurred at retry for the operation after "
 		    "connection to %s, "

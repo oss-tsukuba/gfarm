@@ -75,7 +75,7 @@ error(struct worker *w, const char *diag, int i, gfarm_error_t e)
 	pthread_mutex_lock(&mutex);
 	allowed = allow_errors;
 	if (allowed)
-		w->nallowed++;	/* a file may keep failing, see #1444 */
+		w->nallowed++;	/* a file may keep its error */
 	else
 		w->failed = 1;
 	pthread_mutex_unlock(&mutex);

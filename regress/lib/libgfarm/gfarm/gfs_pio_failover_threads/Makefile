@@ -20,5 +20,4 @@ include $(top_srcdir)/makes/prog.mk
 $(OBJS): $(DEPGFARMINC) \
 	$(GFARMLIB_SRCDIR)/gfs_failover.h \
 	$(GFARMLIB_SRCDIR)/gfs_misc.h \
-	$(GFARMLIB_SRCDIR)/gfm_client.h \
-	$(GFARMLIB_SRCDIR)/filesystem.h
+	$(GFARMLIB_SRCDIR)/gfm_client.h

@@ -14,7 +14,6 @@
 
 #include <gfarm/gfarm.h>
 
-#include "gfutil.h"
 #include "thrsubr.h"
 
 #include "context.h"
@@ -144,39 +143,13 @@ gfs_pio_failover_check_retry(GFS_File gf, gfarm_error_t *ep)
 }
 
 /*
- * gfs_pio_reopen_fd(), which waits for the filesystem nodes.
+ * reopen `gf' in gfmd with the current connection, and follow it.
+ *
  * gfmd refuses to open a file for writing with
  * GFARM_ERR_NO_FILESYSTEM_NODE, if no host which has a replica is up,
  * and that is usual right after a failover, until the gfsd reconnect
  * to the new master gfmd.  wait for them as the scheduling does.
  */
-static gfarm_error_t
-reopen_fd_with_wait(GFS_File gf,
-	struct gfm_connection **gfm_serverp, int *fdp, int *typep,
-	char **real_urlp, gfarm_ino_t *inump, gfarm_uint64_t *igenp)
-{
-	gfarm_error_t e;
-	struct timeval expiration_time;
-	int sleep_interval = 1;
-
-	gettimeofday(&expiration_time, NULL);
-	expiration_time.tv_sec += gfarm_ctxp->no_file_system_node_timeout;
-	for (;;) {
-		e = gfs_pio_reopen_fd(gf, gfm_serverp, fdp, typep, real_urlp,
-		    inump, igenp);
-		if (e != GFARM_ERR_NO_FILESYSTEM_NODE ||
-		    gfarm_timeval_is_expired(&expiration_time))
-			return (e);
-		gflog_info(GFARM_MSG_UNFIXED,
-		    "%s: sleep %d sec before the reopen at a gfmd failover: "
-		    "%s", gfs_pio_url(gf), sleep_interval,
-		    gfarm_error_string(e));
-		sleep(sleep_interval);
-		sleep_interval *= 2;
-	}
-}
-
-/* reopen `gf' in gfmd with the current connection, and follow it */
 static gfarm_error_t
 gfs_pio_reopen_gfm(struct gfarm_filesystem *fs, GFS_File gf)
 {
@@ -186,24 +159,46 @@ gfs_pio_reopen_gfm(struct gfarm_filesystem *fs, GFS_File gf)
 	gfarm_ino_t ino;
 	gfarm_uint64_t gen;
 	char *real_url = NULL;
+	struct timeval now, expiration_time;
+	int sleep_interval = 1, sleep_max_interval = 512;
 
+	gettimeofday(&expiration_time, NULL);
+	expiration_time.tv_sec += gfarm_ctxp->no_file_system_node_timeout;
 	/* increment ref count of gfm_server */
-	if ((e = reopen_fd_with_wait(gf, &gfm_server, &fd, &type, &real_url,
-	    &ino, &gen)) != GFARM_ERR_NO_ERROR) {
-		gflog_warning(GFARM_MSG_1003380,
-		    "%s: reopen on gfmd at a gfmd failover failed: %s",
-		    gfs_pio_url(gf),
+	while ((e = gfs_pio_reopen_fd(gf, &gfm_server, &fd, &type, &real_url,
+	    &ino, &gen)) == GFARM_ERR_NO_FILESYSTEM_NODE) {
+		gettimeofday(&now, NULL);
+		if (now.tv_sec >= expiration_time.tv_sec)
+			break;
+		if (sleep_interval > expiration_time.tv_sec - now.tv_sec)
+			sleep_interval = expiration_time.tv_sec - now.tv_sec;
+		gflog_info(GFARM_MSG_UNFIXED,
+		    "%s: sleep %d sec before the reopen at a gfmd failover: "
+		    "%s", gfs_pio_url(gf), sleep_interval,
 		    gfarm_error_string(e));
+		sleep(sleep_interval);
+		if (sleep_interval < sleep_max_interval)
+			sleep_interval *= 2;
+	}
+	if (e != GFARM_ERR_NO_ERROR) {
 		free(real_url);
 		/*
 		 * a connection error means that the connection to gfmd
 		 * is lost again.  do not give up this file, but ask
 		 * the caller to retry.
 		 */
-		if (gfm_client_is_connection_error(e))
-			e = GFARM_ERR_GFMD_FAILED_OVER;
-		if (e != GFARM_ERR_GFMD_FAILED_OVER)
-			gf->error = e;
+		if (gfm_client_is_connection_error(e) ||
+		    e == GFARM_ERR_GFMD_FAILED_OVER) {
+			gflog_debug(GFARM_MSG_UNFIXED,
+			    "%s: reopen on gfmd at a gfmd failover: %s",
+			    gfs_pio_url(gf), gfarm_error_string(e));
+			return (GFARM_ERR_GFMD_FAILED_OVER);
+		}
+		gflog_warning(GFARM_MSG_1003380,
+		    "%s: reopen on gfmd at a gfmd failover failed: %s",
+		    gfs_pio_url(gf),
+		    gfarm_error_string(e));
+		gf->error = e;
 		return (e);
 	}
 	if (gfarm_filesystem_get_by_connection(gfm_server) != fs ||
@@ -566,11 +561,7 @@ gfm_client_connection_failover_pre_connect(const char *host, int port,
 	return (failover0(NULL, host, port, user));
 }
 
-/*
- * Callers of this function should
- * acquire (or addref) gfm_server before calling this,
- * and free (or delref) after calling this.
- */
+/* the caller may or may not hold a reference to gfm_server, see failover() */
 gfarm_error_t
 gfm_client_connection_failover(struct gfm_connection *gfm_server)
 {
@@ -631,23 +622,21 @@ file_failover(GFS_File gf)
 			/* if old gfm_connection is alive, fd must be closed */
 			(void)gfm_close_fd(gf->gfm_server, gf->fd, NULL, NULL);
 			gf->fd = -1;
-			if (e_leave == GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY) {
-				/*
-				 * gfmd is read-only, and the gfsd completes
-				 * the close later, see
-				 * gfs_pio_view_section_close().  the file
-				 * cannot be reopened for writing until then.
-				 */
-				gflog_debug(GFARM_MSG_UNFIXED,
-				    "%s: close on gfsd for a failover: %s",
-				    gfs_pio_url(gf),
-				    gfarm_error_string(e_leave));
-				gf->error = e_leave;
-				return (e_leave);
-			}
 			if (e_leave != GFARM_ERR_NO_ERROR &&
 			    e_leave != GFARM_ERR_GFMD_FAILED_OVER) {
-				if ((gf->mode & GFS_FILE_MODE_WRITE) != 0) {
+				/*
+				 * if the close is delayed, gfmd is
+				 * read-only, and the gfsd completes
+				 * the close later, see
+				 * gfs_pio_view_section_close().
+				 * otherwise what was written may be lost.
+				 * give up the file in both cases.
+				 */
+				int delayed = e_leave ==
+				    GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY;
+
+				if (!delayed &&
+				    (gf->mode & GFS_FILE_MODE_WRITE) != 0)
 					gflog_warning(GFARM_MSG_UNFIXED,
 					    "%s: close on %s before "
 					    "the reopen at a gfmd failover "
@@ -655,13 +644,17 @@ file_failover(GFS_File gf)
 					    "lost: %s", gfs_pio_url(gf),
 					    gfs_client_hostname(sc),
 					    gfarm_error_string(e_leave));
+				else
+					gflog_debug(GFARM_MSG_UNFIXED,
+					    "%s: close on %s for a failover: "
+					    "%s", gfs_pio_url(gf),
+					    gfs_client_hostname(sc),
+					    gfarm_error_string(e_leave));
+				if (delayed ||
+				    (gf->mode & GFS_FILE_MODE_WRITE) != 0) {
 					gf->error = e_leave;
 					return (e_leave);
 				}
-				gflog_debug(GFARM_MSG_UNFIXED,
-				    "%s: close on gfsd for a failover: %s",
-				    gfs_pio_url(gf),
-				    gfarm_error_string(e_leave));
 			}
 		}
 		e = gfs_pio_reopen_gfm(fs, gf);
@@ -682,7 +675,7 @@ file_failover(GFS_File gf)
 				gflog_warning(GFARM_MSG_UNFIXED,
 				    "%s: reopen on %s at a gfmd failover "
 				    "failed: %s", gfs_pio_url(gf),
-				    gfs_client_hostname(sc),
+				    gfs_client_hostname(vc->storage_context),
 				    gfarm_error_string(e));
 				gf->error = e;
 			}

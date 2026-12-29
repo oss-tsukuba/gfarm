@@ -492,9 +492,14 @@ gfarm_filesystem_get_metadb_server_first(struct gfarm_filesystem *fs)
 #ifdef HAVE_ATOMIC_LOAD_STORE
 #define LOAD_UNLOCKED(p)	GFARM_LOAD_RELAXED(p)
 #define STORE_UNLOCKED(p, v)	GFARM_STORE_RELAXED(p, v)
+/* what is stored before STORE_ORDERED is seen after LOAD_ORDERED */
+#define LOAD_ORDERED(p)		__atomic_load_n((p), __ATOMIC_SEQ_CST)
+#define STORE_ORDERED(p, v)	__atomic_store_n((p), (v), __ATOMIC_SEQ_CST)
 #else
 #define LOAD_UNLOCKED(p)	(*(p))
 #define STORE_UNLOCKED(p, v)	(*(p) = (v))
+#define LOAD_ORDERED(p)		(*(p))
+#define STORE_ORDERED(p, v)	(*(p) = (v))
 #endif
 
 int
@@ -520,8 +525,12 @@ void
 gfarm_filesystem_set_failover_count(struct gfarm_filesystem *fs, int count)
 {
 	STORE_UNLOCKED(&fs->failover_count, count);
-	/* after failover_count.  only one thread fails over at a time */
-	STORE_UNLOCKED(&staticp->failover_total,
+	/*
+	 * after failover_count, and in that order also for the threads
+	 * which read them without a lock: one which reads the new total
+	 * must read the new count.  only one thread fails over at a time.
+	 */
+	STORE_ORDERED(&staticp->failover_total,
 	    LOAD_UNLOCKED(&staticp->failover_total) + 1);
 }
 
@@ -532,7 +541,7 @@ gfarm_filesystem_set_failover_count(struct gfarm_filesystem *fs, int count)
 int
 gfarm_filesystem_failover_total(void)
 {
-	return (LOAD_UNLOCKED(&staticp->failover_total));
+	return (LOAD_ORDERED(&staticp->failover_total));
 }
 
 gfarm_error_t

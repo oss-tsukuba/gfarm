@@ -59,10 +59,15 @@ Updated feature
   process and to gfsd until it is closed, and a process may have more
   than one connection to a gfsd.  A file which fails to be reopened
   returns the error when it is used, not at the failover.
-  GFS_PROTO_PROCESS_RESET is not used any more.  The client does not
-  send its checksum at the close of a written file which was reopened.
-  A file on the local host is reopened at the next write after the
-  process detected the failover [#1466]
+  GFS_PROTO_PROCESS_RESET is not used any more.
+  A file on the local host is reopened at the next write after
+  the process failed over.  If gfmd cannot be reached then, the write
+  fails, although it does not need gfmd.
+  If gfmd is in read_only mode after the failover, a file which was
+  written fails with "close delayed until read-only mode is
+  disabled" when it is used next: what was written before is
+  reflected as in the case of a close, but what is written after
+  that is not [#1466]
 * libgfarm - the reopen of a file after a failover of gfmd waits for
   a filesystem node within no_file_system_node_timeout, instead of
   failing at once with "no filesystem node" [#1466]
