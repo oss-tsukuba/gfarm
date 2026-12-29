@@ -361,7 +361,6 @@ main(int argc, char **argv)
 		    argv[NTHREADS + 1], gfarm_error_string(e));
 		return (2);
 	}
-	/* no other thread uses it yet */
 	for (i = 0; i < NWORKERS; i++) {
 		memset(&w[i], 0, sizeof(w[i]));
 		w[i].id = i;

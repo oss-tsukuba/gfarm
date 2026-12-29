@@ -196,7 +196,7 @@ gfs_replicate_from_to_internal(GFS_File gf, char *srchost, int srcport,
 	gfs_pio_file_unlock(gf, __func__);
 	/* only if an earlier try may have reached gfsd */
 	if ((e == GFARM_ERR_ALREADY_EXISTS || e == GFARM_ERR_FILE_BUSY) &&
-	    (gfsd_retried || failover_retried) && nrequests > 1) {
+	    nrequests > 1) {
 		gflog_notice(GFARM_MSG_1003453,
 		    "error ocurred at retry for the operation after "
 		    "connection to %s, "

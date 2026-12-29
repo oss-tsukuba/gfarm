@@ -323,6 +323,8 @@ gfm_client_purge_from_cache(struct gfm_connection *gfm_server)
 {
 	gfp_cached_connection_purge_from_cache(&staticp->server_cache,
 	    gfm_server->cache_entry);
+	/* the files which use it are stale now, see gfs_pio_file_is_stale() */
+	gfarm_filesystem_failover_total_increment();
 }
 
 #define gfm_client_connection_used(gfm_server) \

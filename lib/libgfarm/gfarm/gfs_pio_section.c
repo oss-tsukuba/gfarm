@@ -1017,9 +1017,8 @@ gfs_pio_reconnect(GFS_File gf)
 	gfm_client_connection_addref(gfm_server);
 	e = schedule_file_loop(gf, NULL, 0);
 	if (e != GFARM_ERR_NO_ERROR) {
-		vc = gf->view_context;
-		if (vc->storage_context == NULL)
-			vc->storage_context = sc;
+		/* only a success sets another connection */
+		vc->storage_context = sc;
 		if (gf->gfm_server != gfm_server && gf->fd != -1) {
 			/*
 			 * a failover meanwhile reopened `gf' in gfmd.

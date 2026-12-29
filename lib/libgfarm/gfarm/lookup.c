@@ -161,7 +161,7 @@ gfarm_url_parse_metadb(const char **pathp,
 	/*
 	 * If failover was detected, the connection to gfmd must be
 	 * failed over before a new fd is opened, so that the fd belongs
-	 * to the process of the new connection.  the opened files are
+	 * to the process of the new connection.  The opened files are
 	 * reopened later, when they are used (file_failover()).
 	 *
 	 * this path is called from inode operations including

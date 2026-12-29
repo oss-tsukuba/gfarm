@@ -308,7 +308,7 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     フェイルオーバスレッドが他のスレッドの GFS_File::mutex を獲得する
     ことはなく、他のスレッドがフェイルオーバの終了を待つために
     GFS_File::mutex を手放すこともない。2.8.13 までは、フェイルオーバ
-    処理が open 中の全ての GFS_File を確保して開き直していた。
+    処理が open 中の全ての GFS_File を開き直していた。
 
   - GFS_File は、それを使うスレッドが GFS_File::mutex を保持したまま
     開き直す (file_failover())。GFS_File が stale かどうかは
@@ -346,9 +346,9 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     起きないようにするためである。
 
   - failover0() の呼び出し側 (failover()) は、渡す gfm_connection の
-    参照カウントを増やしておき、failover0() が最後に解放する。呼び出し側が参照を保持していない場合 (GFS_Dir の
-    gfm_connection など)、待っている間に他のスレッドが解放しうる
-    からである。
+    参照カウントを増やしておき、failover0() が最後に解放する。
+    呼び出し側が参照を保持していない場合 (GFS_Dir の gfm_connection
+    など)、待っている間に他のスレッドが解放しうるからである。
 
   - gfs_fstat()、gfs_fgetxattr() などの
     gfm_client_compound_file_op_*() を使う API は、GFS_File::mutex を
@@ -428,8 +428,8 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
 
 * gfmd connection フェイルオーバの主処理
 
-  フェイルオーバの処理は、gfmd への再接続と、open 中の GFS_File の
-  開き直しの二つに分かれている。どちらも gfs_pio_failover.c にある。
+  フェイルオーバへの対応は、gfmd への再接続 (フェイルオーバ処理) と、
+  open 中の GFS_File の開き直しの二つに分かれている。どちらも gfs_pio_failover.c にある。
 
   1. gfmd への再接続 (failover0())
 
@@ -459,7 +459,8 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
          を獲得し、gfsd 上で開き直す (view_reopen)。
 
      途中で GFARM_ERR_GFMD_FAILED_OVER になれば、(3) からやり直す
-     (NUM_FAILOVER_RETRY 回まで。(1) と (2) は済んでいる)。gfsd が新しい gfmd に接続し直して
+     (NUM_FAILOVER_RETRY 回まで。(1) と (2) は済んでいる)。
+     gfsd が新しい gfmd に接続し直して
      プロセスを拒否した場合 (GFS_File は現在の gfm_connection を持つ) は、
      やり直す前にもう一度 gfmd への再接続を行ない、新しいプロセスを得る。
 
@@ -480,18 +481,19 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     書き込みと truncate (gfs_pio_local.c) は、その前に GFS_File がまだ
     開き直されていないかどうかを調べ (file_must_follow_failover())、
     そうであれば GFARM_ERR_GFMD_FAILED_OVER を返して呼び出し側に
-    開き直させる。書き込みのたびに調べるので、全ファイルシステムの
-    failover count の合計 (gfarm_filesystem_failover_total()) が前回
-    調べたときから変わった場合だけ、gfs_pio_file_is_stale() を呼ぶ。
-    したがって、failover count が増える前 (接続がキャッシュから
-    外されただけの状態) では開き直さない。
-    そうしないと、プロセスが他の操作でフェイルオーバを検知していても
-    close まで開き直されず、gfmd が書き込みホストの記録を手放した後
-    (600 秒) に他のクライアントが別の複製に書くと、こちらの書き込みが
-    失われる。
+    開き直させる。この検査がないと、プロセスが他の操作でフェイル
+    オーバを検知していても close まで開き直されず、gfmd が書き込み
+    ホストの記録を手放した後 (600 秒) に他のクライアントが別の複製に
+    書くと、こちらの書き込みが失われる。書き込みのたびに調べるので、
+    カウンタ (gfarm_filesystem_failover_total()) が前回調べたときから
+    変わった場合だけ、gfs_pio_file_is_stale() を呼ぶ。このカウンタは、
+    GFS_File が stale になりうる変化、すなわち failover count の増加と
+    gfm_connection がキャッシュから外されること
+    (gfm_client_purge_from_cache()) のたびに増える。
 
   - 開き直しに失敗すると GFS_File.fd は -1 になり、GFS_File.error に
-    原因が設定される (gfs_pio_failover())。GFS_File.error が残っている
+    原因が設定される (gfs_pio_failover())。gfmd への再接続に失敗した
+    場合は、GFS_File.fd は変わらず、GFS_File.error だけが設定される。GFS_File.error が残っている
     間、読み書きはそのエラーを返す。原因が接続エラーや
     GFARM_ERR_GFMD_FAILED_OVER 以外であれば、その GFS_File は諦めた
     ものとして開き直しも試みない

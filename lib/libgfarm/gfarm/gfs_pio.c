@@ -1039,10 +1039,11 @@ gfs_pio_purge(GFS_File gf)
 /*
  * keep the error of an I/O operation in gf->error.
  *
- * GFARM_ERR_GFMD_FAILED_OVER is not kept.  it is returned when the retries
- * with the failover are used up, but the file is still usable after
- * another failover, which the next operation will try.  if it were kept,
- * every operation after that would fail without trying the failover.
+ * GFARM_ERR_GFMD_FAILED_OVER is not kept here.  it is returned when
+ * the retries with the failover are used up, but the file is still
+ * usable after another failover, which the next operation will try.
+ * the error of a failover which gave up the file is kept by
+ * gfs_pio_failover() instead.
  */
 static void
 gfs_pio_keep_io_error(GFS_File gf, gfarm_error_t e)

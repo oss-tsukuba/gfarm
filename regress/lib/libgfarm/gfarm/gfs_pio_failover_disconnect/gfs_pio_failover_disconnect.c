@@ -139,11 +139,16 @@ count_of(struct worker *w)
 	return (n);
 }
 
-/* read the whole file, and compare it with the first read */
+/*
+ * read the whole file, and compare it with the first read.
+ * the read asks gfsd, which does not lose its connection to gfmd here,
+ * so gfs_fstat() is what detects the error, and reopens the file.
+ */
 static void
 check_file(struct worker *w, GFS_File gf, int i)
 {
 	gfarm_error_t e;
+	struct gfs_stat st;
 	char buf[BUFSIZE];
 	int n;
 
@@ -152,6 +157,13 @@ check_file(struct worker *w, GFS_File gf, int i)
 		error(w, "pread", i, e);
 	else if (n != w->size || memcmp(buf, w->data, n) != 0)
 		wrong(w, "pread data mismatch", i);
+	else if ((e = gfs_fstat(gf, &st)) != GFARM_ERR_NO_ERROR)
+		error(w, "fstat", i, e);
+	else {
+		if (st.st_size != w->size)
+			wrong(w, "fstat size mismatch", i);
+		gfs_stat_free(&st);
+	}
 }
 
 static gfarm_error_t

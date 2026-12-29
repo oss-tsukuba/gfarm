@@ -77,11 +77,13 @@ gfs_pio_should_failover_at_gfs_open(GFS_File gf, gfarm_error_t e)
 #ifndef __KERNEL__	/* failover */
 	struct gfarm_filesystem *fs;
 
-	if (gfs_pio_should_failover(gf, e))
-		return (1);
+	if (gf == NULL)
+		return (0);
 	fs = gfarm_filesystem_get_by_connection(gfs_pio_metadb(gf));
 	if (gfarm_filesystem_in_failover_process(fs))
 		return (0);
+	if (e == GFARM_ERR_GFMD_FAILED_OVER || gfs_pio_file_is_stale(gf))
+		return (1);
 	if (e == GFARM_ERR_BAD_FILE_DESCRIPTOR) {
 		gflog_warning(GFARM_MSG_1005740,
 		    "file %s, inode: %llu:%llu, fd %d: %s",
@@ -164,7 +166,7 @@ gfs_pio_reopen_gfm(struct gfarm_filesystem *fs, GFS_File gf)
 
 	gettimeofday(&expiration_time, NULL);
 	expiration_time.tv_sec += gfarm_ctxp->no_file_system_node_timeout;
-	/* increment ref count of gfm_server */
+	/* gfm_server is acquired by a success */
 	while ((e = gfs_pio_reopen_fd(gf, &gfm_server, &fd, &type, &real_url,
 	    &ino, &gen)) == GFARM_ERR_NO_FILESYSTEM_NODE) {
 		gettimeofday(&now, NULL);
@@ -210,7 +212,8 @@ gfs_pio_reopen_gfm(struct gfarm_filesystem *fs, GFS_File gf)
 		free(real_url);
 		gf->error = e;
 		gflog_warning(GFARM_MSG_1003381,
-		    "%s: not reopened at a gfmd failover: %s",
+		    "%s: not reopened at a gfmd failover, "
+		    "since the path leads to another file: %s",
 		    gfs_pio_url(gf), gfarm_error_string(e));
 		return (e);
 	}
@@ -522,7 +525,6 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 
 	if (ok) {
 		gfarm_filesystem_set_failover_detected(fs, 0);
-		e = GFARM_ERR_NO_ERROR;
 		gflog_notice(GFARM_MSG_1003391,
 		    "connection to metadb server was failed over successfully");
 	} else {
@@ -634,24 +636,26 @@ file_failover(GFS_File gf)
 				 */
 				int delayed = e_leave ==
 				    GFARM_ERR_CLOSE_DELAYED_BY_READ_ONLY;
+				int writable =
+				    (gf->mode & GFS_FILE_MODE_WRITE) != 0;
 
-				if (!delayed &&
-				    (gf->mode & GFS_FILE_MODE_WRITE) != 0)
+				if (writable && !delayed)
 					gflog_warning(GFARM_MSG_UNFIXED,
 					    "%s: close on %s before "
 					    "the reopen at a gfmd failover "
-					    "failed, written data may be "
-					    "lost: %s", gfs_pio_url(gf),
+					    "failed, data written to it, "
+					    "if any, may be lost: %s",
+					    gfs_pio_url(gf),
 					    gfs_client_hostname(sc),
 					    gfarm_error_string(e_leave));
 				else
 					gflog_debug(GFARM_MSG_UNFIXED,
-					    "%s: close on %s for a failover: "
+					    "%s: close on %s before "
+					    "the reopen at a gfmd failover: "
 					    "%s", gfs_pio_url(gf),
 					    gfs_client_hostname(sc),
 					    gfarm_error_string(e_leave));
-				if (delayed ||
-				    (gf->mode & GFS_FILE_MODE_WRITE) != 0) {
+				if (writable || delayed) {
 					gf->error = e_leave;
 					return (e_leave);
 				}

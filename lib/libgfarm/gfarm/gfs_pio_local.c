@@ -205,9 +205,11 @@ gfs_pio_local_storage_close(GFS_File gf)
  * (Gfarm 2.8.14 or later): another client could write another replica
  * meanwhile, and what is written here would be lost.
  * let the caller reopen the file before a write or a truncation,
- * if anything else in this process has failed over.
+ * if anything else in this process has failed over or has lost
+ * the connection to gfmd.
  * this is called at every write, so the file is examined only when
- * a failover has happened since the last examination.
+ * gfarm_filesystem_failover_total() has changed since the last
+ * examination.
  */
 static int
 file_must_follow_failover(GFS_File gf)

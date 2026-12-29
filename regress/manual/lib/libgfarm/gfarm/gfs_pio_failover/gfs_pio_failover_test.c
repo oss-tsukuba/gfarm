@@ -1613,10 +1613,10 @@ test_close_open(const char **argv)
 	assert(con0 != con3);
 	/* schedule gf3 */
 	do_read(gf3, 3);
+	/* before gf0 is used, which frees con0 */
+	assert_follows(gf0, con0);
 	/* gf0 is scheduled */
 	do_read(gf0, 0);
-
-	assert_follows(gf0, con0);
 	/* gfm_connection is not changed in gf2 after failover */
 	assert(con3 == gfs_pio_metadb(gf3));
 	con0 = gfs_pio_metadb(gf0);
