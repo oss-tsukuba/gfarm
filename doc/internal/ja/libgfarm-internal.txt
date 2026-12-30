@@ -390,6 +390,17 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     GFS_File がそのまま使い続け、最後の参照がなくなったときに破棄
     される。
 
+  - プロセスを設定せずにキャッシュされた gfs_connection (スケジューラが
+    作る) は、gfmd のフェイルオーバ後に初めてプロセスを設定しても、
+    その gfsd プロセスがフェイルオーバを通知されているので、open が
+    GFARM_ERR_GFMD_FAILED_OVER になる。GFS_File が既に現在の
+    gfm_connection を使っているなら、フェイルオーバ処理は不要なので、
+    gfs_pio_open_section() はその gfs_connection をキャッシュから外し、
+    connect_and_open() が新しい接続で一度だけやり直す。新しい接続での
+    open が GFARM_ERR_OPERATION_NOT_PERMITTED なら (前の gfsd が open の
+    途中で gfmd との接続を失い、gfmd に open が残った場合)、一度だけ
+    フェイルオーバ処理を行なって fd を取り直す (#1474)。
+
   - 呼び出し側の gfm_connection は、ファイルシステムの現在のもので
     なくてもよい。まだ開き直されていない GFS_File が使う場合である。
     fd は、最新のプロセスではなく、自分のプロセスの接続で使えば正しい。
