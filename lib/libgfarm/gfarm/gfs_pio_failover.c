@@ -38,17 +38,44 @@ get_storage_context(struct gfs_file_section_context *vc)
 	return (vc->storage_context);
 }
 
+/*
+ * failover of the connection to gfmd.  one at a time.
+ * it does not touch any opened file, see file_failover().
+ */
+static pthread_mutex_t failover_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t failover_state_mutex = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+	int active;
+	pthread_t thread;
+	unsigned int nended;
+} failover_state;
+static const char failover_what[] = "gfmd failover";
+
+/*
+ * whether the calling thread is in failover0(), i.e. the failover thread.
+ * it must not start another failover, which would wait for itself.
+ */
+int
+gfs_pio_failover_by_self(void)
+{
+	static const char diag[] = "gfs_pio_failover_by_self";
+	int b;
+
+	gfarm_mutex_lock(&failover_state_mutex, diag, failover_what);
+	b = failover_state.active &&
+	    pthread_equal(failover_state.thread, pthread_self());
+	gfarm_mutex_unlock(&failover_state_mutex, diag, failover_what);
+	return (b);
+}
+
 int
 gfm_client_connection_should_failover(struct gfm_connection *gfm_server,
 	gfarm_error_t e)
 {
 #ifndef __KERNEL__	/* failover */
-	struct gfarm_filesystem *fs;
-
 	if (gfm_server == NULL || !gfm_client_is_connection_error(e))
 		return (0);
-	fs = gfarm_filesystem_get_by_connection(gfm_server);
-	return (!gfarm_filesystem_in_failover_process(fs));
+	return (!gfs_pio_failover_by_self());
 #else /* __KERNEL__ */
 	return (0);
 #endif /* __KERNEL__ */
@@ -58,12 +85,7 @@ int
 gfs_pio_should_failover(GFS_File gf, gfarm_error_t e)
 {
 #ifndef __KERNEL__	/* failover */
-	struct gfarm_filesystem *fs;
-
-	if (gf == NULL)
-		return (0);
-	fs = gfarm_filesystem_get_by_connection(gfs_pio_metadb(gf));
-	if (gfarm_filesystem_in_failover_process(fs))
+	if (gf == NULL || gfs_pio_failover_by_self())
 		return (0);
 	return (e == GFARM_ERR_GFMD_FAILED_OVER || gfs_pio_file_is_stale(gf));
 #else /* __KERNEL__ */
@@ -75,12 +97,7 @@ int
 gfs_pio_should_failover_at_gfs_open(GFS_File gf, gfarm_error_t e)
 {
 #ifndef __KERNEL__	/* failover */
-	struct gfarm_filesystem *fs;
-
-	if (gf == NULL)
-		return (0);
-	fs = gfarm_filesystem_get_by_connection(gfs_pio_metadb(gf));
-	if (gfarm_filesystem_in_failover_process(fs))
+	if (gf == NULL || gfs_pio_failover_by_self())
 		return (0);
 	if (e == GFARM_ERR_GFMD_FAILED_OVER || gfs_pio_file_is_stale(gf))
 		return (1);
@@ -299,33 +316,6 @@ gfs_pio_file_is_stale(GFS_File gf)
 	    !gfm_client_is_connection_valid(gfm_server));
 }
 
-/*
- * failover of the connection to gfmd.  one at a time.
- * it does not touch any opened file, see file_failover().
- */
-static pthread_mutex_t failover_mutex = PTHREAD_MUTEX_INITIALIZER;
-static pthread_mutex_t failover_state_mutex = PTHREAD_MUTEX_INITIALIZER;
-static struct {
-	int active;
-	pthread_t thread;
-	unsigned int nended;
-} failover_state;
-static const char failover_what[] = "gfmd failover";
-
-/* whether the calling thread is in failover0() */
-static int
-failover_by_self(void)
-{
-	static const char diag[] = "failover_by_self";
-	int b;
-
-	gfarm_mutex_lock(&failover_state_mutex, diag, failover_what);
-	b = failover_state.active &&
-	    pthread_equal(failover_state.thread, pthread_self());
-	gfarm_mutex_unlock(&failover_state_mutex, diag, failover_what);
-	return (b);
-}
-
 /* whether a failover of any filesystem is in progress.  for regress */
 int
 gfs_pio_failover_in_progress(void)
@@ -385,36 +375,6 @@ failover_end(void)
 #define NUM_FAILOVER_RETRY 3
 
 /*
- * another thread has already replaced the connection.
- * make sure that the current one is available.
- */
-static gfarm_error_t
-acquire_current_connection(const char *host, int port, const char *user,
-	struct gfarm_filesystem *fs)
-{
-	gfarm_error_t e;
-	struct gfm_connection *gfm_server;
-	int fc = gfarm_filesystem_failover_count(fs);
-
-	for (;;) {
-		if ((e = gfm_client_connection_and_process_acquire(
-		    host, port, user, &gfm_server)) != GFARM_ERR_NO_ERROR) {
-			gflog_debug(GFARM_MSG_1003963,
-			    "gfm_client_connection_and_process_acquire: %s",
-			    gfarm_error_string(e));
-			return (e);
-		}
-		if (gfm_client_connection_failover_count(gfm_server) >= fc)
-			break;
-		gfm_client_purge_from_cache(gfm_server);
-		gfm_client_connection_free(gfm_server);
-	}
-	gfm_client_connection_free(gfm_server);
-	gfarm_filesystem_set_failover_detected(fs, 0);
-	return (GFARM_ERR_NO_ERROR);
-}
-
-/*
  * if the failover of `fs' by another thread failed while this thread
  * waited for it, return its error, instead of trying again at once.
  * otherwise the threads which wait for a failover would try one after
@@ -456,7 +416,7 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 		fs = gfarm_filesystem_get(host0, port);
 		assert(fs != NULL);
 	}
-	if (failover_by_self()) {
+	if (gfs_pio_failover_by_self()) {
 		e = GFARM_ERR_OPERATION_NOT_PERMITTED;
 		gflog_debug(GFARM_MSG_1003964,
 		    "gfmd connection failover process called "
@@ -466,7 +426,6 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 		return (e);
 	}
 	nended_at_arrival = failover_begin();
-	gfarm_filesystem_set_in_failover_process(fs, 1);
 	if ((e = failover_failed_while_waiting(fs, nended_at_arrival))
 	    != GFARM_ERR_NO_ERROR)
 		goto end;
@@ -496,20 +455,21 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 		gflog_debug(GFARM_MSG_1003388, "%s", gfarm_error_string(e));
 		goto record;
 	}
-	if (replaced) {
-		e = acquire_current_connection(host, port, user, fs);
-		goto record;
-	}
-	if (gfm_server != NULL)
-		gfm_client_purge_from_cache(gfm_server);
-
 	/*
-	 * failover_count must be incremented before acquire connection
-	 * because failover_count is set at creating new connection
-	 * and we use failover_count to indicate whether or not the acquired
-	 * connection is new connection.
+	 * if the connection has already been replaced by another thread,
+	 * only acquire the current one.
 	 */
-	gfarm_filesystem_set_failover_count(fs, fc + 1);
+	if (!replaced) {
+		if (gfm_server != NULL)
+			gfm_client_purge_from_cache(gfm_server);
+		/*
+		 * failover_count must be incremented before acquire
+		 * connection because failover_count is set at creating new
+		 * connection and we use failover_count to indicate whether
+		 * or not the acquired connection is new connection.
+		 */
+		gfarm_filesystem_set_failover_count(fs, ++fc);
+	}
 
 	for (i = 0; i < NUM_FAILOVER_RETRY; ++i) {
 		/* reconnect to gfmd */
@@ -526,9 +486,8 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 			    gfarm_error_string(e));
 			continue;
 		}
-		if (gfm_client_connection_failover_count(gfm_server)
-		    != fc + 1) {
-			/* a connection made before this failover */
+		if (gfm_client_connection_failover_count(gfm_server) < fc) {
+			/* a connection made before the failover */
 			gfm_client_purge_from_cache(gfm_server);
 			gfm_client_connection_free(gfm_server);
 			--i;
@@ -541,8 +500,9 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 
 	if (ok) {
 		gfarm_filesystem_set_failover_detected(fs, 0);
-		gflog_notice(GFARM_MSG_1003391,
-		    "connection to metadb server was failed over successfully");
+		if (!replaced)
+			gflog_notice(GFARM_MSG_1003391, "connection to "
+			    "metadb server was failed over successfully");
 	} else {
 		gfarm_filesystem_set_failover_detected(fs, 1);
 		gflog_debug(GFARM_MSG_1003392,
@@ -554,7 +514,6 @@ record:
 end:
 	free(host);
 	free(user);
-	gfarm_filesystem_set_in_failover_process(fs, 0);
 	failover_end();
 	if (gfm_server0 != NULL)
 		gfm_client_connection_free(gfm_server0);

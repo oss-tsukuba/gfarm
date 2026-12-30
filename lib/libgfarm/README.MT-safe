@@ -134,8 +134,7 @@ README.MT-safe
   - gfarm/
     - conn_cache.c: GFSP_CONN_MUTEX (included in staticp)
     - filesystem.c: struct gfarm_filesystem::mutex
-      a leaf lock.  it also protects in_failover_process and
-      failover_thread.
+      a leaf lock.
     - gfs_client.c: GFS_CLIENT_MUTEX (included in staticp)
     - gfs_dircache.c: stat_cache_mutex (static variable)
     - gfs_pio_failover.c: failover_mutex (static variable)

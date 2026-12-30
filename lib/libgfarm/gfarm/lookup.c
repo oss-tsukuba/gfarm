@@ -169,7 +169,7 @@ gfarm_url_parse_metadb(const char **pathp,
 	 */
 	fs = gfarm_filesystem_get(hostname, port);
 	if (gfarm_filesystem_failover_detected(fs) &&
-	    !gfarm_filesystem_in_failover_process(fs)) {
+	    !gfs_pio_failover_by_self()) {
 		if ((e = gfm_client_connection_failover_pre_connect(
 		    hostname, port, user)) != GFARM_ERR_NO_ERROR) {
 			gflog_debug(GFARM_MSG_1003913,
