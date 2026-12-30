@@ -140,6 +140,11 @@ Bug fix
   been running as a slave longer than replica_check_host_down_thresh.
   The hosts are regarded as disconnected at the failover now, and
   replica_check_host_down_thresh is counted from that [#1414]
+* gfsd - gfsd does not accept clients and is not available to the new
+  master gfmd for network_receive_timeout (60 seconds by default)
+  after a failover of gfmd, when the previous master gfmd does not
+  respond at all, e.g. its host hangs.  This is fixed if
+  metadb_server_list is specified in gfarm2.conf of gfsd [#1477]
 * gfmd - the replicas on a host which was down when gfmd was restarted
   or became the master were not complemented when
   replica_check_host_down_thresh passed, but at the next replica_check,
