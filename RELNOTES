@@ -156,6 +156,10 @@ Bug fix
   unless ncopy is specified.  The replication worker of gfsd, which is
   introduced in Gfarm 2.8.11, reconnects to the source gfsd and tries
   again [#1417]
+* gfsd - a file system node is regarded as down for a moment just
+  after a failover of gfmd, since gfsd sometimes connected to the new
+  master gfmd twice.  An access to a file whose replicas are only on
+  that host failed with "no filesystem node" meanwhile [#1468]
 * gfrep - "no space" is reported when every destination host already
   has a replica, e.g. when the number of the destination hosts is less
   than the number of replicas specified by -N.  "no filesystem node"

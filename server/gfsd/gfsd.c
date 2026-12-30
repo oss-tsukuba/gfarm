@@ -8864,6 +8864,28 @@ back_channel_server(void)
 			    "%s: cannot connect to gfmd: %s, die",
 			    "back channel supplement", gfarm_error_string(e));
 
+		/*
+		 * a failover notification which arrived while this process
+		 * was connecting is older than these connections, which
+		 * are made to the current master gfmd.  discard it.
+		 * otherwise the back channel is disconnected and connected
+		 * again by it, and this host is down for gfmd meanwhile.
+		 */
+		failover_notify_drain("back channel");
+		if (gfm_client_connection_get_real_server(back_channel) !=
+		    gfm_client_connection_get_real_server(gfm_server)) {
+			/*
+			 * gfmd failed over between the two connections.
+			 * the notification of it may have been discarded
+			 * above, and the gfmd of the back channel may not
+			 * close the connection.
+			 */
+			gflog_notice(GFARM_MSG_UNFIXED, "back channel: "
+			    "the master gfmd changed while connecting, "
+			    "try to reconnect");
+			goto disconnect_backchannel;
+		}
+
 		gflog_debug(GFARM_MSG_1000563, "back channel mode");
 		/*
 		 * the processes for the clients may not know a failover of
@@ -8989,6 +9011,7 @@ back_channel_server(void)
 			last_request = request;
 		}
 
+disconnect_backchannel:
 		kill_pending_replications();
 
 		/* free the foreground channel */
