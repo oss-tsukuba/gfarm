@@ -326,12 +326,13 @@ gfarm_iobuffer_read(struct gfarm_iobuffer *b, int do_timeout, int *residualp)
 	if (!b->read_auto_expansion && IOBUFFER_IS_FULL(b))
 		return;
 	/*
-	 * do not read again after an error, e.g. after a timeout:
-	 * the peer which did not respond would be waited for
-	 * the timeout at every request, and a reply which arrives late
-	 * is not the reply to the next request.
+	 * do not read again after a timeout: the peer which did not
+	 * respond would be waited for the timeout at every request, and
+	 * a reply which arrives late is not the reply to the next request.
+	 * the other errors are left as they were, since a caller may
+	 * depend on the EOF or the error which the next read reports.
 	 */
-	if (b->error != 0)
+	if (b->error == GFARM_ERR_OPERATION_TIMED_OUT)
 		return;
 
 	space = IOBUFFER_SPACE_SIZE(b);
