@@ -602,8 +602,8 @@ gfs_pio_local_storage_leave(GFS_File gf)
 		 * must not report it again, unless the file is written
 		 * again, otherwise the generation is updated twice.
 		 * the flag is not needed for the checksum any more,
-		 * since the checksum is not reported after a reopen,
-		 * see gfs_pio_reopen_gfm().
+		 * since the checksum of a file opened for writing is
+		 * not reported after a reopen, see gfs_pio_reopen_gfm().
 		 */
 		gf->mode &= ~GFS_FILE_MODE_MODIFIED;
 		return (gfs_client_close_write(gfs_server, gf->fd,
