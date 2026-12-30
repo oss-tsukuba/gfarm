@@ -190,6 +190,11 @@ Bug fix
   does not know it; it remained, and the spool_check failed to
   register it at every start of gfsd, because the name was in use
   [#1419]
+* libgfarm - gfs_pio_recvfile(), gfs_pio_sendfile() and a write to
+  a file opened with GFARM_FILE_APPEND may transfer a part of the data
+  twice and return success, when a file system node is disconnected
+  during the transfer after a failover of gfmd.  They return the error
+  now [#1473]
 * gfsd - when the name of a spool root begins with the name of another
   spool root which is specified before it, e.g. /var/gfarm-spool2
   after /var/gfarm-spool, an inconsistent file in the former was moved
