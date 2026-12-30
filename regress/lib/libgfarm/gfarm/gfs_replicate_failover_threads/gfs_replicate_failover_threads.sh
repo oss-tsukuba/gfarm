@@ -20,18 +20,18 @@ dstport=`gfhost -M $dsthost | $awk '{print $4}'`
 NFAILOVERS=30	# at least 100 ms apart
 
 if
-	# disable automatic replication
+	# disable the automatic replication, and keep the replica check
+	# away: it neither makes nor removes replicas of a file in
+	# a directory whose number of the replicas is 0.  otherwise it
+	# removes the second replicas of the files before this test does.
 	gfmkdir $gftmp &&
-	gfncopy -s 1 $gftmp &&
+	gfncopy -s 0 $gftmp &&
 
 	gfreg $data/65byte $gftmp/0 &&
 	gfreg -h $srchost $data/65byte $gftmp/1 &&
 	gfreg -h $srchost $data/65byte $gftmp/2 &&
 	gfrep -q -D $dsthost $gftmp/1 $gftmp/2 &&
-	# they have two replicas, which the replica check must not remove
-	gfncopy -s 2 $gftmp/1 &&
-	gfncopy -s 2 $gftmp/2 &&
-	# replicated again and again
+	# replicated and removed again and again
 	gfreg -h $srchost $data/65byte $gftmp/3 &&
 
 	$testbin/gfs_replicate_failover_threads \
