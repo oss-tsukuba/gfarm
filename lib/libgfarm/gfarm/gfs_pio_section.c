@@ -463,10 +463,12 @@ finish:
 #endif /* not yet in gfarm v2 */
 
 /*
- * GFARM_ERR_GFMD_FAILED_OVER means that `gf' was moved to another
- * connection to gfmd by a failover.  `gfs_server' is set to the process
- * of the previous one, and the caller should acquire a connection to
- * gfsd again.
+ * GFARM_ERR_GFMD_FAILED_OVER means that `gfs_server' cannot be used
+ * for `gf': either `gf' was moved to another connection to gfmd by
+ * a failover and `gfs_server' is set to the process of the previous
+ * one, or `gfs_server' was purged from the cache since its gfsd
+ * refuses the descriptors.  the caller should acquire a connection
+ * to gfsd again.
  */
 static gfarm_error_t
 gfs_pio_open_section(GFS_File gf, struct gfs_connection *gfs_server,
