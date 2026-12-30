@@ -14,13 +14,13 @@
  * The file on the host of the client must be accessed directly
  * (direct_local_access is enabled, which is the default).
  *
+ * The reopen must not truncate the file again, although it was opened
+ * with GFARM_FILE_TRUNC.
+ *
  * Then the file is written, reopened, and closed without a write after
  * the reopen.  Its generation must be updated only once: the close for
  * the reopen reports the write, and the last close must not report
  * it again.
- *
- * The reopen must not truncate the file again, although it was opened
- * with GFARM_FILE_TRUNC.
  */
 
 #include <stdio.h>
