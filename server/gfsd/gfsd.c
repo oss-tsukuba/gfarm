@@ -88,6 +88,7 @@
 #include "gfm_proto.h"
 #include "gfm_client.h"
 #include "filesystem.h"
+#include "metadb_server.h"
 #include "gfs_profile.h"
 #include "iostat.h"
 
@@ -8002,29 +8003,26 @@ start_server(int accepting_sock,
 static void
 failover_event(const char *new_master_name, int new_master_port)
 {
-	gfarm_error_t e, e2;
-	/* avoid gcc warning "passing arg 3 from incompatible pointer type" */
-	const char *n = canonical_self_name;
-	struct gfarm_host_info self_info;
+	gfarm_error_t e;
+	struct gfarm_metadb_server *ms =
+	    gfm_client_connection_get_real_server(gfm_server);
+	/* whether the notification is from the gfmd which is connected */
+	int from_current = ms == NULL ||
+	    (strcasecmp(gfarm_metadb_server_get_name(ms),
+	    new_master_name) == 0 &&
+	    gfarm_metadb_server_get_port(ms) == new_master_port);
 
-	e = gfm_client_host_info_get_by_names(gfm_server,
-	    1, &n, &e2, &self_info);
-	if (e == GFARM_ERR_NO_ERROR) {
-		if (e2 == GFARM_ERR_NO_ERROR)
-			gfarm_host_info_free(&self_info);
-		else
-			gflog_info(GFARM_MSG_1004161, "%s: host_info_get: %s",
-			    canonical_self_name, gfarm_error_string(e2));
+	/*
+	 * check the current connection only if it is to the gfmd which
+	 * sent the notification.  otherwise it is to the previous master,
+	 * which may not respond at all, and the check would block this
+	 * process, which accepts the clients, for network_receive_timeout.
+	 */
+	if (from_current && gfm_server_is_alive()) {
 		gflog_notice(GFARM_MSG_1004162,
 		    "failover notification is received, "
 		    "but current master gfmd is alive");
 		return;
-	}
-	if (!IS_CONNECTION_ERROR(e)) {
-		gflog_notice(GFARM_MSG_1004163,
-		    "GFM_PROTO_HOST_INFO_GET_BY_NAMES(%s): %s",
-		    canonical_self_name, gfarm_error_string(e));
-		/* return; */ /* or, ignore this event? */
 	}
 	gflog_info(GFARM_MSG_1004164,
 	    "failover notify(%s:%d): trying new master",
@@ -8035,6 +8033,20 @@ failover_event(const char *new_master_name, int new_master_port)
 	if (e != GFARM_ERR_NO_ERROR)
 		fatal(GFARM_MSG_1004165,
 		    "connect_gfm_server: %s", gfarm_error_string(e));
+	if (!from_current &&
+	    ms == gfm_client_connection_get_real_server(gfm_server)) {
+		/*
+		 * connected to the same gfmd again, i.e. it is alive and
+		 * is the master (it may have been restarted; the processes
+		 * notice that by their own connections).  do not make
+		 * the clients fail over.
+		 */
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "failover notification from %s:%d is received, "
+		    "but the master gfmd is not changed",
+		    new_master_name, new_master_port);
+		return;
+	}
 
 	if (kill(-getpid(), FAILOVER_SIGNAL) == -1)
 		gflog_warning_errno(GFARM_MSG_1004166,
