@@ -161,6 +161,10 @@ Bug fix
   than the number of replicas specified by -N.  "no filesystem node"
   is reported instead, and "no space" only when a destination host
   does not have enough space [#1423]
+* libgfarm - after a failover of gfmd, a client fails over once more,
+  i.e. reconnects to gfmd and reopens its opened files again, when it
+  opens a file through a connection to a file system node which was
+  made before the failover and had not been used for a file [#1474]
 * gfmd - a change of the read-only flag of a file system node by
   gfhost -m -f was told to gfsd on the host at the next heartbeat,
   i.e. up to metadb_server_heartbeat_interval (180 seconds by default)

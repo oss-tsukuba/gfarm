@@ -463,13 +463,16 @@ finish:
 #endif /* not yet in gfarm v2 */
 
 /*
- * GFARM_ERR_GFMD_FAILED_OVER means that `gf' was moved to another
- * connection to gfmd by a failover.  `gfs_server' is set to the process
- * of the previous one, and the caller should acquire a connection to
- * gfsd again.
+ * GFARM_ERR_GFMD_FAILED_OVER means that `gfs_server' cannot be used
+ * for `gf': either `gf' was moved to another connection to gfmd by
+ * a failover and `gfs_server' is set to the process of the previous
+ * one, or `gfs_server' was purged from the cache since its gfsd
+ * refuses the descriptors.  the caller should acquire a connection
+ * to gfsd again, and tell the number of such retries by `nretried'.
  */
 static gfarm_error_t
-gfs_pio_open_section(GFS_File gf, struct gfs_connection *gfs_server)
+gfs_pio_open_section(GFS_File gf, struct gfs_connection *gfs_server,
+	int nretried)
 {
 	gfarm_error_t e;
 	int is_local = gfs_client_connection_is_local(gfs_server);
@@ -490,6 +493,22 @@ gfs_pio_open_section(GFS_File gf, struct gfs_connection *gfs_server)
 	    "gfs_pio_open_%s_section: %s",
 	    is_local ? "local" : "remote", gfarm_error_string(e));
 
+	if (e == GFARM_ERR_GFMD_FAILED_OVER && nretried == 0 &&
+	    !gfs_pio_file_is_stale(gf)) {
+		/*
+		 * the gfsd process of this connection was told a failover
+		 * of gfmd, and refuses the descriptors until its client
+		 * makes a new process.  but `gf' already follows the current
+		 * connection to gfmd, e.g. the connection to gfsd was cached
+		 * without a process since before the failover.  another
+		 * failover is not needed for that, but another connection
+		 * to gfsd, which the caller makes once.  if the connection
+		 * to gfmd is really lost, the new one fails over when it
+		 * sets the process.
+		 */
+		gfs_client_purge_from_cache(gfs_server);
+		return (GFARM_ERR_GFMD_FAILED_OVER);
+	}
 	/*
 	 * We use gfs_pio_should_failover_at_gfs_open() instead of
 	 * gfs_pio_should_failover() here to avoid the following case:
@@ -505,8 +524,14 @@ gfs_pio_open_section(GFS_File gf, struct gfs_connection *gfs_server)
 	 *   it should open gf2->fd, but because gf2->fd is closed
 	 *   in the gfmd side due to (5), gfs_pio_open_{local,remote}_section()
 	 *   call above fails with GFARM_ERR_BAD_FILE_DESCRIPTOR.
+	 *
+	 * also, if the gfsd of the first try lost its connection to gfmd
+	 * during the open, the descriptor may remain opened by that gfsd
+	 * in gfmd, and the open by another connection is not permitted.
+	 * fail over once to get another descriptor.
 	 */
-	if (gfs_pio_should_failover_at_gfs_open(gf, e)) {
+	if (gfs_pio_should_failover_at_gfs_open(gf, e) ||
+	    (e == GFARM_ERR_OPERATION_NOT_PERMITTED && nretried == 1)) {
 		if ((e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR) {
 			gflog_debug(GFARM_MSG_1003954,
 			    "gfs_pio_failover: %s", gfarm_error_string(e));
@@ -539,7 +564,9 @@ connect_and_open(GFS_File gf, const char *hostname, int port)
 {
 	gfarm_error_t e;
 	struct gfs_connection *gfs_server;
-	int nretry = 1, nreacquire = GFS_FAILOVER_RETRY_COUNT;
+	/* one more for the retry with another connection to gfsd */
+	int nretry = 1, nreacquire = GFS_FAILOVER_RETRY_COUNT + 1;
+	int nretried = 0; /* by GFARM_ERR_GFMD_FAILED_OVER of the open */
 	gfarm_timerval_t t1, t2, t3;
 
 	GFARM_KERNEL_UNUSE3(t1, t2, t3);
@@ -571,13 +598,16 @@ retry:
 
 	gfs_profile(gfarm_gettimerval(&t2));
 
-	if ((e = gfs_pio_open_section(gf, gfs_server)) != GFARM_ERR_NO_ERROR) {
+	if ((e = gfs_pio_open_section(gf, gfs_server, nretried))
+	    != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1003957,
 		    "gfs_pio_open_section: %s",
 		    gfarm_error_string(e));
 		gfs_client_connection_free(gfs_server);
-		if (e == GFARM_ERR_GFMD_FAILED_OVER && nreacquire-- > 0)
+		if (e == GFARM_ERR_GFMD_FAILED_OVER && nreacquire-- > 0) {
+			nretried++;
 			goto retry;
+		}
 		if (should_retry_same_host(e) && nretry-- > 0)
 			goto retry;
 	} else {
