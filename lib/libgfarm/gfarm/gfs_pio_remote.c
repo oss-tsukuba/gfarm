@@ -364,7 +364,7 @@ gfs_pio_remote_storage_recvfile(GFS_File gf, gfarm_off_t r_off,
 	gfarm_error_t e;
 	struct gfs_file_section_context *vc = gf->view_context;
 	struct gfs_connection *gfs_server = vc->storage_context;
-	int md_aborted;
+	int md_aborted = 0; /* not set if the request is refused */
 	gfarm_timerval_t t1, t2;
 
 	GFARM_TIMEVAL_FIX_INITIALIZE_WARNING(t1);
