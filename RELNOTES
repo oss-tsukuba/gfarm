@@ -131,6 +131,11 @@ Bug fix
   the whole file without a checksum is read.  The checksum calculated by
   the read is not set in read_only mode, it is set by a later read
   [#1406]
+* libgfarm - after a failover of gfmd, a client waits for
+  network_receive_timeout twice for every opened file, when the
+  previous master gfmd does not respond at all, e.g. its host hangs.
+  A connection which timed out was waited for again at every request
+  [#1475]
 * gfreg - an existing file is removed when the open on the host
   specified by -h fails, e.g. with "file migrated" when the file is
   being written by another client on another host.  Only a file
