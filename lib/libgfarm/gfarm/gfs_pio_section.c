@@ -525,7 +525,16 @@ gfs_pio_open_section(GFS_File gf, struct gfs_connection *gfs_server,
 		gfs_client_purge_from_cache(gfs_server);
 		return (GFARM_ERR_GFMD_FAILED_OVER);
 	}
-	if (gfs_pio_should_failover_at_gfs_open(gf, e)) {
+	/*
+	 * if the gfsd lost its connection to gfmd during the open above,
+	 * the descriptor may remain opened by that gfsd in gfmd, and
+	 * the open by another connection is not permitted.  fail over
+	 * to get another descriptor, as it was done before the retry above
+	 * was introduced.
+	 */
+	if (gfs_pio_should_failover_at_gfs_open(gf, e) ||
+	    (e == GFARM_ERR_OPERATION_NOT_PERMITTED &&
+	    !*try_another_connectionp)) {
 		if ((e = gfs_pio_failover(gf)) != GFARM_ERR_NO_ERROR) {
 			gflog_debug(GFARM_MSG_1003954,
 			    "gfs_pio_failover: %s", gfarm_error_string(e));
