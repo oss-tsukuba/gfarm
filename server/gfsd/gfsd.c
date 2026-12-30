@@ -8009,6 +8009,7 @@ failover_event(const char *new_master_name, int new_master_port)
 	struct gfarm_host_info self_info;
 	struct gfarm_metadb_server *ms =
 	    gfm_client_connection_get_real_server(gfm_server);
+	int checked = 0;
 
 	/*
 	 * check the current connection only if it is to the gfmd which
@@ -8020,9 +8021,11 @@ failover_event(const char *new_master_name, int new_master_port)
 	    new_master_name) != 0 ||
 	    gfarm_metadb_server_get_port(ms) != new_master_port))
 		e = GFARM_ERR_CONNECTION_ABORTED;
-	else
+	else {
+		checked = 1;
 		e = gfm_client_host_info_get_by_names(gfm_server,
 		    1, &n, &e2, &self_info);
+	}
 	if (e == GFARM_ERR_NO_ERROR) {
 		if (e2 == GFARM_ERR_NO_ERROR)
 			gfarm_host_info_free(&self_info);
@@ -8049,6 +8052,18 @@ failover_event(const char *new_master_name, int new_master_port)
 	if (e != GFARM_ERR_NO_ERROR)
 		fatal(GFARM_MSG_1004165,
 		    "connect_gfm_server: %s", gfarm_error_string(e));
+	if (!checked && ms ==
+	    gfm_client_connection_get_real_server(gfm_server)) {
+		/*
+		 * connected to the same gfmd again, i.e. it is alive and
+		 * is the master.  do not make the clients fail over.
+		 */
+		gflog_notice(GFARM_MSG_UNFIXED,
+		    "failover notification from %s:%d is received, "
+		    "but the master gfmd is not changed",
+		    new_master_name, new_master_port);
+		return;
+	}
 
 	if (kill(-getpid(), FAILOVER_SIGNAL) == -1)
 		gflog_warning_errno(GFARM_MSG_1004166,
