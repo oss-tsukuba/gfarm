@@ -14,8 +14,9 @@ for c in $(docker compose ps -q); do
 		set -e
 		usermod -g 0 "$1" >/dev/null
 		git config --system --replace-all safe.directory "*"
-		grep -q "^\[ .*umask 002$" /etc/bash.bashrc ||
-			echo "[ \"\$(umask)\" != 0000 ] || umask 002" \
-				>>/etc/bash.bashrc
+		# RPM based distributions have /etc/bashrc, others bash.bashrc
+		rc=/etc/bashrc
+		[ -f $rc ] || rc=/etc/bash.bashrc
+		grep -qx "umask 002" $rc || echo "umask 002" >>$rc
 	' sh "$USER"
 done
