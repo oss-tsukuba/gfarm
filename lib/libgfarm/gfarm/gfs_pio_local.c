@@ -596,9 +596,19 @@ gfs_pio_local_storage_leave(GFS_File gf)
 	vc->fd = -1;
 	if (vc->pid != getpid())
 		return (GFARM_ERR_NO_ERROR);
-	if ((gf->mode & GFS_FILE_MODE_MODIFIED) != 0)
+	if ((gf->mode & GFS_FILE_MODE_MODIFIED) != 0) {
+		/*
+		 * this close reports the modification.  the next close
+		 * must not report it again, unless the file is written
+		 * again, otherwise the generation is updated twice.
+		 * the flag is not needed for the checksum any more,
+		 * since the checksum of a file opened for writing is
+		 * not reported after a reopen, see gfs_pio_reopen_gfm().
+		 */
+		gf->mode &= ~GFS_FILE_MODE_MODIFIED;
 		return (gfs_client_close_write(gfs_server, gf->fd,
 		    GFS_PROTO_CLOSE_FLAG_MODIFIED));
+	}
 	return (gfs_client_close(gfs_server, gf->fd));
 }
 
