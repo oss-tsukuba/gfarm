@@ -8872,6 +8872,19 @@ back_channel_server(void)
 		 * again by it, and this host is down for gfmd meanwhile.
 		 */
 		failover_notify_drain("back channel");
+		if (gfm_client_connection_get_real_server(back_channel) !=
+		    gfm_client_connection_get_real_server(gfm_server)) {
+			/*
+			 * gfmd failed over between the two connections.
+			 * the notification of it may have been discarded
+			 * above, and the gfmd of the back channel may not
+			 * close the connection.
+			 */
+			gflog_notice(GFARM_MSG_UNFIXED, "back channel: "
+			    "the master gfmd changed while connecting, "
+			    "try to reconnect");
+			goto disconnect_backchannel;
+		}
 
 		gflog_debug(GFARM_MSG_1000563, "back channel mode");
 		/*
@@ -8998,6 +9011,7 @@ back_channel_server(void)
 			last_request = request;
 		}
 
+disconnect_backchannel:
 		kill_pending_replications();
 
 		/* free the foreground channel */
