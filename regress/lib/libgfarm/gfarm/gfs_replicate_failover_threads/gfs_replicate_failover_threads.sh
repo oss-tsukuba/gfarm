@@ -21,9 +21,9 @@ NFAILOVERS=30	# at least 100 ms apart
 
 if
 	# disable the automatic replication, and keep the replica check
-	# away: it neither makes nor removes replicas of a file whose
-	# number of the replicas is 0.  otherwise it removes the second
-	# replicas of the files before this test does.
+	# away: it neither makes nor removes replicas of a file in
+	# a directory whose number of the replicas is 0.  otherwise it
+	# removes the second replicas of the files before this test does.
 	gfmkdir $gftmp &&
 	gfncopy -s 0 $gftmp &&
 
