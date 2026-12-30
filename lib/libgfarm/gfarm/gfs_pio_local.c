@@ -460,6 +460,8 @@ gfs_pio_local_storage_sendfile(GFS_File gf, gfarm_off_t w_off,
 
 	if (file_must_follow_failover(gf))
 		return (GFARM_ERR_GFMD_FAILED_OVER);
+	if (vc->fd == -1) /* do not read from r_fd, which may be a pipe */
+		return (GFARM_ERR_BAD_FILE_DESCRIPTOR);
 	return (gfs_pio_local_copyfile(r_fd, r_off, vc->fd, w_off, len,
 	    (gf->open_flags & GFARM_FILE_APPEND) != 0, md_ctx, sentp));
 }
