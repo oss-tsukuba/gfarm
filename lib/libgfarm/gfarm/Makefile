@@ -339,7 +339,7 @@ gfarm_path.lo:
 glob.lo: $(GFUTIL_SRCDIR)/gfutil.h liberror.h patmatch.h
 gss.lo: $(GFSL_SRCDIR)/gfsl_secure_session.h gss.h
 humanize_number.lo: liberror.h
-host.lo: $(GFUTIL_SRCDIR)/gfnetdb.h context.h hostspec.h gfm_client.h host.h $(GFUTIL_SRCDIR)/assert.h
+host.lo: $(GFUTIL_SRCDIR)/gfnetdb.h $(GFUTIL_SRCDIR)/thrsubr.h context.h hostspec.h gfm_client.h host.h $(GFUTIL_SRCDIR)/assert.h
 hostspec.lo: $(GFUTIL_SRCDIR)/gfnetdb.h liberror.h hostspec.h
 import_help.lo: liberror.h
 io_fd.lo: context.h iobuffer.h gfp_xdr.h io_fd.h config.h $(GFUTIL_SRCDIR)/gfutil.h $(GFUTIL_SRCDIR)/gfnetdb.h
