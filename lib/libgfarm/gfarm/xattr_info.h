@@ -20,6 +20,7 @@ struct gfs_xmlattr_ctx {
 	int fd;
 	int type;
 	gfarm_ino_t ino;
+	char *url; /* to open it again, `path' may be a symbolic link */
 	/* for request to gfmd */
 	char *cookie_path;
 	char *cookie_attrname;
