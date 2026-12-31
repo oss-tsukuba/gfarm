@@ -514,9 +514,11 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     gfs_pio_seek() や gfs_pio_truncate() も最初に GFS_File.error を
     調べて返すので (gfs_pio_check_view_default())、EOF の印を除き、
     GFS_File.error を消さない。したがって、開き直しに失敗した
-    GFS_File は、バッファの状態によらず、閉じるまでそのエラーを返す。
-    GFS_File.error を消すのは gfs_pio_clearerr() と、読み込み専用の
-    GFS_File を別の複製に切り替える gfs_pio_reconnect() である。
+    GFS_File は、バッファの状態によらず、閉じるまで読み書きで
+    そのエラーを返す。GFS_File.error を消すのは gfs_pio_clearerr()、
+    読み込み専用の GFS_File を別の複製に切り替える
+    gfs_pio_reconnect()、および view の設定し直し
+    (gfs_pio_internal_set_view_section()) である。
     諦めていない GFS_File (原因が接続エラーなど) は、GFS_File.error を
     調べない gfs_fstat() などの gfmd への操作で開き直されることが
     あるが、その場合も GFS_File.error は残る (#1444)。開き直しは
