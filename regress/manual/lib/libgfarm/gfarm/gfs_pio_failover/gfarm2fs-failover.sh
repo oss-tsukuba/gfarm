@@ -245,13 +245,21 @@ ${srcdir}/failover-loop-start.sh `expr $DURATION - 2` &
 # a worker which hangs in gfarm2fs is a failure
 # a command which waits for gfarm2fs cannot be killed until gfarm2fs
 # ends, so end gfarm2fs first.
-( sleep `expr $DURATION + $HANG_TIMEOUT` && touch $LTMP/timeout &&
+# $LTMP/finished: the sleep may end just when the workers end
+( sleep `expr $DURATION + $HANG_TIMEOUT` && ! [ -f $LTMP/finished ] &&
+  touch $LTMP/timeout &&
   { fusermount -u -z $MNT 2>/dev/null
     pkill -KILL -u `id -u` -f "$gfarm2fs_pattern" 2>/dev/null
     kill_workers; } ) &
 watchdog=$!
 # wait for the workers, but not for failover-loop-start.sh
 wait $pids
+# see that gfarm2fs still works, while the watchdog can end gfarm2fs
+# which hangs
+if [ -d $DIR ]; then
+	touch $LTMP/working
+fi
+touch $LTMP/finished
 # the sleep of the watchdog, which ends the watchdog by "&&"
 pkill -P $watchdog 2>/dev/null
 
@@ -273,7 +281,7 @@ if [ "${failovers:-0}" -lt 1 ]; then
 	error "gfmd did not fail over"
 fi
 # gfarm2fs is killed after the timeout
-if ! [ -f $LTMP/timeout ] && ! [ -d $DIR ]; then
+if ! [ -f $LTMP/timeout ] && ! [ -f $LTMP/working ]; then
 	error "gfarm2fs is not working"
 fi
 if [ -f $LTMP/errors ]; then
