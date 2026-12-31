@@ -142,6 +142,10 @@ README.MT-safe
     - gfs_pio_failover.c: failover_state_mutex (static variable)
       a leaf lock.
     - gfs_pio_impl.h: struct gfs_file { mutex; }
+    - host.c: the mutex in gfm_host_get_canonical_self_name()
+      (static variable)
+      held during an RPC to gfmd, i.e. the gfm_connection lock is taken
+      with it.  the caller may hold struct gfs_file::mutex.
     - gfs_profile.c: profile_mutex (static variable)
     - schedule.c: SCHED_MUTEX_DCL (included in staticp)
   - gfutil/

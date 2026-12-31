@@ -28,10 +28,12 @@
 
 #include <unistd.h>
 #include <netdb.h>
+#include <pthread.h>
 
 #include <gfarm/gfarm.h>
 
 #include "gfnetdb.h"
+#include "thrsubr.h"
 
 #include "context.h"
 #include "hostspec.h"
@@ -218,25 +220,34 @@ gfarm_error_t
 gfm_host_get_canonical_self_name(struct gfm_connection *gfm_server,
 	char **canonical_hostnamep, int *portp)
 {
-	gfarm_error_t e;
+	gfarm_error_t e = GFARM_ERR_NO_ERROR;
+	static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+	static const char diag[] = "gfm_host_get_canonical_self_name";
 
+	gfarm_mutex_lock(&mutex, diag, "canonical_self_name");
 	if (staticp->canonical_self_name == NULL) {
-		if (staticp->error_save != GFARM_ERR_NO_ERROR)
-			return (staticp->error_save);
-		e = gfm_host_get_canonical_name(gfm_server,
-		    gfarm_host_get_self_name(),
-		    &staticp->canonical_self_name, &staticp->port);
-		if (e != GFARM_ERR_NO_ERROR) {
+		e = staticp->error_save;
+		if (e == GFARM_ERR_NO_ERROR)
+			e = gfm_host_get_canonical_name(gfm_server,
+			    gfarm_host_get_self_name(),
+			    &staticp->canonical_self_name, &staticp->port);
+		/*
+		 * a connection error is temporary, e.g. gfmd is failing
+		 * over, and must not be returned by the later calls.
+		 */
+		if (!gfm_client_is_connection_error(e))
 			staticp->error_save = e;
+		if (e != GFARM_ERR_NO_ERROR)
 			gflog_debug(GFARM_MSG_1000870,
 				"gfm_host_get_canonical_name() failed: %s",
 				gfarm_error_string(e));
-			return (e);
-		}
 	}
-	*canonical_hostnamep = staticp->canonical_self_name;
-	*portp = staticp->port;
-	return (GFARM_ERR_NO_ERROR);
+	if (e == GFARM_ERR_NO_ERROR) {
+		*canonical_hostnamep = staticp->canonical_self_name;
+		*portp = staticp->port;
+	}
+	gfarm_mutex_unlock(&mutex, diag, "canonical_self_name");
+	return (e);
 }
 
 
