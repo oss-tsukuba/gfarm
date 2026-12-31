@@ -32,6 +32,7 @@ struct gfs_dirplusxattr {
 	void **attrvaluebuf[DIRENTSPLUSXATTR_BUFCOUNT];
 	size_t *attrsizebuf[DIRENTSPLUSXATTR_BUFCOUNT];
 	int n, index;
+	int nrecv; /* becomes n when the request succeeds */
 	gfarm_off_t seek_pos;
 	/* remember opened url */
 	char *url;
@@ -113,7 +114,7 @@ gfs_dirplusxattr_alloc(struct gfm_connection *gfm_server, gfarm_int32_t fd,
 	dir->gfm_server = gfm_server;
 	dir->fd = fd;
 
-	dir->n = dir->index = 0;
+	dir->n = dir->index = dir->nrecv = 0;
 	dir->seek_pos = 0;
 	dir->url = url;
 	dir->ino = ino;
@@ -145,6 +146,19 @@ gfs_dirplusxattr_clear(GFS_DirPlusXAttr dir)
 		free(sizes);
 	}
 	dir->n = dir->index = 0;
+}
+
+/*
+ * the entries which a request received become valid when the request
+ * succeeded.  until then dir->n is 0, see dirplusxattr_pos().
+ */
+static void
+gfs_dirplusxattr_received(GFS_DirPlusXAttr dir, int valid)
+{
+	dir->n = dir->nrecv;
+	dir->nrecv = 0;
+	if (!valid)
+		gfs_dirplusxattr_clear(dir);
 }
 
 gfarm_error_t
@@ -208,8 +222,11 @@ static gfarm_error_t
 gfm_getdirentsplusxattr_result(struct gfm_connection *gfm_server, void *closure)
 {
 	GFS_DirPlusXAttr dir = closure;
-	gfarm_error_t e = gfm_client_getdirentsplusxattr_result(gfm_server,
-	    &dir->n, dir->buffer, dir->stbuf, dir->nattrbuf,
+	gfarm_error_t e;
+
+	gfs_dirplusxattr_received(dir, 0); /* of a try before a failover */
+	e = gfm_client_getdirentsplusxattr_result(gfm_server,
+	    &dir->nrecv, dir->buffer, dir->stbuf, dir->nattrbuf,
 	    dir->attrnamebuf, dir->attrvaluebuf, dir->attrsizebuf);
 
 	if (e != GFARM_ERR_NO_ERROR)
@@ -240,6 +257,7 @@ gfs_readdirplusxattr(GFS_DirPlusXAttr dir,
 		    gfm_getdirentsplusxattr_result,
 		    NULL,
 		    dir);
+		gfs_dirplusxattr_received(dir, e == GFARM_ERR_NO_ERROR);
 		if (e != GFARM_ERR_NO_ERROR) {
 			gflog_debug(GFARM_MSG_1003939,
 			    "gfm_client_compound_readonly_fd_op: %s",
