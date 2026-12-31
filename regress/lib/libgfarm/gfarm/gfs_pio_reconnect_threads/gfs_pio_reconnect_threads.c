@@ -97,9 +97,8 @@ worker_run(void *arg)
 		vc = gf->view_context;
 		gfs_client_purge_from_cache(vc->storage_context);
 		e = gfs_pio_reconnect(gf);
-		/* the same host is scheduled, if the file has one replica */
-		if (e != GFARM_ERR_NO_ERROR &&
-		    e != GFARM_ERR_INVALID_FILE_REPLICA) {
+		/* also when the same host is scheduled (#1439) */
+		if (e != GFARM_ERR_NO_ERROR) {
 			fprintf(stderr, "%s: [%d] reconnect %d: %s\n",
 			    program_name, w->id, i, gfarm_error_string(e));
 			w->failed = 1;

@@ -1452,12 +1452,43 @@ gfs_pio_pwrite_unbuffer(GFS_File gf, const void *buffer, int size,
 	return (e);
 }
 
+/*
+ * how many times a read is retried after a reconnection to gfsd.
+ * the reconnection may choose the same host, which may fail again.
+ */
+#define NUM_RECONNECT_RETRY	2
+
+/*
+ * gfs_pio_fillbuf() of the whole buffer.  if `gf' is opened read-only
+ * and the connection to gfsd fails, reconnect to gfsd and read again.
+ * `*nreconnectedp' counts the reconnections in a call of the caller.
+ */
+static gfarm_error_t
+gfs_pio_fillbuf_with_reconnect(GFS_File gf, int *nreconnectedp)
+{
+	gfarm_error_t e, e2;
+
+	while ((e = gfs_pio_fillbuf(gf, gf->bufsize)) != GFARM_ERR_NO_ERROR) {
+		/* XXX call reconnect, when failover for writing is supported */
+		if ((gf->mode & GFS_FILE_MODE_READ) == 0 ||
+		    (gf->mode & GFS_FILE_MODE_WRITE) != 0 ||
+		    !IS_CONNECTION_ERROR(e))
+			break;
+		if ((e2 = gfs_pio_reconnect(gf)) != GFARM_ERR_NO_ERROR)
+			return (e2);
+		/* `gf' is connected now, and is usable at the next call */
+		if ((*nreconnectedp)++ >= NUM_RECONNECT_RETRY)
+			break;
+	}
+	return (e);
+}
+
 static gfarm_error_t
 read_internal(GFS_File gf, void *buffer, int size, int *np)
 {
 	gfarm_error_t e;
 	char *p = buffer;
-	int n = 0;
+	int n = 0, nreconnected = 0;
 	int length;
 	gfarm_timerval_t t1, t2;
 
@@ -1509,20 +1540,9 @@ read_internal(GFS_File gf, void *buffer, int size, int *np)
 		}
 	} else
 		while (size > 0) {
-			if ((e = gfs_pio_fillbuf(gf, gf->bufsize))
-			    != GFARM_ERR_NO_ERROR) {
-				/* XXX call reconnect, when failover for writing
-				 *     is supported
-				 */
-				if ((gf->mode & GFS_FILE_MODE_READ) == 0 ||
-				    (gf->mode & GFS_FILE_MODE_WRITE) != 0 ||
-				    !IS_CONNECTION_ERROR(e))
-					break;
-				if ((e = gfs_pio_reconnect(gf))
-				    != GFARM_ERR_NO_ERROR)
-					break;
-				continue;
-			}
+			if ((e = gfs_pio_fillbuf_with_reconnect(gf,
+			    &nreconnected)) != GFARM_ERR_NO_ERROR)
+				break;
 			if (gf->error != GFARM_ERR_NO_ERROR) /* EOF or error */
 				break;
 			length = gf->length - gf->p;
@@ -1569,7 +1589,7 @@ gfs_pio_pread_page(GFS_File gf, gfarm_off_t off, int size, int force,
 {
 	gfarm_error_t e;
 	gfarm_timerval_t t1, t2;
-	int second = 0;
+	int second = 0, nreconnected = 0;
 
 	GFARM_KERNEL_UNUSE2(t1, t2);
 	GFARM_TIMEVAL_FIX_INITIALIZE_WARNING(t1);
@@ -1597,20 +1617,9 @@ gfs_pio_pread_page(GFS_File gf, gfarm_off_t off, int size, int force,
 			gfs_pio_purge(gf);
 			gf->offset = off;
 
-			if ((e = gfs_pio_fillbuf(gf, gf->bufsize))
-			    != GFARM_ERR_NO_ERROR) {
-				/* XXX call reconnect, when failover for writing
-				 *     is supported
-				 */
-				if ((gf->mode & GFS_FILE_MODE_READ) == 0 ||
-				    (gf->mode & GFS_FILE_MODE_WRITE) != 0 ||
-				    !IS_CONNECTION_ERROR(e))
-					break;
-				if ((e = gfs_pio_reconnect(gf))
-				    != GFARM_ERR_NO_ERROR)
-					break;
-				continue;
-			}
+			if ((e = gfs_pio_fillbuf_with_reconnect(gf,
+			    &nreconnected)) != GFARM_ERR_NO_ERROR)
+				break;
 			if (gf->error != GFARM_ERR_NO_ERROR) /* EOF or error */
 				break;
 		}
