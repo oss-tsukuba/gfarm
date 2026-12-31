@@ -1452,12 +1452,18 @@ gfs_pio_pwrite_unbuffer(GFS_File gf, const void *buffer, int size,
 	return (e);
 }
 
+/*
+ * how many times a read is retried after a reconnection to gfsd.
+ * the reconnection may choose the same host, which may fail again.
+ */
+#define NUM_RECONNECT_RETRY	2
+
 static gfarm_error_t
 read_internal(GFS_File gf, void *buffer, int size, int *np)
 {
-	gfarm_error_t e;
+	gfarm_error_t e, e2;
 	char *p = buffer;
-	int n = 0;
+	int n = 0, nreconnected = 0;
 	int length;
 	gfarm_timerval_t t1, t2;
 
@@ -1518,9 +1524,14 @@ read_internal(GFS_File gf, void *buffer, int size, int *np)
 				    (gf->mode & GFS_FILE_MODE_WRITE) != 0 ||
 				    !IS_CONNECTION_ERROR(e))
 					break;
+				e2 = e;
 				if ((e = gfs_pio_reconnect(gf))
 				    != GFARM_ERR_NO_ERROR)
 					break;
+				if (nreconnected++ >= NUM_RECONNECT_RETRY) {
+					e = e2; /* usable at the next call */
+					break;
+				}
 				continue;
 			}
 			if (gf->error != GFARM_ERR_NO_ERROR) /* EOF or error */
@@ -1567,9 +1578,9 @@ gfarm_error_t
 gfs_pio_pread_page(GFS_File gf, gfarm_off_t off, int size, int force,
 		gfs_pageio_t cb, void *arg)
 {
-	gfarm_error_t e;
+	gfarm_error_t e, e2;
 	gfarm_timerval_t t1, t2;
-	int second = 0;
+	int second = 0, nreconnected = 0;
 
 	GFARM_KERNEL_UNUSE2(t1, t2);
 	GFARM_TIMEVAL_FIX_INITIALIZE_WARNING(t1);
@@ -1606,9 +1617,14 @@ gfs_pio_pread_page(GFS_File gf, gfarm_off_t off, int size, int force,
 				    (gf->mode & GFS_FILE_MODE_WRITE) != 0 ||
 				    !IS_CONNECTION_ERROR(e))
 					break;
+				e2 = e;
 				if ((e = gfs_pio_reconnect(gf))
 				    != GFARM_ERR_NO_ERROR)
 					break;
+				if (nreconnected++ >= NUM_RECONNECT_RETRY) {
+					e = e2; /* usable at the next call */
+					break;
+				}
 				continue;
 			}
 			if (gf->error != GFARM_ERR_NO_ERROR) /* EOF or error */

@@ -1003,9 +1003,8 @@ gfarm_error_t
 gfs_pio_reconnect(GFS_File gf)
 {
 	gfarm_error_t e;
-	char *host;
 	struct gfs_file_section_context *vc = gf->view_context;
-	struct gfs_connection *nsc, *sc = vc->storage_context;
+	struct gfs_connection *sc = vc->storage_context;
 	struct gfm_connection *gfm_server;
 
 	if ((gf->mode & GFS_FILE_MODE_READ) == 0 ||
@@ -1030,13 +1029,6 @@ gfs_pio_reconnect(GFS_File gf)
 	if (e != GFARM_ERR_NO_ERROR)
 		return (e);
 
-	host = strdup(gfs_client_hostname(sc));
-	if (host == NULL) {
-		e = GFARM_ERR_NO_MEMORY;
-		gflog_debug(GFARM_MSG_1002662,
-		    "%s", gfarm_error_string(e));
-		return (e);
-	}
 	gfarm_schedule_host_cache_purge(sc);
 	/*
 	 * `gf' is in scheduling.  a failover meanwhile must not use `sc',
@@ -1068,20 +1060,14 @@ gfs_pio_reconnect(GFS_File gf)
 	}
 	gfm_client_connection_free(gfm_server);
 	if (e != GFARM_ERR_NO_ERROR)
-		goto end;
-	vc = gf->view_context;
-	nsc = vc->storage_context;
-	if (strcmp(host, gfs_client_hostname(nsc)) == 0) {
-		e = GFARM_ERR_INVALID_FILE_REPLICA;
-		gflog_debug(GFARM_MSG_1002663,
-		    "%s", gfarm_error_string(e));
-	}
+		return (e);
+	/*
+	 * the new connection may be to the same host, e.g. when its gfsd
+	 * was restarted.  the callers limit the number of the retries.
+	 */
 	gfs_client_connection_free(sc);
 	gf->error = GFARM_ERR_NO_ERROR;
-end:
-	free(host);
-
-	return (e);
+	return (GFARM_ERR_NO_ERROR);
 }
 
 #if 0 /* not yet in gfarm v2 */

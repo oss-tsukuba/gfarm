@@ -204,6 +204,10 @@ Bug fix
   twice and return success, when a file system node is disconnected
   during the transfer after a failover of gfmd.  They return the error
   now [#1473]
+* libgfarm - a read or gfs_pio_stat() of a file opened read-only
+  failed with "invalid file replica", when the connection to gfsd was
+  lost and the file was connected to gfsd of the same host again, e.g.
+  after a restart of gfsd, although the file was usable [#1439]
 * gfsd - when the name of a spool root begins with the name of another
   spool root which is specified before it, e.g. /var/gfarm-spool2
   after /var/gfarm-spool, an inconsistent file in the former was moved
