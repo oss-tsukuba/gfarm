@@ -636,6 +636,14 @@ file_failover(GFS_File gf)
 				e = (*gf->ops->view_reopen)(gf);
 				if (e == GFARM_ERR_NO_ERROR)
 					return (e);
+				/*
+				 * gfmd closed the descriptor, i.e.
+				 * the connection to gfmd was lost after
+				 * the reopen on gfmd.  try again, as
+				 * gfs_pio_should_failover_at_gfs_open().
+				 */
+				if (e == GFARM_ERR_BAD_FILE_DESCRIPTOR)
+					e = GFARM_ERR_GFMD_FAILED_OVER;
 			}
 			if (e != GFARM_ERR_GFMD_FAILED_OVER) {
 				gflog_warning(GFARM_MSG_UNFIXED,
