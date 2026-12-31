@@ -516,7 +516,7 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     GFS_File.error を消さない。したがって、開き直しに失敗した
     GFS_File は、バッファの状態によらず、閉じるまで読み書きで
     そのエラーを返す。GFS_File.error を消すのは gfs_pio_clearerr()、
-    読み込み専用の GFS_File を別の複製に切り替える
+    読み込み専用の GFS_File を gfsd につなぎ直す
     gfs_pio_reconnect()、および view の設定し直し
     (gfs_pio_internal_set_view_section()) である。
     諦めていない GFS_File (原因が接続エラーなど) は、GFS_File.error を
