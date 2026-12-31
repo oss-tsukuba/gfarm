@@ -137,6 +137,7 @@ gfs_failover_reopen_url(struct gfm_connection *gfm_server, const char *path,
 	    gfarm_filesystem_get_default() || gfarm_is_url(path))
 		url = strdup(path);
 	else {
+		/* "gfarm:" "//" host ":" port (10 digits at most) path */
 		size = strlen(GFARM_URL_PREFIX) + 2 +
 		    strlen(gfm_client_hostname(gfm_server)) + 1 + 10 +
 		    strlen(path) + 1;
@@ -811,14 +812,15 @@ compound_fd_op_post_failover(struct gfm_connection *gfm_server, void *closure)
 	struct gfs_failover_file_ops *ops = ci->ops;
 	const char *url0 = ops->get_url(file);
 	struct gfm_seekdir_closure seek = { 0, 0 };
+	struct gfm_connection *gfm_server0 = ops->get_connection(file);
 	struct gfarm_filesystem *fs =
-	    gfarm_filesystem_get_by_connection(ops->get_connection(file));
+	    gfarm_filesystem_get_by_connection(gfm_server0);
 	char *reopen_url;
 
 	if (url0 == NULL) /* XXX - try fhopen()? */
 		return (GFARM_ERR_STALE_FILE_HANDLE); /* XXX */
-	if ((e = gfs_failover_reopen_url(ops->get_connection(file), url0,
-	    &reopen_url)) != GFARM_ERR_NO_ERROR)
+	if ((e = gfs_failover_reopen_url(gfm_server0, url0, &reopen_url))
+	    != GFARM_ERR_NO_ERROR)
 		return (e);
 	/* reopen */
 	e = gfm_open_fd(reopen_url, GFARM_FILE_RDONLY,
@@ -855,7 +857,7 @@ compound_fd_op_post_failover(struct gfm_connection *gfm_server, void *closure)
 		return (e);
 	}
 	/* release the connection before failover, and set the new ones */
-	gfm_client_connection_free(ops->get_connection(file));
+	gfm_client_connection_free(gfm_server0);
 	ops->set_fileno(file, fd);
 	ops->set_connection(file, gfm_server);
 	return (GFARM_ERR_NO_ERROR);

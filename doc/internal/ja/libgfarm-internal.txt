@@ -472,6 +472,10 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
      (3) 新しい gfm_connection で GFM_PROTO_OPEN を呼び、新しい fd を
          設定する (gfs_pio_reopen_gfm())。パスが別のファイルを指すように
          なっていれば GFARM_ERR_STALE_FILE_HANDLE とする。
+         open のときに覚えたパスは gfarm://host:port を含まず、既定の
+         ファイルシステムを指すので、既定以外のファイルシステムの
+         ファイルは、接続のホストとポートを付けた URL で開く
+         (gfs_failover_reopen_url()。GFS_Dir なども同じ)。
          GFARM_ERR_NO_FILESYSTEM_NODE であれば、
          no_file_system_node_timeout の範囲で待って再試行する。
          フェイルオーバの直後は、gfsd が新しい gfmd に接続するまで、
