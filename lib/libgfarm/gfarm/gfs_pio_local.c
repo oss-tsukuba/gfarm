@@ -171,7 +171,9 @@ gfs_pio_local_storage_leave(GFS_File gf)
 	if (vc->pid != getpid())
 		return (e);
 #endif /* __KERNEL__ */
-	if ((gf->mode & GFS_FILE_MODE_MODIFIED) != 0)
+	if (gf->fd == -1) /* not reopened by a failover, nothing to close */
+		e2 = GFARM_ERR_BAD_FILE_DESCRIPTOR;
+	else if ((gf->mode & GFS_FILE_MODE_MODIFIED) != 0)
 		e2 = gfs_client_close_write(
 		    gfs_server, gf->fd, GFS_PROTO_CLOSE_FLAG_MODIFIED);
 	else
@@ -595,7 +597,8 @@ gfs_pio_local_storage_reopen(GFS_File gf)
 		return (e);
 	}
 	/*
-	 * gfs_pio_local_storage_leave() reported the modification.
+	 * gfs_pio_local_storage_leave() reported the modification,
+	 * unless this is a child process, which never reports it.
 	 * the next close must not report it again, unless the file is
 	 * written again, otherwise the generation is updated twice.
 	 * the flag is not needed for the checksum any more, since
