@@ -993,8 +993,15 @@ gfs_client_connection_and_process_acquire(
 
 		if (purged && --purged_nretries >= 0)
 			continue; /* make a new connection */
-		gflog_debug(GFARM_MSG_1003903,
-		    "gfarm_client_process_set: %s", gfarm_error_string(e));
+		if (purged)
+			gflog_warning(GFARM_MSG_UNFIXED,
+			    "%s: too many connections to gfsd were purged "
+			    "by other threads in a row: %s",
+			    canonical_hostname, gfarm_error_string(e));
+		else
+			gflog_debug(GFARM_MSG_1003903,
+			    "gfarm_client_process_set: %s",
+			    gfarm_error_string(e));
 		if ((e == GFARM_ERR_NO_SUCH_PROCESS ||
 		    e == GFARM_ERR_GFMD_FAILED_OVER) &&
 		    --failover_nretries >= 0) {
