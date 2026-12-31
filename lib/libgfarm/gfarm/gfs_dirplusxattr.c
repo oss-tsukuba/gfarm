@@ -149,16 +149,16 @@ gfs_dirplusxattr_clear(GFS_DirPlusXAttr dir)
 }
 
 /*
- * the entries which a request received become valid when the request
- * succeeded.  until then dir->n is 0, see dirplusxattr_pos().
+ * discard the entries which a request received, when the request did
+ * not succeed.  they are not counted in dir->n until it succeeds, see
+ * dirplusxattr_pos().
  */
 static void
-gfs_dirplusxattr_received(GFS_DirPlusXAttr dir, int valid)
+gfs_dirplusxattr_discard_received(GFS_DirPlusXAttr dir)
 {
 	dir->n = dir->nrecv;
 	dir->nrecv = 0;
-	if (!valid)
-		gfs_dirplusxattr_clear(dir);
+	gfs_dirplusxattr_clear(dir);
 }
 
 gfarm_error_t
@@ -224,7 +224,7 @@ gfm_getdirentsplusxattr_result(struct gfm_connection *gfm_server, void *closure)
 	GFS_DirPlusXAttr dir = closure;
 	gfarm_error_t e;
 
-	gfs_dirplusxattr_received(dir, 0); /* of a try before a failover */
+	gfs_dirplusxattr_discard_received(dir); /* of a try before a failover */
 	e = gfm_client_getdirentsplusxattr_result(gfm_server,
 	    &dir->nrecv, dir->buffer, dir->stbuf, dir->nattrbuf,
 	    dir->attrnamebuf, dir->attrvaluebuf, dir->attrsizebuf);
@@ -257,13 +257,15 @@ gfs_readdirplusxattr(GFS_DirPlusXAttr dir,
 		    gfm_getdirentsplusxattr_result,
 		    NULL,
 		    dir);
-		gfs_dirplusxattr_received(dir, e == GFARM_ERR_NO_ERROR);
 		if (e != GFARM_ERR_NO_ERROR) {
+			gfs_dirplusxattr_discard_received(dir);
 			gflog_debug(GFARM_MSG_1003939,
 			    "gfm_client_compound_readonly_fd_op: %s",
 			    gfarm_error_string(e));
 			return (e);
 		}
+		dir->n = dir->nrecv;
+		dir->nrecv = 0;
 
 		if (dir->n == 0) {
 			*entry = NULL;
