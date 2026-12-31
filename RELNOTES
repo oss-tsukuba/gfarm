@@ -150,6 +150,11 @@ Bug fix
   after a failover of gfmd, when the previous master gfmd does not
   respond at all, e.g. its host hangs.  This is fixed if
   metadb_server_list is specified in gfarm2.conf of gfsd [#1477]
+* libgfarm - a file which was being reopened after a failover of gfmd
+  was given up, i.e. its reads failed with "bad file descriptor" and
+  its close failed with "stale file handle", when the connection to
+  gfmd was lost again between the reopen on gfmd and that on a file
+  system node.  This is one of the cases of the issue [#1444]
 * gfmd - the replicas on a host which was down when gfmd was restarted
   or became the master were not complemented when
   replica_check_host_down_thresh passed, but at the next replica_check,

@@ -475,6 +475,9 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
      gfsd が新しい gfmd に接続し直して
      プロセスを拒否した場合 (GFS_File は現在の gfm_connection を持つ) は、
      やり直す前にもう一度 gfmd への再接続を行ない、新しいプロセスを得る。
+     (4) で gfsd が GFARM_ERR_BAD_FILE_DESCRIPTOR を返した場合も、
+     GFARM_ERR_GFMD_FAILED_OVER と同じに扱う。(3) の後で gfmd との接続が
+     切れ、gfmd が fd を閉じたことを意味するからである。
 
   [補足]
 
