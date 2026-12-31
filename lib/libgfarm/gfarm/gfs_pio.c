@@ -1608,7 +1608,8 @@ gfs_pio_pread_page(GFS_File gf, gfarm_off_t off, int size, int force,
 			gfs_pio_purge(gf);
 			gf->offset = off;
 
-			if ((e = gfs_pio_fillbuf(gf, gf->bufsize))
+			/* read again after a reconnection to gfsd */
+			while ((e = gfs_pio_fillbuf(gf, gf->bufsize))
 			    != GFARM_ERR_NO_ERROR) {
 				/* XXX call reconnect, when failover for writing
 				 *     is supported
@@ -1625,8 +1626,9 @@ gfs_pio_pread_page(GFS_File gf, gfarm_off_t off, int size, int force,
 					e = e2; /* usable at the next call */
 					break;
 				}
-				continue;
 			}
+			if (e != GFARM_ERR_NO_ERROR)
+				break;
 			if (gf->error != GFARM_ERR_NO_ERROR) /* EOF or error */
 				break;
 		}
