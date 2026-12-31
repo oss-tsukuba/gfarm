@@ -28,6 +28,7 @@
 #include "gfs_pio_impl.h"
 #include "filesystem.h"
 #include "gfs_failover.h"
+#include "gfs_dir.h"
 #include "gfs_misc.h"
 
 static struct gfs_connection *
@@ -116,6 +117,40 @@ gfs_pio_should_failover_at_gfs_open(GFS_File gf, gfarm_error_t e)
 #else /* __KERNEL__ */
 	return (0);
 #endif /* __KERNEL__ */
+}
+
+/*
+ * the URL to open a file or a directory again, which was opened by
+ * `path' through `gfm_server'.  the path which is kept at an open does
+ * not have gfarm://host:port, and leads to the default filesystem.
+ * the host and the port of the connection lead to its filesystem, and
+ * to its cached connection.
+ */
+gfarm_error_t
+gfs_failover_reopen_url(struct gfm_connection *gfm_server, const char *path,
+	char **urlp)
+{
+	char *url;
+	size_t size;
+
+	if (gfarm_filesystem_get_by_connection(gfm_server) ==
+	    gfarm_filesystem_get_default() || gfarm_is_url(path))
+		url = strdup(path);
+	else {
+		/* "gfarm:" "//" host ":" port (10 digits at most) path */
+		size = strlen(GFARM_URL_PREFIX) + 2 +
+		    strlen(gfm_client_hostname(gfm_server)) + 1 + 10 +
+		    strlen(path) + 1;
+		GFARM_MALLOC_ARRAY(url, size);
+		if (url != NULL)
+			snprintf(url, size, "%s//%s:%d%s", GFARM_URL_PREFIX,
+			    gfm_client_hostname(gfm_server),
+			    gfm_client_port(gfm_server), path);
+	}
+	if (url == NULL)
+		return (GFARM_ERR_NO_MEMORY);
+	*urlp = url;
+	return (GFARM_ERR_NO_ERROR);
 }
 
 /*
@@ -776,13 +811,22 @@ compound_fd_op_post_failover(struct gfm_connection *gfm_server, void *closure)
 	void *file = ci->file;
 	struct gfs_failover_file_ops *ops = ci->ops;
 	const char *url0 = ops->get_url(file);
+	struct gfm_seekdir_closure seek = { 0, 0 };
+	struct gfm_connection *gfm_server0 = ops->get_connection(file);
+	struct gfarm_filesystem *fs =
+	    gfarm_filesystem_get_by_connection(gfm_server0);
+	char *reopen_url;
 
 	if (url0 == NULL) /* XXX - try fhopen()? */
 		return (GFARM_ERR_STALE_FILE_HANDLE); /* XXX */
+	if ((e = gfs_failover_reopen_url(gfm_server0, url0, &reopen_url))
+	    != GFARM_ERR_NO_ERROR)
+		return (e);
 	/* reopen */
-	if ((e = gfm_open_fd(url0, GFARM_FILE_RDONLY,
-	    &gfm_server, &fd, &type, &url, &ino, &gen, NULL))
-	    != GFARM_ERR_NO_ERROR) {
+	e = gfm_open_fd(reopen_url, GFARM_FILE_RDONLY,
+	    &gfm_server, &fd, &type, &url, &ino, &gen, NULL);
+	free(reopen_url);
+	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1003972,
 		    "gfm_open_fd(%s) failed: %s",
 		    url0, gfarm_error_string(e));
@@ -795,23 +839,28 @@ compound_fd_op_post_failover(struct gfm_connection *gfm_server, void *closure)
 	}
 	free(url);
 
-	if (type != ops->type || ino != ops->get_ino(file))
+	if (gfarm_filesystem_get_by_connection(gfm_server) != fs ||
+	    type != ops->type || ino != ops->get_ino(file))
 		e = GFARM_ERR_STALE_FILE_HANDLE;
-	else {
-		struct gfm_connection *gfm_server0 =
-		    ops->get_connection(file);
-
-		/* set new fd and connection */
-		ops->set_fileno(file, fd);
-		ops->set_connection(file, gfm_server);
-		/* release the connection before failover */
-		gfm_client_connection_free(gfm_server0);
+	else if (ops->get_pos != NULL &&
+	    (seek.offset = ops->get_pos(file)) != 0) {
+		/* the new descriptor is at the beginning */
+		e = gfm_client_compound_fd_op(gfm_server, fd,
+		    gfm_seekdir_request, gfm_seekdir_result, NULL, &seek);
 	}
-
-	if (e != GFARM_ERR_NO_ERROR)
+	if (e != GFARM_ERR_NO_ERROR) {
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s: the reopened descriptor is not used: %s",
+		    url0, gfarm_error_string(e));
+		(void)gfm_close_fd(gfm_server, fd, NULL, NULL);
 		gfm_client_connection_free(gfm_server);
-
-	return (e);
+		return (e);
+	}
+	/* release the connection before failover, and set the new ones */
+	gfm_client_connection_free(gfm_server0);
+	ops->set_fileno(file, fd);
+	ops->set_connection(file, gfm_server);
+	return (GFARM_ERR_NO_ERROR);
 }
 
 static int

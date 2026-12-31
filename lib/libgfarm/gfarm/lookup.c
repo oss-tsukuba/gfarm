@@ -667,8 +667,8 @@ gfm_inode_or_name_op0(const char *url, int flags,
 	int do_verify, is_last, is_retry;
 	int is_success = 0;
 	int is_open_last = (flags & GFARM_FILE_OPEN_LAST_COMPONENT) != 0;
-	gfarm_ino_t ino;
-	gfarm_uint64_t igen;
+	gfarm_ino_t ino = 0; /* not told about the root directory */
+	gfarm_uint64_t igen = 0;
 
 	nextpath = trim_trailing_file_separator(url);
 	if (nextpath == NULL) {

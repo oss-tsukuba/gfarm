@@ -22,6 +22,8 @@ struct gfs_failover_file_ops {
 	void (*set_fileno)(struct gfs_failover_file *, gfarm_int32_t);
 	const char *(*get_url)(struct gfs_failover_file *);
 	gfarm_ino_t (*get_ino)(struct gfs_failover_file *);
+	/* optional: the position in gfmd, which a reopen has to restore */
+	gfarm_off_t (*get_pos)(struct gfs_failover_file *);
 };
 
 /* gfs_pio.c */
@@ -34,6 +36,8 @@ int gfm_client_connection_should_failover(struct gfm_connection *,
 int gfs_pio_should_failover(GFS_File gf, gfarm_error_t);
 int gfs_pio_should_failover_at_gfs_open(GFS_File gf, gfarm_error_t);
 gfarm_error_t gfs_pio_not_reopened_error(GFS_File);
+gfarm_error_t gfs_failover_reopen_url(struct gfm_connection *, const char *,
+	char **);
 int gfs_pio_file_is_stale(GFS_File);
 int gfs_pio_failover_in_progress(void);
 int gfs_pio_failover_by_self(void);

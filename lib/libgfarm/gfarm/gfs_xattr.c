@@ -675,6 +675,7 @@ gfs_xmlattr_ctx_free(struct gfs_xmlattr_ctx *ctxp, int freepath)
 	if (ctxp != NULL) {
 		gfs_xmlattr_ctx_free_entries(ctxp, freepath);
 		free(ctxp->path);
+		free(ctxp->url);
 		free(ctxp->expr);
 		free(ctxp->cookie_path);
 		free(ctxp->cookie_attrname);
@@ -711,7 +712,7 @@ gfs_findxmlattr(const char *path, const char *expr,
 		    "gfm_open_fd(%s) failed: %s",
 		    path, gfarm_error_string(e));
 	} else {
-		free(url);
+		ctxp->url = url;
 		ctxp->path = strdup(path);
 		ctxp->expr = strdup(expr);
 		ctxp->depth = depth;
@@ -780,7 +781,7 @@ xmlattr_ctx_set_fileno(struct gfs_failover_file *super, gfarm_int32_t fd)
 static const char*
 xmlattr_ctx_url(struct gfs_failover_file *super)
 {
-	return (((struct gfs_xmlattr_ctx *)super)->path);
+	return (((struct gfs_xmlattr_ctx *)super)->url);
 }
 
 static gfarm_ino_t

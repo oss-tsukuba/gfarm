@@ -204,6 +204,16 @@ Bug fix
   twice and return success, when a file system node is disconnected
   during the transfer after a failover of gfmd.  They return the error
   now [#1473]
+* libgfarm - a directory which was opened before a failover of gfmd
+  was read from the beginning again after the failover, i.e.
+  gfs_readdir(), gfs_readdirplus() and gfs_readdirplusxattr() returned
+  entries which they had already returned, and gfs_telldir() returned
+  a wrong position [#1445]
+* libgfarm - a file or a directory of a file system other than
+  the default one, which was opened by gfarm://host:port/path, failed
+  with "no such file or directory" or "stale file handle" after
+  a failover or a restart of gfmd of that file system.  An opened root
+  directory failed with "stale file handle" as well [#1443]
 * gfsd - when the name of a spool root begins with the name of another
   spool root which is specified before it, e.g. /var/gfarm-spool2
   after /var/gfarm-spool, an inconsistent file in the former was moved

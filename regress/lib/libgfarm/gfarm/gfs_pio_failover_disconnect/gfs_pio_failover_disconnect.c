@@ -246,8 +246,8 @@ opener_run(void *arg)
 
 /*
  * read the opened directory again and again.
- * the number of the entries is not checked, since a GFS_Dir reopened
- * by a failover reads the entries from the beginning again (#1445).
+ * a GFS_Dir reopened by a failover has to continue from its position,
+ * i.e. the number of the entries does not change (#1445).
  */
 static void *
 dir_run(void *arg)
@@ -256,7 +256,7 @@ dir_run(void *arg)
 	gfarm_error_t e;
 	GFS_Dir dir;
 	struct gfs_dirent *ent;
-	int i;
+	int i, n, n0 = 0;
 
 	if ((e = gfs_opendir(w->path, &dir)) != GFARM_ERR_NO_ERROR) {
 		error(w, "opendir", 0, e);
@@ -267,11 +267,15 @@ dir_run(void *arg)
 			error(w, "seekdir", i, e);
 			break;
 		}
-		while ((e = gfs_readdir(dir, &ent)) == GFARM_ERR_NO_ERROR &&
-		    ent != NULL)
+		for (n = 0; (e = gfs_readdir(dir, &ent)) == GFARM_ERR_NO_ERROR
+		    && ent != NULL; n++)
 			;
 		if (e != GFARM_ERR_NO_ERROR)
 			error(w, "readdir", i, e);
+		else if (i == 0)
+			n0 = n;
+		else if (n != n0)
+			wrong(w, "readdir number of entries mismatch", i);
 	}
 	if ((e = gfs_closedir(dir)) != GFARM_ERR_NO_ERROR)
 		error(w, "closedir", 0, e);
