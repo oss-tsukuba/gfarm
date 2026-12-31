@@ -354,12 +354,19 @@ gfs_pio_reopen_fd(GFS_File gf,
 	struct gfm_connection **gfm_serverp, int *fdp, int *typep,
 	char **real_urlp, gfarm_ino_t *inump, gfarm_uint64_t *igenp)
 {
+	gfarm_error_t e;
+	char *url;
+
 	if (gf->url != NULL) {
-		return (gfm_open_fd(gf->url,
-		    gf->open_flags & ~GFARM_FILE_TRUNC,
-		    gfm_serverp, fdp, typep, real_urlp, inump, igenp, NULL));
+		if ((e = gfs_failover_reopen_url(gf->gfm_server, gf->url,
+		    &url)) != GFARM_ERR_NO_ERROR)
+			return (e);
+		e = gfm_open_fd(url, gf->open_flags & ~GFARM_FILE_TRUNC,
+		    gfm_serverp, fdp, typep, real_urlp, inump, igenp, NULL);
+		free(url);
+		return (e);
 	} else {
-		gfarm_error_t e = gfm_fhopen_fd(gf->ino, gf->gen,
+		e = gfm_fhopen_fd(gf->ino, gf->gen,
 		    gf->open_flags & ~GFARM_FILE_TRUNC,
 		    gfm_serverp, fdp, typep, NULL);
 

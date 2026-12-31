@@ -120,6 +120,39 @@ gfs_pio_should_failover_at_gfs_open(GFS_File gf, gfarm_error_t e)
 }
 
 /*
+ * the URL to open a file or a directory again, which was opened by
+ * `path' through `gfm_server'.  the path which is kept at an open does
+ * not have gfarm://host:port, and leads to the default filesystem.
+ * the host and the port of the connection lead to its filesystem, and
+ * to its cached connection.
+ */
+gfarm_error_t
+gfs_failover_reopen_url(struct gfm_connection *gfm_server, const char *path,
+	char **urlp)
+{
+	char *url;
+	size_t size;
+
+	if (gfarm_filesystem_get_by_connection(gfm_server) ==
+	    gfarm_filesystem_get_default() || gfarm_is_url(path))
+		url = strdup(path);
+	else {
+		size = strlen(GFARM_URL_PREFIX) + 2 +
+		    strlen(gfm_client_hostname(gfm_server)) + 1 + 10 +
+		    strlen(path) + 1;
+		GFARM_MALLOC_ARRAY(url, size);
+		if (url != NULL)
+			snprintf(url, size, "%s//%s:%d%s", GFARM_URL_PREFIX,
+			    gfm_client_hostname(gfm_server),
+			    gfm_client_port(gfm_server), path);
+	}
+	if (url == NULL)
+		return (GFARM_ERR_NO_MEMORY);
+	*urlp = url;
+	return (GFARM_ERR_NO_ERROR);
+}
+
+/*
  * the error to be reported for a file which has not been reopened by
  * a failover.  gf->error is set to the reason by file_failover(), if
  * it failed.
@@ -778,13 +811,20 @@ compound_fd_op_post_failover(struct gfm_connection *gfm_server, void *closure)
 	struct gfs_failover_file_ops *ops = ci->ops;
 	const char *url0 = ops->get_url(file);
 	struct gfm_seekdir_closure seek = { 0, 0 };
+	struct gfarm_filesystem *fs =
+	    gfarm_filesystem_get_by_connection(ops->get_connection(file));
+	char *reopen_url;
 
 	if (url0 == NULL) /* XXX - try fhopen()? */
 		return (GFARM_ERR_STALE_FILE_HANDLE); /* XXX */
+	if ((e = gfs_failover_reopen_url(ops->get_connection(file), url0,
+	    &reopen_url)) != GFARM_ERR_NO_ERROR)
+		return (e);
 	/* reopen */
-	if ((e = gfm_open_fd(url0, GFARM_FILE_RDONLY,
-	    &gfm_server, &fd, &type, &url, &ino, &gen, NULL))
-	    != GFARM_ERR_NO_ERROR) {
+	e = gfm_open_fd(reopen_url, GFARM_FILE_RDONLY,
+	    &gfm_server, &fd, &type, &url, &ino, &gen, NULL);
+	free(reopen_url);
+	if (e != GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1003972,
 		    "gfm_open_fd(%s) failed: %s",
 		    url0, gfarm_error_string(e));
@@ -797,7 +837,8 @@ compound_fd_op_post_failover(struct gfm_connection *gfm_server, void *closure)
 	}
 	free(url);
 
-	if (type != ops->type || ino != ops->get_ino(file))
+	if (gfarm_filesystem_get_by_connection(gfm_server) != fs ||
+	    type != ops->type || ino != ops->get_ino(file))
 		e = GFARM_ERR_STALE_FILE_HANDLE;
 	else if (ops->get_pos != NULL &&
 	    (seek.offset = ops->get_pos(file)) != 0 &&
