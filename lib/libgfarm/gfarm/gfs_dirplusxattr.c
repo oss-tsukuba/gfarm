@@ -76,6 +76,15 @@ dirplusxattr_ino(struct gfs_failover_file *super)
 	return (((struct gfs_dirplusxattr *)super)->ino);
 }
 
+/* the position in gfmd: next to the entries which were received */
+static gfarm_off_t
+dirplusxattr_pos(struct gfs_failover_file *super)
+{
+	struct gfs_dirplusxattr *dir = (struct gfs_dirplusxattr *)super;
+
+	return (dir->seek_pos + dir->n);
+}
+
 static struct gfs_failover_file_ops failover_file_ops = {
 	GFS_DT_DIR,
 	dirplusxattr_metadb,
@@ -84,6 +93,7 @@ static struct gfs_failover_file_ops failover_file_ops = {
 	dirplusxattr_set_fileno,
 	dirplusxattr_url,
 	dirplusxattr_ino,
+	dirplusxattr_pos,
 };
 
 static gfarm_error_t
@@ -218,10 +228,10 @@ gfs_readdirplusxattr(GFS_DirPlusXAttr dir,
 	char ***attrnamesp, void ***attrvaluesp, size_t **attrsizesp)
 {
 	gfarm_error_t e;
-	int n;
 
 	if (dir->index >= dir->n) {
-		n = dir->n;
+		/* dirplusxattr_pos() refers to this at a failover */
+		dir->seek_pos += dir->n;
 		gfs_dirplusxattr_clear(dir);
 		e = gfm_client_compound_fd_op_readonly(
 		    (struct gfs_failover_file *)dir,
@@ -237,7 +247,6 @@ gfs_readdirplusxattr(GFS_DirPlusXAttr dir,
 			return (e);
 		}
 
-		dir->seek_pos += n;
 		if (dir->n == 0) {
 			*entry = NULL;
 			*status = NULL;

@@ -28,6 +28,7 @@
 #include "gfs_pio_impl.h"
 #include "filesystem.h"
 #include "gfs_failover.h"
+#include "gfs_dir.h"
 #include "gfs_misc.h"
 
 static struct gfs_connection *
@@ -776,6 +777,7 @@ compound_fd_op_post_failover(struct gfm_connection *gfm_server, void *closure)
 	void *file = ci->file;
 	struct gfs_failover_file_ops *ops = ci->ops;
 	const char *url0 = ops->get_url(file);
+	struct gfm_seekdir_closure seek = { 0, 0 };
 
 	if (url0 == NULL) /* XXX - try fhopen()? */
 		return (GFARM_ERR_STALE_FILE_HANDLE); /* XXX */
@@ -797,7 +799,16 @@ compound_fd_op_post_failover(struct gfm_connection *gfm_server, void *closure)
 
 	if (type != ops->type || ino != ops->get_ino(file))
 		e = GFARM_ERR_STALE_FILE_HANDLE;
-	else {
+	else if (ops->get_pos != NULL &&
+	    (seek.offset = ops->get_pos(file)) != 0 &&
+	    (e = gfm_client_compound_fd_op(gfm_server, fd,
+	    gfm_seekdir_request, gfm_seekdir_result, NULL, &seek))
+	    != GFARM_ERR_NO_ERROR) {
+		/* the new descriptor is at the beginning, do not use it */
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s: seek to %lld after the reopen: %s", url0,
+		    (long long)ops->get_pos(file), gfarm_error_string(e));
+	} else {
 		struct gfm_connection *gfm_server0 =
 		    ops->get_connection(file);
 
@@ -808,8 +819,10 @@ compound_fd_op_post_failover(struct gfm_connection *gfm_server, void *closure)
 		gfm_client_connection_free(gfm_server0);
 	}
 
-	if (e != GFARM_ERR_NO_ERROR)
+	if (e != GFARM_ERR_NO_ERROR) {
+		(void)gfm_close_fd(gfm_server, fd, NULL, NULL);
 		gfm_client_connection_free(gfm_server);
+	}
 
 	return (e);
 }

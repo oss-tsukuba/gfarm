@@ -257,6 +257,15 @@ dir_ino(struct gfs_failover_file *super)
 	return (((struct gfs_dir_internal *)super)->ino);
 }
 
+/* the position in gfmd: next to the entries which were received */
+static gfarm_off_t
+dir_pos(struct gfs_failover_file *super)
+{
+	struct gfs_dir_internal *dir = (struct gfs_dir_internal *)super;
+
+	return (dir->seek_pos + dir->n);
+}
+
 static struct gfs_failover_file_ops failover_file_ops = {
 	GFS_DT_DIR,
 	dir_metadb,
@@ -265,6 +274,7 @@ static struct gfs_failover_file_ops failover_file_ops = {
 	dir_set_fileno,
 	dir_url,
 	dir_ino,
+	dir_pos,
 };
 
 static gfarm_error_t
