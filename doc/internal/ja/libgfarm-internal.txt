@@ -511,9 +511,16 @@ gfm_connection フェイルオーバの実装方法および内部仕様につ�
     エラーや GFARM_ERR_GFMD_FAILED_OVER 以外であれば、その GFS_File は
     諦めたものとして開き直しも試みない
     (gfs_file_is_given_up()、gfs_pio_not_reopened_error())。
-    gfs_pio_seek() や gfs_pio_truncate() は GFS_File.error を消すので、
-    その後で使われると、もう一度開き直しを試みる。開き直しは inode を
-    確かめるので、別のファイルを誤って使うことはない。
+    gfs_pio_seek() や gfs_pio_truncate() も最初に GFS_File.error を
+    調べて返すので (gfs_pio_check_view_default())、EOF の印を除き、
+    GFS_File.error を消さない。したがって、開き直しに失敗した
+    GFS_File は、バッファの状態によらず、閉じるまでそのエラーを返す。
+    GFS_File.error を消すのは gfs_pio_clearerr() と、読み込み専用の
+    GFS_File を別の複製に切り替える gfs_pio_reconnect() である。
+    諦めていない GFS_File (原因が接続エラーなど) は、GFS_File.error を
+    調べない gfs_fstat() などの gfmd への操作で開き直されることが
+    あるが、その場合も GFS_File.error は残る (#1444)。開き直しは
+    inode を確かめるので、別のファイルを誤って使うことはない。
 
   - 書き込み用に開いた GFS_File で (1) が失敗すると
     (GFARM_ERR_GFMD_FAILED_OVER を除く)、書き込んだ内容が失われた
