@@ -146,17 +146,21 @@ gfs_pio_set_view_local(GFS_File gf, int flags)
 
 /***********************************************************************/
 
+/*
+ * close the local fd, and the file in gfsd.  the connection to gfsd is
+ * left to the caller, which may open the file again with another one
+ * by gfs_pio_local_storage_reopen().
+ */
 static gfarm_error_t
-gfs_pio_local_storage_close(GFS_File gf)
+gfs_pio_local_storage_leave(GFS_File gf)
 {
-	gfarm_error_t e, e2;
+	gfarm_error_t e = GFARM_ERR_NO_ERROR, e2;
 	struct gfs_file_section_context *vc = gf->view_context;
 	struct gfs_connection *gfs_server = vc->storage_context;
 
-	if (close(vc->fd) == -1)
+	if (vc->fd != -1 && close(vc->fd) == -1)
 		e = gfarm_errno_to_error(errno);
-	else
-		e = GFARM_ERR_NO_ERROR;
+	vc->fd = -1;
 #ifndef __KERNEL__
 	/*
 	 * Do not close remote file from a child process because its
@@ -164,7 +168,28 @@ gfs_pio_local_storage_close(GFS_File gf)
 	 * XXX - This behavior is not the same as expected, but better
 	 * than closing the remote file.
 	 */
-	if (vc->pid != getpid()) {
+	if (vc->pid != getpid())
+		return (e);
+#endif /* __KERNEL__ */
+	if (gf->fd == -1) /* not reopened by a failover, nothing to close */
+		e2 = GFARM_ERR_BAD_FILE_DESCRIPTOR;
+	else if ((gf->mode & GFS_FILE_MODE_MODIFIED) != 0)
+		e2 = gfs_client_close_write(
+		    gfs_server, gf->fd, GFS_PROTO_CLOSE_FLAG_MODIFIED);
+	else
+		e2 = gfs_client_close(gfs_server, gf->fd);
+	return (e != GFARM_ERR_NO_ERROR ? e : e2);
+}
+
+static gfarm_error_t
+gfs_pio_local_storage_close(GFS_File gf)
+{
+	gfarm_error_t e = gfs_pio_local_storage_leave(gf);
+	struct gfs_file_section_context *vc = gf->view_context;
+	struct gfs_connection *gfs_server = vc->storage_context;
+
+#ifndef __KERNEL__
+	if (vc->pid != getpid()) { /* the connection is of the parent */
 		if (e != GFARM_ERR_NO_ERROR) {
 			gflog_debug(GFARM_MSG_1001362,
 				"close operation on view context "
@@ -174,27 +199,17 @@ gfs_pio_local_storage_close(GFS_File gf)
 		return (e);
 	}
 #endif /* __KERNEL__ */
-	if ((gf->mode & GFS_FILE_MODE_MODIFIED) != 0)
-		e2 = gfs_client_close_write(
-		    gfs_server, gf->fd, GFS_PROTO_CLOSE_FLAG_MODIFIED);
-	else
-		e2 = gfs_client_close(gfs_server, gf->fd);
 	gfarm_schedule_host_unused(
 	    gfs_client_hostname(gfs_server),
 	    gfs_client_port(gfs_server),
 	    gfs_client_username(gfs_server),
 	    gf->scheduled_age);
-
 	gfs_client_connection_free(gfs_server);
-
-	if (e != GFARM_ERR_NO_ERROR || e2 != GFARM_ERR_NO_ERROR) {
+	if (e != GFARM_ERR_NO_ERROR)
 		gflog_debug(GFARM_MSG_1001363,
 			"Close operation on local storage failed: %s",
-			gfarm_error_string(
-				e != GFARM_ERR_NO_ERROR ? e : e2));
-	}
-
-	return (e != GFARM_ERR_NO_ERROR ? e : e2);
+			gfarm_error_string(e));
+	return (e);
 }
 
 /*
@@ -576,42 +591,22 @@ gfs_pio_local_storage_reopen(GFS_File gf)
 	}
 	vc->fd = -1;
 	if ((e = gfs_client_open_local(gfs_server, gf->fd, &vc->fd)) !=
-	    GFARM_ERR_NO_ERROR)
+	    GFARM_ERR_NO_ERROR) {
 		gflog_debug(GFARM_MSG_1003378,
 		    "gfs_client_open_local: %s", gfarm_error_string(e));
-	return (e);
-}
-
-/*
- * close the file in gfsd, and the local fd, to open it again with
- * another connection to gfsd by gfs_pio_local_storage_reopen().
- * the connection to gfsd is left to the caller.
- */
-static gfarm_error_t
-gfs_pio_local_storage_leave(GFS_File gf)
-{
-	struct gfs_file_section_context *vc = gf->view_context;
-	struct gfs_connection *gfs_server = vc->storage_context;
-
-	if (vc->fd != -1)
-		(void)close(vc->fd);
-	vc->fd = -1;
-	if (vc->pid != getpid())
-		return (GFARM_ERR_NO_ERROR);
-	if ((gf->mode & GFS_FILE_MODE_MODIFIED) != 0) {
-		/*
-		 * this close reports the modification.  the next close
-		 * must not report it again, unless the file is written
-		 * again, otherwise the generation is updated twice.
-		 * the flag is not needed for the checksum any more,
-		 * since the checksum of a file opened for writing is
-		 * not reported after a reopen, see gfs_pio_reopen_gfm().
-		 */
-		gf->mode &= ~GFS_FILE_MODE_MODIFIED;
-		return (gfs_client_close_write(gfs_server, gf->fd,
-		    GFS_PROTO_CLOSE_FLAG_MODIFIED));
+		return (e);
 	}
-	return (gfs_client_close(gfs_server, gf->fd));
+	/*
+	 * gfs_pio_local_storage_leave() reported the modification,
+	 * unless this is a child process, which never reports it.
+	 * the next close must not report it again, unless the file is
+	 * written again, otherwise the generation is updated twice.
+	 * the flag is not needed for the checksum any more, since
+	 * the checksum of a file opened for writing is not reported
+	 * after a reopen, see gfs_pio_reopen_gfm().
+	 */
+	gf->mode &= ~GFS_FILE_MODE_MODIFIED;
+	return (e);
 }
 
 static int

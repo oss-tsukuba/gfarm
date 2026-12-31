@@ -48,6 +48,10 @@ static struct {
 	int active;
 	pthread_t thread;
 	unsigned int nended;
+	/* the last failover which was tried, see failover_begin() */
+	struct gfarm_filesystem *last_fs;
+	gfarm_error_t last_error;
+	unsigned int last_nended;
 } failover_state;
 static const char failover_what[] = "gfmd failover";
 
@@ -329,11 +333,22 @@ gfs_pio_failover_in_progress(void)
 	return (b);
 }
 
-/* returns the number of the failovers which had ended at the call */
-static unsigned int
-failover_begin(void)
+/*
+ * wait for the failover by another thread, and begin one.
+ *
+ * if a failover of `fs' failed while this thread waited for it, return
+ * its error, instead of trying again at once.  otherwise the threads
+ * which wait for a failover would try one after another, and the last
+ * one would report the error after all of them gave up.  a thread which
+ * detects the error after the failover failed tries again.
+ *
+ * failover_end() must be called also in the case of the error.
+ */
+static gfarm_error_t
+failover_begin(struct gfarm_filesystem *fs)
 {
 	static const char diag[] = "failover_begin";
+	gfarm_error_t e = GFARM_ERR_NO_ERROR;
 	unsigned int nended_at_arrival;
 
 	gfarm_mutex_lock(&failover_state_mutex, diag, failover_what);
@@ -344,60 +359,37 @@ failover_begin(void)
 	gfarm_mutex_lock(&failover_state_mutex, diag, failover_what);
 	failover_state.active = 1;
 	failover_state.thread = pthread_self();
+	/* it has ended after the arrival, even if the count wraps around */
+	if (failover_state.last_fs == fs &&
+	    (int)(failover_state.last_nended - nended_at_arrival) > 0)
+		e = failover_state.last_error;
 	gfarm_mutex_unlock(&failover_state_mutex, diag, failover_what);
-	return (nended_at_arrival);
+	if (e != GFARM_ERR_NO_ERROR)
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "the failover which this thread waited for failed: %s",
+		    gfarm_error_string(e));
+	return (e);
 }
 
-static unsigned int
-failover_nended(void)
-{
-	static const char diag[] = "failover_nended";
-	unsigned int nended;
-
-	gfarm_mutex_lock(&failover_state_mutex, diag, failover_what);
-	nended = failover_state.nended;
-	gfarm_mutex_unlock(&failover_state_mutex, diag, failover_what);
-	return (nended);
-}
-
+/* `e' is the result of the failover of `fs', if it was `tried' */
 static void
-failover_end(void)
+failover_end(struct gfarm_filesystem *fs, gfarm_error_t e, int tried)
 {
 	static const char diag[] = "failover_end";
 
 	gfarm_mutex_lock(&failover_state_mutex, diag, failover_what);
 	failover_state.active = 0;
 	failover_state.nended++;
+	if (tried) {
+		failover_state.last_fs = fs;
+		failover_state.last_error = e;
+		failover_state.last_nended = failover_state.nended;
+	}
 	gfarm_mutex_unlock(&failover_state_mutex, diag, failover_what);
 	gfarm_mutex_unlock(&failover_mutex, diag, failover_what);
 }
 
 #define NUM_FAILOVER_RETRY 3
-
-/*
- * if the failover of `fs' by another thread failed while this thread
- * waited for it, return its error, instead of trying again at once.
- * otherwise the threads which wait for a failover would try one after
- * another, and the last one would report the error after all of them
- * gave up.  a thread which detects the error after the failover failed
- * tries again.
- */
-static gfarm_error_t
-failover_failed_while_waiting(struct gfarm_filesystem *fs,
-	unsigned int nended_at_arrival)
-{
-	unsigned int nended;
-	gfarm_error_t e = gfarm_filesystem_failover_error(fs, &nended);
-
-	/* the failover has ended after the arrival, even if it wraps around */
-	if (e != GFARM_ERR_NO_ERROR && (int)(nended - nended_at_arrival) > 0) {
-		gflog_debug(GFARM_MSG_UNFIXED,
-		    "the failover which this thread waited for failed: %s",
-		    gfarm_error_string(e));
-		return (e);
-	}
-	return (GFARM_ERR_NO_ERROR);
-}
 
 static gfarm_error_t
 failover0(struct gfm_connection *gfm_server, const char *host0, int port,
@@ -407,8 +399,7 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 	struct gfarm_filesystem *fs;
 	struct gfm_connection *gfm_server0 = gfm_server;
 	char *host = NULL, *user = NULL;
-	int fc, i, ok = 0, replaced = 0;
-	unsigned int nended_at_arrival;
+	int fc, i, ok = 0, replaced = 0, tried = 0;
 
 	if (gfm_server != NULL)
 		fs = gfarm_filesystem_get_by_connection(gfm_server);
@@ -425,9 +416,7 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 			gfm_client_connection_free(gfm_server);
 		return (e);
 	}
-	nended_at_arrival = failover_begin();
-	if ((e = failover_failed_while_waiting(fs, nended_at_arrival))
-	    != GFARM_ERR_NO_ERROR)
+	if ((e = failover_begin(fs)) != GFARM_ERR_NO_ERROR)
 		goto end;
 	fc = gfarm_filesystem_failover_count(fs);
 	if (gfm_server != NULL) {
@@ -450,10 +439,11 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 		e = GFARM_ERR_NO_ERROR;
 		goto end;
 	}
+	tried = 1; /* the threads which wait for this return its error */
 	if ((host = strdup(host0)) == NULL || (user = strdup(user0)) == NULL) {
 		e = GFARM_ERR_NO_MEMORY;
 		gflog_debug(GFARM_MSG_1003388, "%s", gfarm_error_string(e));
-		goto record;
+		goto end;
 	}
 	/*
 	 * if the connection has already been replaced by another thread,
@@ -508,13 +498,10 @@ failover0(struct gfm_connection *gfm_server, const char *host0, int port,
 		gflog_debug(GFARM_MSG_1003392,
 		    "failover failed: %s", gfarm_error_string(e));
 	}
-record:
-	/* the threads which waited for this failover return the error */
-	gfarm_filesystem_set_failover_error(fs, e, failover_nended() + 1);
 end:
 	free(host);
 	free(user);
-	failover_end();
+	failover_end(fs, e, tried);
 	if (gfm_server0 != NULL)
 		gfm_client_connection_free(gfm_server0);
 	return (e);

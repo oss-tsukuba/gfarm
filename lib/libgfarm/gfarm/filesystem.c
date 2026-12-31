@@ -40,15 +40,6 @@ struct gfarm_filesystem {
 	 */
 	int failover_count;
 
-	/*
-	 * the error of the last failover processing, and the number of
-	 * the ended failovers in the process at its end, see
-	 * failover_nended() in gfs_pio_failover.c.  written and read only
-	 * by the failover thread.
-	 */
-	gfarm_error_t failover_error;
-	unsigned int failover_error_nended;
-
 	pthread_mutex_t mutex;
 };
 
@@ -161,8 +152,6 @@ gfarm_filesystem_new(struct gfarm_filesystem **fsp)
 	fs->flags = 0;
 	fs->failover_detected = 0;
 	fs->failover_count = 0;
-	fs->failover_error = GFARM_ERR_NO_ERROR;
-	fs->failover_error_nended = 0;
 
 	gfarm_mutex_init(&fs->mutex, diag, mutex_what);
 
@@ -550,20 +539,4 @@ gfarm_filesystem_failover_total_increment(void)
 	STORE_ORDERED(&staticp->failover_total,
 	    LOAD_UNLOCKED(&staticp->failover_total) + 1);
 	gfarm_mutex_unlock(&mutex, diag, what);
-}
-
-gfarm_error_t
-gfarm_filesystem_failover_error(struct gfarm_filesystem *fs,
-	unsigned int *nendedp)
-{
-	*nendedp = fs->failover_error_nended;
-	return (fs->failover_error);
-}
-
-void
-gfarm_filesystem_set_failover_error(struct gfarm_filesystem *fs,
-	gfarm_error_t e, unsigned int nended)
-{
-	fs->failover_error = e;
-	fs->failover_error_nended = nended;
 }

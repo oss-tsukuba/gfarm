@@ -129,7 +129,7 @@ README.MT-safe
 	  failover0() returns GFARM_ERR_OPERATION_NOT_PERMITTED then.
   When the failover processing fails, the threads which waited for it
   return its error, instead of trying the failover processing one after
-  another (failover_failed_while_waiting() in gfs_pio_failover.c).
+  another (failover_begin() in gfs_pio_failover.c).
 
   - gfarm/
     - conn_cache.c: GFSP_CONN_MUTEX (included in staticp)

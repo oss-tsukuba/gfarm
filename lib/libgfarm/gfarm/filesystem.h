@@ -29,7 +29,3 @@ int gfarm_filesystem_failover_count(struct gfarm_filesystem *);
 void gfarm_filesystem_set_failover_count(struct gfarm_filesystem *, int);
 int gfarm_filesystem_failover_total(void);
 void gfarm_filesystem_failover_total_increment(void);
-gfarm_error_t gfarm_filesystem_failover_error(struct gfarm_filesystem *,
-	unsigned int *);
-void gfarm_filesystem_set_failover_error(struct gfarm_filesystem *,
-	gfarm_error_t, unsigned int);
