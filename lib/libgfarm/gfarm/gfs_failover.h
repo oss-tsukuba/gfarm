@@ -22,6 +22,8 @@ struct gfs_failover_file_ops {
 	void (*set_fileno)(struct gfs_failover_file *, gfarm_int32_t);
 	const char *(*get_url)(struct gfs_failover_file *);
 	gfarm_ino_t (*get_ino)(struct gfs_failover_file *);
+	/* optional: the position in gfmd, which a reopen has to restore */
+	gfarm_off_t (*get_pos)(struct gfs_failover_file *);
 };
 
 /* gfs_pio.c */

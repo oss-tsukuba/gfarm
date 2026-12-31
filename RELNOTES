@@ -204,6 +204,11 @@ Bug fix
   twice and return success, when a file system node is disconnected
   during the transfer after a failover of gfmd.  They return the error
   now [#1473]
+* libgfarm - a directory which was opened before a failover of gfmd
+  was read from the beginning again after the failover, i.e.
+  gfs_readdir(), gfs_readdirplus() and gfs_readdirplusxattr() returned
+  entries which they had already returned, and gfs_telldir() returned
+  a wrong position [#1445]
 * gfsd - when the name of a spool root begins with the name of another
   spool root which is specified before it, e.g. /var/gfarm-spool2
   after /var/gfarm-spool, an inconsistent file in the former was moved

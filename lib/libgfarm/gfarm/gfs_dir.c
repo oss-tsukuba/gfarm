@@ -213,6 +213,7 @@ struct gfs_dir_internal {
 
 	struct gfs_dirent buffer[DIRENTS_BUFCOUNT];
 	int n, index;
+	int nrecv; /* becomes n when the request succeeds */
 	gfarm_off_t seek_pos;
 	/* remember opened url */
 	char *url;
@@ -257,6 +258,19 @@ dir_ino(struct gfs_failover_file *super)
 	return (((struct gfs_dir_internal *)super)->ino);
 }
 
+/*
+ * the position in gfmd: next to the entries which were received.
+ * dir->n changes when a request succeeded, not when its entries were
+ * received, since a failover may happen between them.
+ */
+static gfarm_off_t
+dir_pos(struct gfs_failover_file *super)
+{
+	struct gfs_dir_internal *dir = (struct gfs_dir_internal *)super;
+
+	return (dir->seek_pos + dir->n);
+}
+
 static struct gfs_failover_file_ops failover_file_ops = {
 	GFS_DT_DIR,
 	dir_metadb,
@@ -265,6 +279,7 @@ static struct gfs_failover_file_ops failover_file_ops = {
 	dir_set_fileno,
 	dir_url,
 	dir_ino,
+	dir_pos,
 };
 
 static gfarm_error_t
@@ -285,7 +300,7 @@ gfm_getdirents_result(struct gfm_connection *gfm_server, void *closure)
 {
 	struct gfs_dir_internal *dir = closure;
 	gfarm_error_t e = gfm_client_getdirents_result(gfm_server,
-	    &dir->n, dir->buffer);
+	    &dir->nrecv, dir->buffer);
 
 	if (e != GFARM_ERR_NO_ERROR)
 		gflog_warning(GFARM_MSG_1000089,
@@ -298,10 +313,14 @@ gfs_readdir_internal(GFS_Dir super, struct gfs_dirent **entry)
 {
 	struct gfs_dir_internal *dir = (struct gfs_dir_internal *)super;
 	gfarm_error_t e;
-	int n;
 
 	if (dir->index >= dir->n) {
-		n = dir->n;
+		/*
+		 * the request overwrites dir->buffer, also when it fails
+		 * later.  dir_pos() refers to this at a failover.
+		 */
+		dir->seek_pos += dir->n;
+		dir->n = dir->index = dir->nrecv = 0;
 		e = gfm_client_compound_fd_op_readonly(
 		    (struct gfs_failover_file *)super,
 		    &failover_file_ops,
@@ -313,9 +332,7 @@ gfs_readdir_internal(GFS_Dir super, struct gfs_dirent **entry)
 			    gfarm_error_string(e));
 			return (e);
 		}
-
-		dir->seek_pos += n;
-		dir->index = 0;
+		dir->n = dir->nrecv;
 		if (dir->n == 0) {
 			*entry = NULL;
 			return (GFARM_ERR_NO_ERROR);
@@ -437,7 +454,7 @@ gfs_dir_alloc(struct gfm_connection *gfm_server, gfarm_int32_t fd,
 	dir->super.ops = &ops;
 	dir->gfm_server = gfm_server;
 	dir->fd = fd;
-	dir->n = dir->index = 0;
+	dir->n = dir->index = dir->nrecv = 0;
 	dir->seek_pos = 0;
 
 	dir->url = url;

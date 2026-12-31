@@ -28,6 +28,7 @@
 #include "gfs_pio_impl.h"
 #include "filesystem.h"
 #include "gfs_failover.h"
+#include "gfs_dir.h"
 #include "gfs_misc.h"
 
 static struct gfs_connection *
@@ -776,6 +777,7 @@ compound_fd_op_post_failover(struct gfm_connection *gfm_server, void *closure)
 	void *file = ci->file;
 	struct gfs_failover_file_ops *ops = ci->ops;
 	const char *url0 = ops->get_url(file);
+	struct gfm_seekdir_closure seek = { 0, 0 };
 
 	if (url0 == NULL) /* XXX - try fhopen()? */
 		return (GFARM_ERR_STALE_FILE_HANDLE); /* XXX */
@@ -797,21 +799,25 @@ compound_fd_op_post_failover(struct gfm_connection *gfm_server, void *closure)
 
 	if (type != ops->type || ino != ops->get_ino(file))
 		e = GFARM_ERR_STALE_FILE_HANDLE;
-	else {
-		struct gfm_connection *gfm_server0 =
-		    ops->get_connection(file);
-
-		/* set new fd and connection */
-		ops->set_fileno(file, fd);
-		ops->set_connection(file, gfm_server);
-		/* release the connection before failover */
-		gfm_client_connection_free(gfm_server0);
+	else if (ops->get_pos != NULL &&
+	    (seek.offset = ops->get_pos(file)) != 0) {
+		/* the new descriptor is at the beginning */
+		e = gfm_client_compound_fd_op(gfm_server, fd,
+		    gfm_seekdir_request, gfm_seekdir_result, NULL, &seek);
 	}
-
-	if (e != GFARM_ERR_NO_ERROR)
+	if (e != GFARM_ERR_NO_ERROR) {
+		gflog_debug(GFARM_MSG_UNFIXED,
+		    "%s: the reopened descriptor is not used: %s",
+		    url0, gfarm_error_string(e));
+		(void)gfm_close_fd(gfm_server, fd, NULL, NULL);
 		gfm_client_connection_free(gfm_server);
-
-	return (e);
+		return (e);
+	}
+	/* release the connection before failover, and set the new ones */
+	gfm_client_connection_free(ops->get_connection(file));
+	ops->set_fileno(file, fd);
+	ops->set_connection(file, gfm_server);
+	return (GFARM_ERR_NO_ERROR);
 }
 
 static int
