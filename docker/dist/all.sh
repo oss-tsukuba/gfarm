@@ -2,6 +2,10 @@
 set -xeu
 status=1
 PROG=$(basename $0)
+# Keep the files in the source tree group-writable, to remove them after
+# switching between rootful and rootless Docker.  Do not make them
+# world-writable with umask 0000 of "docker exec" of rootless Docker.
+umask 002
 trap '[ $status = 0 ] && echo All set || echo NG: $PROG; exit $status' 0 1 2 15
 
 : ${CHECK_RETRY_MAX:=30}
@@ -151,7 +155,9 @@ if $build_pkg; then
 	(cd ~/gfarm && sh $DISTDIR/mkrpm.sh)
 	sh ./install-rpm.sh
 else
-	(cd ~/gfarm/$PKG && autoreconf -fi &&
+	# autom4te.cache is not group-writable.  Remove it, not to fail after
+	# switching between rootful and rootless Docker.
+	(cd ~/gfarm/$PKG && autoreconf -fi && rm -rf autom4te.cache &&
 	 sh $DISTDIR/install.sh $install_option)
 fi
 
